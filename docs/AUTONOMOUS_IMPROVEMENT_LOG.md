@@ -4,16 +4,16 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 
 | Iteración | Objetivo | Estado | Commit |
 |---|---|---|---|
-| 1 | Auditoría CI de `main`, consolidación segura de Dependabot (`#90`–`#99`), `alembic.ini` y fix flake `test_readiness_security.py` | Completada | Inmediato |
-| 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Completada | Inmediato |
-| 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Completada | Inmediato |
-| 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Completada | Inmediato |
-| 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Completada | Inmediato |
-| 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Completada | Inmediato |
-| 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Completada | Inmediato |
-| 8 | Verificación en vivo Docker (ClamAV EICAR, Mailpit SMTP, MinIO S3, resiliencia worker/Redis, RLS Postgres 17 y E2E) | Pendiente | — |
-| 9 | Auto-auditoría de regresiones y batería completa de verificación tras cierre | Pendiente | — |
-| 10 | Consolidación documental, merge fast-forward a `main`, verificación CI remota y Obsidian | Pendiente | — |
+| 1 | Auditoría CI de `main`, consolidación segura de Dependabot (`#90`–`#99`), `alembic.ini` y fix flake `test_readiness_security.py` | Completada | `54626d6` |
+| 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Completada | `07c6d81` |
+| 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Completada | `06e8c2f` |
+| 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Completada | `dc0ac33` |
+| 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Completada | `4f5461a` |
+| 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Completada | `b24775e` |
+| 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Completada | `66696f5` |
+| 8 | Verificación en vivo Docker (Qdrant, ClamAV EICAR, Moto S3, Mailpit SMTP, resiliencia worker/Redis, RLS Postgres 17 y 17/17 E2E + fix `a11y`/citas) | Completada | `b712724` |
+| 9 | Auto-auditoría de regresiones y batería completa de verificación tras cierre (`750 passed`, `86.25 %`) | Completada | `6150ecb` |
+| 10 | Consolidación documental, merge fast-forward a `main`, verificación CI/CodeQL (`49933095742` / `49933096037`) y Obsidian | Completada | `75e3db7` |
 
 ---
 
@@ -103,4 +103,4 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 ## Iteración 10 — Sincronización documental, merge fast-forward a `main` y verificación remota de CI/CodeQL
 - **Cambios:**
   - Actualizados [`docs/CHANGELOG.md`](CHANGELOG.md), [`docs/DOCMIND_ROADMAP.md`](DOCMIND_ROADMAP.md), [`docs/KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`docs/FINAL_AUDIT_AND_READINESS_REPORT.md`](FINAL_AUDIT_AND_READINESS_REPORT.md), [`README.md`](../README.md) y este registro con todas las métricas y capacidades verificadas tras las iteraciones 1–9.
-- **Integración:** Merge fast-forward de `feat/docmind-1.1-autonomous` sobre `main`, push a `origin/main` y validación remota de workflows GitHub Actions (`CI` + `CodeQL`).
+- **Integración:** Merge fast-forward de `feat/docmind-1.1-autonomous` sobre `main` (`75e3db7`), push a `origin/main` y validación remota verde en GitHub Actions `CI` (`49933095742`: `backend`, `frontend`, `backend-postgres`, `backend-postgres-rls`, `docker`, `e2e` en `success`) y `CodeQL` (`49933096037`: `javascript-typescript`, `python` en `success`), más registro en Obsidian `1_Projects/DOCMIND_AI.md`.
