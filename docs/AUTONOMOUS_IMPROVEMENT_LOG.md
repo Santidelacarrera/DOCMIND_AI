@@ -6,7 +6,7 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 |---|---|---|---|
 | 1 | Auditoría CI de `main`, consolidación segura de Dependabot (`#90`–`#99`), `alembic.ini` y fix flake `test_readiness_security.py` | Completada | Inmediato |
 | 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Completada | Inmediato |
-| 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Pendiente | — |
+| 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Completada | Inmediato |
 | 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Pendiente | — |
 | 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Pendiente | — |
 | 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Pendiente | — |
@@ -33,3 +33,11 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `backend/app/models.py` y `backend/alembic/versions/0016_performance_indexes.py`: migración idempotente y reversible con índices `ix_documents_org_deleted_created`, `ix_audit_logs_org_created`, `ix_query_history_org_created` e `ix_ai_usage_events_org_created`.
   - `backend/tests/test_evaluation.py` y `backend/tests/test_enterprise_security.py`: pruebas aleatorias de equivalencia vs DP clásico + roundtrip `0016` downgrade/upgrade.
 - **Verificación:** `ruff check . tests`, `mypy app` (`93` archivos), `pytest tests/test_evaluation.py tests/test_enterprise_security.py tests/test_product_enhancements.py -q` (**19 passed, 3 skipped**).
+
+## Iteración 3 — Ingesta nativa XML DTE del SII Chile (`dte_xml.py`)
+- **Hallazgos:** Los documentos tributarios electrónicos XML (`.xml` SII Chile `<DTE>`/`<EnvioDTE>`) eran rechazados con `415 UNSUPPORTED_FILE_TYPE`, perdiendo exactitud directa sin OCR.
+- **Cambios:**
+  - `backend/app/ingestion/dte_xml.py` (nuevo): parser con `defusedxml.ElementTree` (bloqueo XXE/DTD/tags activos), soporte `<DTE>`, `<EnvioDTE>`, `<SetDTE>` y `<Documento>` (con o sin namespace SII), validación módulo-11 de RUT Emisor/Receptor y renderizado canónico paginado.
+  - `backend/app/ingestion/formats.py`, `pipeline.py`, `intelligence.py` y `frontend/app/documents/page.tsx`: detección y extracción `.xml`, auto-etiquetado `invoice` + `sii-dte` + `chile-rut`.
+  - `backend/tests/test_dte_xml_ingestion.py` (nuevo): pruebas unitarias de Factura 33, Boleta 39, EnvioDTE, RUT inválido, XXE/tags activos y flujo completo API -> worker -> DocMind Assistant.
+- **Verificación:** `ruff check . tests`, `mypy app` (`94` archivos), `pytest tests/test_dte_xml_ingestion.py tests/test_multiformat_ingestion.py -q` (**9 passed**), frontend `npm run lint` y `npm run typecheck`.

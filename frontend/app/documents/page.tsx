@@ -372,7 +372,7 @@ export default function DocumentsPage() {
                 onDrop={handleDrop}
               >
                 <p style={{ marginBottom: 10, fontSize: 13 }}>
-                  Arrastra PDF, Word, Excel, PowerPoint o imágenes aquí, o selecciona archivos manualmente.
+                  Arrastra PDF, Word, Excel, PowerPoint, XML DTE (SII) o imágenes aquí, o selecciona archivos manualmente.
                 </p>
                 <input
                   type="file"
