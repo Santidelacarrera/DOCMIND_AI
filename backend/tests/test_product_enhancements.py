@@ -81,3 +81,62 @@ def test_trash_include_deleted_restore_and_version_history(client, register):
     restored_list = client.get(f"/api/v1/documents?organization_id={owner.org}", headers=owner.headers).json()
     assert len(restored_list) == 1
     assert restored_list[0]["deleted_at"] is None
+
+
+def test_document_version_diff_and_cross_tenant_isolation(client, register):
+    owner = register("diff-owner")
+    outsider = register("diff-outsider")
+    proj = owner.project("Contratos")
+
+    # Single version cannot diff yet -> 409
+    up = client.post(
+        f"/api/v1/documents?organization_id={owner.org}&project_id={proj}",
+        files={"file": ("clausula.txt", b"Clausula 1: Plazo 30 dias.\nClausula 2: Monto 100 UF.", "text/plain")},
+        headers=owner.headers,
+    )
+    assert up.status_code == 202, up.text
+    doc_id = up.json()["document_id"]
+    worker.process_document.run(up.json()["job_id"])  # type: ignore[attr-defined]
+    assert (
+        client.get(
+            f"/api/v1/documents/{doc_id}/versions/diff?organization_id={owner.org}",
+            headers=owner.headers,
+        ).status_code
+        == 409
+    )
+
+    # Upload v2 with changed clause
+    v2 = client.post(
+        f"/api/v1/documents/{doc_id}/versions?organization_id={owner.org}",
+        files={"file": ("clausula.txt", b"Clausula 1: Plazo 60 dias.\nClausula 2: Monto 100 UF.\nClausula 3: Multa 5%.", "text/plain")},
+        headers=owner.headers,
+    )
+    assert v2.status_code == 202, v2.text
+    worker.process_document.run(v2.json()["job_id"])  # type: ignore[attr-defined]
+
+    diff_res = client.get(
+        f"/api/v1/documents/{doc_id}/versions/diff?organization_id={owner.org}",
+        headers=owner.headers,
+    )
+    assert diff_res.status_code == 200, diff_res.text
+    body = diff_res.json()
+    assert body["from_version"] == 1 and body["to_version"] == 2
+    assert body["stats"]["added"] >= 2 and body["stats"]["removed"] >= 1
+    assert any(line["type"] == "add" and "Plazo 60 dias" in line["text"] for line in body["lines"])
+    assert any(line["type"] == "remove" and "Plazo 30 dias" in line["text"] for line in body["lines"])
+
+    # Unknown version returns 404; outsider receives 403
+    assert (
+        client.get(
+            f"/api/v1/documents/{doc_id}/versions/diff?organization_id={owner.org}&from_version=99",
+            headers=owner.headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/v1/documents/{doc_id}/versions/diff?organization_id={owner.org}",
+            headers=outsider.headers,
+        ).status_code
+        == 403
+    )

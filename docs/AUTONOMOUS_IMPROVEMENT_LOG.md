@@ -8,7 +8,7 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 | 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Completada | Inmediato |
 | 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Completada | Inmediato |
 | 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Completada | Inmediato |
-| 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Pendiente | — |
+| 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Completada | Inmediato |
 | 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Pendiente | — |
 | 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Pendiente | — |
 | 8 | Verificación en vivo Docker (ClamAV EICAR, Mailpit SMTP, MinIO S3, resiliencia worker/Redis, RLS Postgres 17 y E2E) | Pendiente | — |
@@ -50,3 +50,12 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `docs/AUTHORIZATION_MATRIX.md` regenerada (`112` rutas).
   - `backend/tests/test_agent_tools_coverage.py` (nuevo): cobertura completa de las 10 herramientas de `tools.py` y exportación MD/JSON con verificación de redacción post-borrado y aislamiento cross-tenant (`403`).
 - **Verificación:** `ruff check . tests`, `mypy app` (`94` archivos), `pytest --cov=app.agent.tools tests/test_agent_tools_coverage.py tests/test_docmind_assistant.py tests/test_tenant_isolation.py -q` (**22 passed**, cobertura en `tools.py`: **55 % -> 87 %**), frontend `npm run lint` y `npm run typecheck`.
+
+## Iteración 5 — API y visor UI de diff entre versiones documentales (`v1` vs `v2`)
+- **Hallazgos:** El historial de versiones en `/documents/[id]` solo mostraba checksums SHA-256 sin permitir comparar qué cambió entre una versión y la siguiente.
+- **Cambios:**
+  - `backend/app/routers/documents.py`: nuevo endpoint `GET /api/v1/documents/{document_id}/versions/diff` autorizado por documento y almacenado por `owned_key()`, extrayendo texto de cada versión y devolviendo conteos `added`/`removed`/`changed` y líneas unificadas; `list_document_versions` incluye `version`.
+  - `docs/AUTHORIZATION_MATRIX.md` regenerada (`113` rutas).
+  - `backend/tests/test_product_enhancements.py`: prueba end-to-end de diff `v1 -> v2`, `409` con una sola versión, `404` por versión inexistente y `403` cross-tenant.
+  - `frontend/app/documents/[id]/page.tsx` y `frontend/app/styles.css`: selector de comparación en la pestaña "Versiones" con resaltado de líneas `+`/`-`.
+- **Verificación:** `ruff check . tests`, `mypy app` (`94` archivos), `pytest tests/test_product_enhancements.py tests/test_tenant_isolation.py -q` (**17 passed**), frontend `npm run lint` y `npm run typecheck`.

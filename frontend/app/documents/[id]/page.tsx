@@ -64,8 +64,18 @@ type EntitiesPayload = {
 type VersionItem = {
   id: string;
   document_id: string;
+  version?: number;
   checksum: string;
   created_at: string;
+};
+
+type VersionDiffPayload = {
+  document_id: string;
+  filename: string;
+  from_version: number;
+  to_version: number;
+  stats: { added: number; removed: number; changed: number; truncated: boolean };
+  lines: { type: "context" | "add" | "remove" | "hunk"; text: string }[];
 };
 
 function highlightMatch(text: string, query: string): ReactNode {
@@ -93,6 +103,8 @@ function DocumentViewerInner() {
   const [extraction, setExtraction] = useState<ExtractionPayload | null>(null);
   const [entities, setEntities] = useState<EntitiesPayload | null>(null);
   const [versions, setVersions] = useState<VersionItem[]>([]);
+  const [versionDiff, setVersionDiff] = useState<VersionDiffPayload | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
   const [summaryText, setSummaryText] = useState<string>("");
 
   const [viewMode, setViewMode] = useState<"text" | "embed">("text");
@@ -708,15 +720,61 @@ function DocumentViewerInner() {
                   {versions.map((v, idx) => (
                     <li key={v.id}>
                       <div>
-                        <strong>{idx === 0 ? "Versión vigente" : `Versión previa #${versions.length - idx}`}</strong>
+                        <strong>{idx === 0 ? "Versión vigente" : `Versión previa #${v.version ?? versions.length - idx}`}</strong>
                         <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
                           <code>{v.checksum.slice(0, 16)}…</code> · {formatDateTimeCL(v.created_at)}
                         </div>
                       </div>
-                      <Badge tone={idx === 0 ? "accent" : "neutral"}>{idx === 0 ? "Actual" : "Histórica"}</Badge>
+                      <Badge tone={idx === 0 ? "accent" : "neutral"}>{v.version ? `v${v.version}` : idx === 0 ? "Actual" : "Histórica"}</Badge>
                     </li>
                   ))}
                 </ul>
+              )}
+              {versions.length >= 2 && (
+                <div className="stack" style={{ marginTop: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <strong style={{ fontSize: 13 }}>Comparar últimas dos versiones</strong>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      disabled={diffBusy}
+                      onClick={async () => {
+                        if (!orgId) return;
+                        setDiffBusy(true);
+                        try {
+                          const res = await api(`/api/v1/documents/${docId}/versions/diff?organization_id=${orgId}`);
+                          if (res.ok) setVersionDiff((await res.json()) as VersionDiffPayload);
+                        } finally {
+                          setDiffBusy(false);
+                        }
+                      }}
+                    >
+                      {diffBusy ? "Comparando..." : "Ver diferencias"}
+                    </button>
+                  </div>
+                  {versionDiff && (
+                    <div className="diff-view">
+                      <div style={{ display: "flex", gap: 8, marginBottom: 8, fontSize: 12 }}>
+                        <Badge tone="neutral">v{versionDiff.from_version} -&gt; v{versionDiff.to_version}</Badge>
+                        <Badge tone="ok">+{versionDiff.stats.added}</Badge>
+                        <Badge tone="danger">-{versionDiff.stats.removed}</Badge>
+                      </div>
+                      {versionDiff.lines.length === 0 ? (
+                        <p style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>
+                          Sin diferencias textuales entre v{versionDiff.from_version} y v{versionDiff.to_version}.
+                        </p>
+                      ) : (
+                        <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12 }}>
+                          {versionDiff.lines.map((line, i) => (
+                            <div key={i} className={`diff-line diff-line-${line.type}`}>
+                              {line.text}
+                            </div>
+                          ))}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

@@ -76,6 +76,7 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | POST | `/api/v1/documents/{document_id}/summarize` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
 | GET | `/api/v1/documents/{document_id}/versions` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
 | POST | `/api/v1/documents/{document_id}/versions` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, document_id, write=True) |
+| GET | `/api/v1/documents/{document_id}/versions/diff` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
 | PATCH | `/api/v1/extraction-fields/{field_id}` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, row[1].document_id, write=True, not_found="FIELD_NOT_FOUND") |
 | GET | `/api/v1/feedback` | membership(org_id, principal, db, scope="documents:read") |
 | POST | `/api/v1/feedback` | membership(org_id, principal, db, scope="documents:read"); require_project(db, org_id, principal, payload.project_id) |

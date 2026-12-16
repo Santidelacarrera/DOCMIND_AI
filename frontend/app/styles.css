@@ -1081,3 +1081,33 @@ mark {
     animation: none !important;
   }
 }
+
+.diff-view {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.diff-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.45;
+  padding: 1px 4px;
+}
+
+.diff-line-add {
+  background: rgba(22, 163, 74, 0.14);
+  color: #14532d;
+}
+
+.diff-line-remove {
+  background: rgba(220, 38, 38, 0.12);
+  color: #7f1d1d;
+}
+
+.diff-line-hunk {
+  color: var(--ink-tertiary);
+  font-weight: 600;
+}
