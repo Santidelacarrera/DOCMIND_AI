@@ -14,10 +14,17 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | POST | `/api/v1/ask` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/ask/history` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/audit-logs` | membership(org_id, user, db, Role.admin) |
+| POST | `/api/v1/auth/change-password` | **ninguna** |
 | POST | `/api/v1/auth/login` | **ninguna** |
 | POST | `/api/v1/auth/logout` | **ninguna** |
 | GET | `/api/v1/auth/me` | **ninguna** |
+| POST | `/api/v1/auth/mfa/disable` | **ninguna** |
+| POST | `/api/v1/auth/mfa/enable` | **ninguna** |
+| POST | `/api/v1/auth/mfa/setup` | **ninguna** |
+| POST | `/api/v1/auth/password-reset/confirm` | **ninguna** |
+| POST | `/api/v1/auth/password-reset/request` | **ninguna** |
 | POST | `/api/v1/auth/register` | **ninguna** |
+| POST | `/api/v1/auth/sessions/revoke-all` | **ninguna** |
 | POST | `/api/v1/billing/checkout` | membership(org_id, user, db, Role.owner) |
 | POST | `/api/v1/billing/checkout-preview` | membership(org_id, user, db, Role.owner) |
 | GET | `/api/v1/billing/plans` | membership(org_id, user, db, scope="usage:read") |
@@ -54,6 +61,8 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | POST | `/api/v1/documents/{document_id}/summarize` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
 | POST | `/api/v1/documents/{document_id}/versions` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, document_id, write=True) |
 | PATCH | `/api/v1/extraction-fields/{field_id}` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, row[1].document_id, write=True, not_found="FIELD_NOT_FOUND") |
+| GET | `/api/v1/feedback` | membership(org_id, principal, db, scope="documents:read") |
+| POST | `/api/v1/feedback` | membership(org_id, principal, db, scope="documents:read"); require_project(db, org_id, principal, payload.project_id) |
 | GET | `/api/v1/invitations` | membership(org_id, user, db, Role.admin) |
 | POST | `/api/v1/invitations` | membership(org_id, user, db, Role.admin) |
 | POST | `/api/v1/invitations/accept` | **ninguna** |
@@ -63,9 +72,14 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | POST | `/api/v1/members` | membership(org_id, user, db, Role.admin) |
 | DELETE | `/api/v1/members/{user_id}` | membership(org_id, user, db, Role.viewer if user_id == user.id else Role.admin) |
 | PATCH | `/api/v1/members/{user_id}` | membership(org_id, user, db, Role.admin) |
+| GET | `/api/v1/memory/me` | membership(org_id, principal, db) |
+| DELETE | `/api/v1/memory/me/{memory_id}` | membership(org_id, principal, db) |
 | GET | `/api/v1/organizations` | **ninguna** |
 | POST | `/api/v1/organizations` | **ninguna** |
 | GET | `/api/v1/plans` | **ninguna** |
+| GET | `/api/v1/privacy/me/export` | accessible_project_ids(db, org_id, user); membership(org_id, user, db) |
+| DELETE | `/api/v1/privacy/me/history` | membership(org_id, user, db) |
+| GET | `/api/v1/privacy/policy-summary` | membership(org_id, principal, db) |
 | GET | `/api/v1/projects` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
 | POST | `/api/v1/projects` | membership(org_id, user, db, Role.member) |
 | POST | `/api/v1/projects/{project_id}/ask` | membership(org_id, user, db, scope="documents:read"); require_project(db, org_id, user, project_uuid) |

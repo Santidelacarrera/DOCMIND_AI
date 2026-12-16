@@ -48,9 +48,9 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 
 | Fase | Nombre | Estado | Commit | Fecha |
 |---|---|---|---|---|
-| **A** | Auditoría, rama y línea base reproducible | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
-| **B** | Seguridad empresarial y Zero Trust | Pendiente | — | — |
-| **C** | Rediseño completo UX/UI (`es-CL`) | Pendiente | — | — |
+| **A** | Auditoría, rama y línea base reproducible | **COMPLETADA** | `49b023c` | 2026-12-16 |
+| **B** | Seguridad empresarial y Zero Trust | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **C** | Rediseño completo UX/UI (`es-CL`) | En progreso | — | — |
 | **D** | DocMind Assistant (agente verificable + costos) | Pendiente | — | — |
 | **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | Pendiente | — | — |
 | **F** | Mejoras de módulos existentes y analítica real | Pendiente | — | — |
@@ -86,3 +86,34 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - Pruebas OCR con Tesseract real, RLS PostgreSQL en servidor real y E2E Playwright contra Compose quedan para validación con Docker/Linux o en CI (en host Windows no hay Tesseract en PATH).
 8. **Evidencia verificable:**
    - Salidas directas de `backend/.venv/Scripts/pytest.exe`, `ruff.exe`, `mypy.exe`, `bandit.exe`, `app.evaluation.rag` y `npm run build` ejecutadas en esta sesión (todas probadas localmente con mocks/doubles SQLite/in-memory salvo Qdrant local en memoria).
+
+### Cierre Fase B — Seguridad Empresarial y Zero Trust
+1. **Archivos modificados / creados:**
+   - `backend/app/mfa.py` (nuevo: TOTP RFC 6238 en Python puro + sellado AES-256-GCM con HKDF por usuario).
+   - `backend/app/models.py` (columnas `User.mfa_enabled`, `User.mfa_secret_encrypted`; modelos `PasswordResetToken`, `AgentPendingAction`, `AiUsageEvent`).
+   - `backend/app/rls.py` (`TENANT_TABLES_0015` para `agent_pending_actions` y `ai_usage_events`).
+   - `backend/alembic/versions/0015_enterprise_security_agent_costs.py` (migración idempotente y reversible con RLS PostgreSQL).
+   - `backend/app/routers/auth.py` (`password-reset/request`, `password-reset/confirm`, `change-password`, `sessions/revoke-all`, `mfa/setup`, `mfa/enable`, `mfa/disable`, verificación TOTP en `login`, `mfa_enabled` en `/auth/me`).
+   - `backend/app/main.py` (`CSRF_EXEMPT_PATHS` para los flujos con token de recuperación de un solo uso).
+   - `backend/app/core.py` y `.env.example` (settings de expiración de recuperación, feature flags de agente/voz/tiempo real, proveedor y límites de audio, presupuesto IA `AI_MONTHLY_BUDGET_USD`).
+   - `backend/app/notifications.py` (`password_reset_email`).
+   - `frontend/next.config.mjs` (`Permissions-Policy: microphone=(self)` y `media-src 'self' blob:` en CSP).
+   - `backend/tests/test_enterprise_security.py`, `backend/tests/test_tenant_isolation.py`, `backend/scripts/authorization_matrix.py`, `docs/AUTHORIZATION_MATRIX.md` (96 rutas), `docs/SECURITY.md`, `docs/security/threat-model.md`.
+2. **Funcionalidades implementadas:**
+   - Recuperación de contraseña sin enumeración de cuentas (`202` constante, token hash SHA-256 de un solo uso con expiración configurable).
+   - Cambio de contraseña autenticado con reemisión de sesión y revocación de tokens previos (`session_version += 1`).
+   - Revocación global de sesiones (`POST /api/v1/auth/sessions/revoke-all`).
+   - MFA TOTP opcional por usuario, verificado en `/login` únicamente tras validar la contraseña.
+   - Base de datos y políticas RLS listas para acciones sensibles del agente (`agent_pending_actions`) y libro contable de costos IA (`ai_usage_events`).
+3. **Problemas encontrados:**
+   - En pruebas SQLite, las migraciones históricas (`0003`) ejecutan `ALTER TABLE alembic_version`, incompatible con SQLite; se validó `0015` mediante `stamp` + `downgrade` + `upgrade` con `batch_alter_table` y `settings.cache_clear()`.
+4. **Pruebas ejecutadas:**
+   - `ruff check .`, `mypy app`, `bandit -r app -ll -q`, `pytest tests/test_enterprise_security.py tests/test_tenant_isolation.py tests/test_env_example.py tests/test_config_fail_closed.py -q`, `python scripts/authorization_matrix.py`.
+5. **Resultados observados:**
+   - `ruff`: limpio; `mypy`: 0 errores en 83 archivos; `bandit`: 0 hallazgos; `pytest`: **33 passed, 0 failed** en 36,82 s (incluyendo roundtrip completo `0015` downgrade/upgrade y matriz de aislamiento de rutas).
+6. **Errores corregidos:**
+   - Añadido `batch_alter_table` en `downgrade()` de `0015` para compatibilidad con SQLite además de PostgreSQL.
+7. **Riesgos pendientes:**
+   - En PostgreSQL real con `TEST_RLS_ENFORCED=1` la migración `0015` queda pendiente de validarse en CI `backend-postgres-rls` (en local no hay PostgreSQL levantado).
+8. **Evidencia verificable:**
+   - Probado localmente con SQLite/in-memory doubles y `ConsoleEmailProvider` (sin SMTP real).

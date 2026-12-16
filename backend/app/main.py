@@ -58,8 +58,13 @@ app.add_middleware(
 )
 app.add_middleware(PrometheusMiddleware)
 
-# Auth endpoints that establish a session are exempt from CSRF because no session exists yet.
-CSRF_EXEMPT_PATHS = {"/api/v1/auth/login", "/api/v1/auth/register"}
+# Auth endpoints that establish a session or use a one-time reset token are exempt from CSRF.
+CSRF_EXEMPT_PATHS = {
+    "/api/v1/auth/login",
+    "/api/v1/auth/register",
+    "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/confirm",
+}
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

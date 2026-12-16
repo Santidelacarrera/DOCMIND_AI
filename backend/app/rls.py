@@ -62,6 +62,10 @@ TENANT_TABLES_0014 = (
     "user_semantic_memories",
     "answer_feedback",
 )
+TENANT_TABLES_0015 = (
+    "agent_pending_actions",
+    "ai_usage_events",
+)
 
 
 def policy_statements(
@@ -95,6 +99,7 @@ def all_policy_statements() -> list[str]:
         *policy_statements(TENANT_TABLES_0011, {}),
         *policy_statements(TENANT_TABLES_0012, {}),
         *policy_statements(TENANT_TABLES_0014, {}),
+        *policy_statements(TENANT_TABLES_0015, {}),
     ]
 
 

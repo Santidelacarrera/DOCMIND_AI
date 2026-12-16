@@ -24,6 +24,9 @@ from tests.conftest import make_pdf
 PUBLIC_OR_USER_LEVEL = {
     "/health", "/ready", "/metrics", "/api/v1/plans", "/api/v1/billing/webhooks/{provider}",
     "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me",
+    "/api/v1/auth/sessions/revoke-all", "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/confirm", "/api/v1/auth/change-password",
+    "/api/v1/auth/mfa/setup", "/api/v1/auth/mfa/enable", "/api/v1/auth/mfa/disable",
     "/api/v1/organizations", "/api/v1/invitations/accept",
 }
 # Minimal valid bodies so request validation (422) cannot mask a missing authorization check.

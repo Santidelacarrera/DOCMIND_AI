@@ -65,3 +65,14 @@ def invitation_email(organization_name: str, inviter_email: str, role: str, acce
         "If you weren't expecting this, you can ignore this email."
     )
     return subject, body
+
+
+def password_reset_email(reset_url: str) -> tuple[str, str]:
+    subject = "Restablece tu contrasena en DocMind AI"
+    body = (
+        "Recibimos una solicitud para restablecer la contrasena de tu cuenta en DocMind AI.\n\n"
+        f"Enlace de recuperacion: {reset_url}\n\n"
+        f"Este enlace expira en {settings().password_reset_expiry_minutes} minutos y solo puede usarse una vez. "
+        "Si no solicitaste este cambio, puedes ignorar este mensaje."
+    )
+    return subject, body

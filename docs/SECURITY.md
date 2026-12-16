@@ -2,9 +2,13 @@
 
 For the project security policy and how to report vulnerabilities see the repository-level [SECURITY.md](../SECURITY.md). This page covers operating the controls.
 
-## Secrets
+## Secrets and Identity (MFA, Password Reset, Sessions)
 
 - `JWT_SECRET` must be at least 32 random characters (`python -c "import secrets; print(secrets.token_urlsafe(48))"`). Rotating it invalidates every session.
+- Passwords use Argon2id with constant-work login verification.
+- Password recovery (`POST /api/v1/auth/password-reset/request` and `/confirm`) stores only SHA-256 token hashes (`password_reset_tokens`), enforces single-use expiration (`PASSWORD_RESET_EXPIRY_MINUTES=30`), never discloses whether an address exists, and increments `session_version` upon reset or password change.
+- Optional TOTP MFA (RFC 6238, `app/mfa.py`): secrets are sealed with AES-256-GCM (HKDF per user) and enforced during login only after password verification succeeds (`MFA_REQUIRED` / `INVALID_MFA_CODE`).
+- Global session revocation (`POST /api/v1/auth/sessions/revoke-all`) invalidates all active JWTs immediately by bumping `session_version`.
 - Never use `LLM_PROVIDER=mock` outside development. `OPENAI_API_KEY` is server-only.
 - `NEXT_PUBLIC_*` values ship to browsers; never put secrets there.
 - API keys are displayed once and stored as SHA-256 hashes; revoke compromised keys with `DELETE /api-keys/{id}`.
