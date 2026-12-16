@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { OrgSummary } from "../lib/workspace";
+import CommandPalette from "./CommandPalette";
 import Nav from "./Nav";
 
 export default function AppShell({
@@ -28,6 +29,7 @@ export default function AppShell({
         onSelectOrg={onSelectOrg}
         userEmail={userEmail}
       />
+      <CommandPalette orgId={orgId} />
       <main className="app-main">{children}</main>
     </div>
   );

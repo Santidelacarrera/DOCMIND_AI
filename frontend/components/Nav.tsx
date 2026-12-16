@@ -107,6 +107,16 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
           <span className="badge">1.0</span>
         </div>
 
+        <button
+          type="button"
+          className="cmd-trigger"
+          aria-label="Abrir búsqueda rápida"
+          onClick={() => window.dispatchEvent(new Event("docmind:open-palette"))}
+        >
+          <span>Buscar…</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
+
         {orgs.length > 0 && (
           <div className="org-switcher">
             <label>

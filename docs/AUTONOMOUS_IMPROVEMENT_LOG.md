@@ -9,7 +9,7 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 | 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Completada | Inmediato |
 | 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Completada | Inmediato |
 | 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Completada | Inmediato |
-| 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Pendiente | — |
+| 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Completada | Inmediato |
 | 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Pendiente | — |
 | 8 | Verificación en vivo Docker (ClamAV EICAR, Mailpit SMTP, MinIO S3, resiliencia worker/Redis, RLS Postgres 17 y E2E) | Pendiente | — |
 | 9 | Auto-auditoría de regresiones y batería completa de verificación tras cierre | Pendiente | — |
@@ -59,3 +59,10 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `backend/tests/test_product_enhancements.py`: prueba end-to-end de diff `v1 -> v2`, `409` con una sola versión, `404` por versión inexistente y `403` cross-tenant.
   - `frontend/app/documents/[id]/page.tsx` y `frontend/app/styles.css`: selector de comparación en la pestaña "Versiones" con resaltado de líneas `+`/`-`.
 - **Verificación:** `ruff check . tests`, `mypy app` (`94` archivos), `pytest tests/test_product_enhancements.py tests/test_tenant_isolation.py -q` (**17 passed**), frontend `npm run lint` y `npm run typecheck`.
+
+## Iteración 6 — Paleta de comandos global (`Ctrl+K` / `Cmd+K`)
+- **Hallazgos:** Navegar entre 23 vistas, proyectos y documentos requería volver al menú lateral en cada salto.
+- **Cambios:**
+  - `frontend/components/CommandPalette.tsx` (nuevo): modal accesible (`role="dialog"`, `role="listbox"`, `role="option"`), atajo `Ctrl+K` / `Cmd+K`, navegación `ArrowUp`/`ArrowDown`/`Enter`/`Escape`, acceso a las 16 vistas del espacio de trabajo y búsqueda viva con debounce sobre documentos y proyectos autorizados.
+  - `frontend/components/AppShell.tsx`, `frontend/components/Nav.tsx` y `frontend/app/styles.css`: montaje global y botón compacto `Buscar… Ctrl+K`.
+- **Verificación:** frontend `npm run lint`, `npm run typecheck` y `npm run build` (**23/23** rutas en Next.js 16.5.1) sin errores.
