@@ -8,6 +8,7 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 |---|---|---|
 | `ENVIRONMENT` | `development` / `staging` / `production`. Cualquier valor que no sea `development` o `test` activa validaciones que impiden arrancar sin la configuración segura | `production` |
 | `JWT_SECRET` | Firma de sesiones | ≥ 32 caracteres aleatorios, distinto por entorno |
+| `METRICS_TOKEN` | Bearer opcional para proteger `/metrics` junto al filtro de red | Token aleatorio si `/metrics` es alcanzable |
 | `COOKIE_SECURE`, `CORS_ORIGINS` | Cookies solo HTTPS, orígenes permitidos | `true`, solo `https://` |
 | `ANTIVIRUS_PROVIDER` | `disabled` / `clamav` | `clamav` (obligatorio en staging/producción) |
 | `DATABASE_URL`, `REDIS_URL` | Conexiones | Servicios gestionados, con TLS y contraseña; usuario de base de datos sin superusuario ni `BYPASSRLS` |
@@ -19,7 +20,6 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | Variable | Qué hace |
 |---|---|
 | `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES`, `OCR_LANGUAGES` | Límites de subida, OCR e idiomas Tesseract (`eng`, `spa+eng`) |
-| `PLANS_CONFIG_JSON` | JSON opcional para personalizar cuotas, precios de referencia o funciones por plan SaaS |
 | `LLM_PROVIDER` | `mock` (desarrollo), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
 | `VERTEX_PROJECT`, `VERTEX_LOCATION`, `VERTEX_MODEL` | Proyecto de Google Cloud, región (`southamerica-east1` deja los datos en São Paulo; `global` usa el endpoint global) y modelo (vacío = `GEMINI_MODEL`). Credenciales: Application Default Credentials de una cuenta de servicio, nunca una clave en `.env` |
 | `GEMINI_INPUT_PRICE_PER_1M`, `GEMINI_OUTPUT_PRICE_PER_1M` | Precios vigentes, también para `vertex`: alimentan `estimated_cost` y la métrica `docmind_llm_estimated_cost_total` |
@@ -55,10 +55,13 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `CONVERSATION_RETENTION_DAYS` | Una conversación sin actividad durante estos días se borra (90) |
 | `CONVERSATION_MEMORY_TURNS` | Turnos previos que se pasan al modelo como contexto no citable en modo generativo (3) |
 | `PII_MASKING_KEY`, `PII_DETECTORS` | Enmascarado de PII antes de indexar (incluye RUT chileno con dígito verificador) |
-| `OCR_LANGUAGES` | Idiomas Tesseract separados por `+` de 3 letras (ej. `eng+spa`) |
 | `PLANS_CONFIG_JSON` | JSON opcional para sobrescribir límites y precios del catálogo de planes (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`) |
 | `BILLING_PROVIDER`, `BILLING_LIVE_ENABLED`, `BILLING_WEBHOOK_SECRET` | Pasarela comercial (`sandbox`, `stripe`, `mercadopago`, `transbank`), interruptor de cobros reales (`false` por defecto) y secreto HMAC de webhooks ([BILLING_INTEGRATION.md](BILLING_INTEGRATION.md)) |
 | `REQUIRE_EXPLICIT_DELETE_SCOPE`, `PROJECT_CREATOR_AUTO_GRANT` | Exigir `documents:delete` en claves API para borrar documentos (`false` por defecto) y auto-conceder escritura al miembro creador de un proyecto (`true` por defecto; [GRANULAR_PERMISSIONS.md](GRANULAR_PERMISSIONS.md)) |
+| `PASSWORD_RESET_EXPIRY_MINUTES` | Minutos de validez de los tokens de recuperación de contraseña (30 por defecto) |
+| `FEATURE_AGENT_ENABLED`, `AGENT_MAX_STEPS`, `AGENT_TIMEOUT_SECONDS` | Controla **DocMind Assistant**, límite de pasos por turno y timeout interno ([AI_AGENT_ARCHITECTURE.md](AI_AGENT_ARCHITECTURE.md)) |
+| `FEATURE_VOICE_ENABLED`, `FEATURE_REALTIME_VOICE_ENABLED`, `AUDIO_PROVIDER`, `AUDIO_MAX_*` | Voz por turnos (`mock` / `openai`), límites de archivo y flag de voz en tiempo real (`false` por defecto; [MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md)) |
+| `AI_MONTHLY_BUDGET_USD`, `AI_PRICING_JSON` | Tope mensual de gasto IA por organización (`0.0` = sin tope) y tabla JSON de tarifas por proveedor/modelo |
 
 ## Retención, almacenamiento y sincronización
 

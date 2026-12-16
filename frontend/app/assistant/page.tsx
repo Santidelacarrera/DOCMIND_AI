@@ -18,6 +18,8 @@ type Citation = {
   document: string;
   page: number;
   excerpt: string;
+  document_version?: number;
+  document_url?: string;
 };
 
 type AgentTable = {
@@ -677,10 +679,11 @@ export default function AssistantPage() {
                         {t.citations.map((c, cidx) => (
                           <blockquote key={cidx} className="citation-quote">
                             <Link
-                              href={`/documents/${c.document_id}?page=${c.page}`}
+                              href={c.document_url || `/documents/${c.document_id}?page=${c.page}`}
                               style={{ color: "var(--accent)", fontWeight: 600 }}
                             >
-                              [{cidx + 1}] {c.document}, p.{c.page}
+                              [{cidx + 1}] {c.document}
+                              {c.document_version ? ` · v${c.document_version}` : ""}, p.{c.page}
                             </Link>
                             <div style={{ marginTop: 2 }}>{c.excerpt}</div>
                           </blockquote>

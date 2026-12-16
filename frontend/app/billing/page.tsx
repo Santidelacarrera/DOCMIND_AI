@@ -98,7 +98,7 @@ export default function BillingPage() {
       api(`/api/v1/billing/plans?organization_id=${orgId}`),
       api(`/api/v1/billing/subscription?organization_id=${orgId}`),
       api(`/api/v1/billing/transactions?organization_id=${orgId}`),
-      api(`/api/v1/billing/providers`),
+      api(`/api/v1/billing/providers?organization_id=${orgId}`),
       api(`/api/v1/api-keys?organization_id=${orgId}`),
     ]);
     if (pRes.ok) {

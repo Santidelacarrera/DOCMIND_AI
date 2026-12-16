@@ -1,10 +1,10 @@
-# Instalación
+# Instalación (DOCMIND AI 1.0)
 
-Probado el 2026-11-10 en Windows 11 + Docker Desktop 29.8 y en Linux (CI). Todo funciona sin cuentas ni coste.
+Probado localmente en Windows 11 + Python 3.12.10 + Node.js 24, y diseñado para ejecutarse con Docker Compose en Linux (CI). El stack de desarrollo funciona con adaptadores locales sin cuentas ni cobros externos.
 
 ## Opción A — Stack completo con Docker (recomendada)
 
-Requisitos: Docker Engine con Compose v2, unos 4 GB de RAM libres, puertos 3000, 8000 libres.
+Requisitos: Docker Engine con Compose v2, al menos 4 GB de RAM libres, puertos 3000 y 8000 libres.
 
 ```bash
 git clone https://github.com/Santidelacarrera/DOCMIND_AI.git
@@ -13,15 +13,16 @@ cp .env.example .env
 docker compose up --build --wait
 ```
 
-Levanta `db` (PostgreSQL 17), `redis`, `qdrant`, `api` (aplica las migraciones al arrancar), `worker`, `scheduler` (Celery beat) y `web`.
+Levanta `db` (PostgreSQL 17), `redis`, `qdrant`, `api` (aplica las migraciones `0001..0015` al arrancar), `worker`, `scheduler` (Celery beat) y `web`.
 
-Comprobación de extremo a extremo (dos organizaciones, subida, procesamiento, extracción, exportación, aislamiento y preguntas con cita):
+Comprobación de extremo a extremo (dos organizaciones, subida, procesamiento, extracción, exportación, aislamiento, consulta con cita en DocMind Assistant y eliminación):
 
 ```bash
-pip install httpx && python backend/scripts/staging_smoke.py --base-url http://localhost:8000 --ask
+pip install httpx
+python backend/scripts/staging_smoke.py --base-url http://localhost:8000 --acceptance
 ```
 
-Debe terminar con `smoke test passed`. Después: <http://localhost:3000>, crear cuenta (contraseña ≥ 12 caracteres), crear un proyecto, subir un PDF o Word, revisar y preguntar en **Ask**.
+Debe terminar sin errores. Después: <http://localhost:3000>, crear cuenta (contraseña ≥ 12 caracteres), crear un proyecto, subir documentos, revisar campos y consultar en **Asistente** (`/assistant`).
 
 Opcional, observabilidad: `docker compose --profile observability up -d` (Prometheus :9090, Grafana :3001, OTel collector :4318).
 
@@ -31,9 +32,10 @@ Requisitos: Python 3.12. Opcional: `tesseract-ocr` y `poppler-utils` (PDF escane
 
 ```bash
 cd backend
-python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e '.[dev]'
-pytest                                               # SQLite y dobles en memoria
+python -m venv .venv && . .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+alembic upgrade head
+pytest --ignore=tests/test_docker_integration.py -q  # SQLite y dobles en memoria
 python -m app.ingestion.demo                         # demo offline: 10/10 citas correctas
 ```
 

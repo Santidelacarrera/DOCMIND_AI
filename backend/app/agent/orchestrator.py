@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import conversations, plans, vector_index
@@ -30,6 +30,7 @@ from app.models import (
     Conversation,
     ConversationMessage,
     Document,
+    DocumentVersion,
     QueryHistory,
     User,
     utcnow,
@@ -197,7 +198,8 @@ def run_assistant_turn(
     conv, earlier = _load_or_create_conversation(db, org_id, user, conversation_id, project_id)
     effective_project = project_id or (conv.project_id if conv else None)
 
-    if detect_prompt_injection(question):
+    injection_detected = detect_prompt_injection(question)
+    if injection_detected:
         logger.warning(
             "prompt injection pattern in assistant question",
             extra={"organization_id": str(org_id)},
@@ -214,7 +216,13 @@ def run_assistant_turn(
     max_steps = max(1, min(cfg.agent_max_steps, 6))
     steps_used = 0
 
-    if "propose_delete" in intents and scoped_doc_uuids and len(scoped_doc_uuids) == 1 and isinstance(user, User):
+    if (
+        not injection_detected
+        and "propose_delete" in intents
+        and scoped_doc_uuids
+        and len(scoped_doc_uuids) == 1
+        and isinstance(user, User)
+    ):
         target_id = scoped_doc_uuids[0]
         target_doc = db.get(Document, target_id)
         if target_doc is not None and target_doc.organization_id == org_id and target_doc.deleted_at is None:
@@ -451,6 +459,30 @@ def run_assistant_turn(
             citation_buckets.append(rag_citations)
 
     all_citations = _merge_citations(citation_buckets)
+    if all_citations:
+        cite_uuids: list[uuid.UUID] = []
+        for c in all_citations:
+            try:
+                cite_uuids.append(uuid.UUID(str(c["document_id"])))
+            except ValueError:
+                continue
+        ver_map: dict[str, int] = {}
+        if cite_uuids:
+            ver_rows = db.execute(
+                select(DocumentVersion.document_id, func.max(DocumentVersion.version))
+                .join(Document, Document.id == DocumentVersion.document_id)
+                .where(
+                    DocumentVersion.document_id.in_(cite_uuids),
+                    Document.organization_id == org_id,
+                    Document.deleted_at.is_(None),
+                )
+                .group_by(DocumentVersion.document_id)
+            ).all()
+            ver_map = {str(did): int(ver or 1) for did, ver in ver_rows}
+        for c in all_citations:
+            did_str = str(c["document_id"])
+            c["document_version"] = ver_map.get(did_str, 1)
+            c["document_url"] = f"/documents/{did_str}?page={int(c.get('page') or 1)}"
 
     # Strict anti-hallucination gate:
     # - Pending human confirmation or explicit operational status are permitted with real DB facts.
@@ -459,14 +491,18 @@ def run_assistant_turn(
     if not rag_abstained and rag_text and rag_citations:
         evidence_texts = [str(c["excerpt"]) for c in all_citations]
         if evidence_texts:
+            threshold = cfg.ask_generation_threshold if cfg.ask_mode == "generative" else 0.05
             verdicts = verify_grounded(
                 rag_text,
                 evidence_texts,
-                threshold=0.05,
+                threshold=threshold,
             )
             verified_claims = [v.claim for v in verdicts if v.supported]
-            answer_fragments.append(" ".join(verified_claims) if verified_claims else rag_text)
-        else:
+            if verified_claims:
+                answer_fragments.append(" ".join(verified_claims))
+            elif cfg.ask_mode != "generative":
+                answer_fragments.append(rag_text)
+        elif cfg.ask_mode != "generative":
             answer_fragments.append(rag_text)
 
     if rag_conflicts:

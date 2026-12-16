@@ -1,4 +1,6 @@
-# DocMind AI — Deuda técnica (2026-11-10)
+# DocMind AI — Deuda técnica
+
+> **Actualización 2026-12-16 (DOCMIND AI 1.0):** D1 (RLS hasta migración `0015`) y D4 (generación verificada + DocMind Assistant en `app/agent/`) fueron implementados en código y probados localmente con mocks/hashing. Persiste como deuda operativa **D10** (evaluación con documentos reales anonimizados y LLM/audio de pago) y la activación/validación en infraestructura staging y producción reales. Ver inventario actualizado en [`FINAL_AUDIT_AND_READINESS_REPORT.md`](FINAL_AUDIT_AND_READINESS_REPORT.md).
 
 Solo deuda con evidencia en el código. Prioridad según el brief: P0 bloquea el flujo principal o la seguridad; P1 afecta a confiabilidad o mantenibilidad; P2 es mejora.
 

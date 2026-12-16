@@ -1,31 +1,24 @@
-# Limitaciones conocidas (2026-11-10)
+# Limitaciones conocidas (2026-12-16 — DOCMIND AI 1.0)
 
-Lo que DocMind AI **no** garantiza hoy. Cada punto tiene su evidencia o su documento.
+Lo que DocMind AI **no** garantiza ni da por validado en producción hoy.
 
-## Calidad
+## Calidad e IA
 
-* **Métricas sobre datos sintéticos.** El F1 de extracción (93 %) y las 28/28 respuestas RAG se miden sobre documentos ficticios escritos por el equipo. No hay evaluación con documentos reales de clientes ([EVALUATION.md](EVALUATION.md)).
-* **LLM real evaluado solo con Gemini gratuito** sobre el corpus sintético (`evaluation/gemini-report.md`); la capa gratuita no es apta para datos confidenciales ([DECISIONS_2026-11-10.md](DECISIONS_2026-11-10.md), decisión 10).
-* **Respuestas extractivas.** `/ask` cita frases literales de los documentos; no resume ni combina información de varios fragmentos.
-* **Umbral semántico calibrado en un solo modelo** y con margen estrecho (0,44 frente a 0,52) en el corpus (ADR-003).
-* **Fechas numéricas ambiguas** (03/04/2025) se marcan para revisión; no se resuelven solas.
+* **Evaluación medida sobre corpus sintéticos.** La evaluación de extracción (`python -m app.evaluation`) y la evaluación RAG (`python -m app.evaluation.rag`) corren sobre documentos de prueba sintéticos. No hay calibración publicada con documentos reales anonimizados de clientes ([EVALUATION.md](EVALUATION.md)).
+* **Proveedores por defecto en desarrollo (`mock`, `hashing`, `sandbox`).** Las pruebas locales utilizan `LLM_PROVIDER=mock`, `AUDIO_PROVIDER=mock`, `EMBEDDING_PROVIDER=hashing` y `BILLING_PROVIDER=sandbox`; los adaptadores reales de OpenAI, Vertex AI, Gemini y pasarelas de pago requieren credenciales y validación en staging antes de uso comercial.
+* **Voz bidireccional en tiempo real desactivada.** `FEATURE_REALTIME_VOICE_ENABLED=false` por defecto; el módulo multimodal 1.0 opera por turnos (STT con revisión previa + TTS interrumpible) ([MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md)).
+* **Fechas numéricas ambiguas** (`03/04/2025`) o campos posicionales (`counterparty`, `governing_law`) se envían a revisión humana; no se asumen como confirmados.
 
 ## Seguridad y datos
 
-* **RLS solo preparada (fases 1–2).** Las políticas existen y están probadas, pero la aplicación conecta como propietario de las tablas: el aislamiento efectivo es el de la aplicación, probado ruta a ruta ([RLS_DESIGN.md](RLS_DESIGN.md)).
-* **El enmascarado de PII es por reglas** (correo, IBAN, tarjeta, DNI/NIE, SSN, RUT, teléfono, IP; nombres por contexto). Nombres sin contexto pueden no detectarse sin el detector spaCy.
-* **`/metrics` no está autenticado**: restringirlo en el ingress.
-* **Sin permiso de borrado separado**: quien escribe en un proyecto puede borrar sus documentos (recuperables durante la retención).
+* **RLS implementado hasta migración `0015`, pendiente de verificación en servidor staging real.** La suite completa con `TEST_RLS_ENFORCED=1` está configurada en CI (`backend-postgres-rls`), pero no corre localmente cuando no existe una instancia PostgreSQL 17 activa (`RLS_DESIGN.md`).
+* **Enmascarado de PII basado en reglas por defecto.** Cubre correo, tarjeta, IBAN, DNI/NIE, SSN, RUT chileno módulo 11, teléfono, IP y contexto básico; el detector estadístico (`spacy`) es opcional.
+* **ClamAV en desarrollo vs producción.** En desarrollo `ANTIVIRUS_PROVIDER=disabled`; en staging y producción es obligatorio `ANTIVIRUS_PROVIDER=clamav` (fail-closed si el daemon no responde).
+* **`/metrics` abierto si no se configura `METRICS_TOKEN` ni restricción de red.** Debe protegerse en ingress/reverse proxy y mediante `METRICS_TOKEN`.
 
-## Operación
+## Operación y producto
 
-* **No desplegado en staging ni producción.** S3/KMS, ClamAV y SMTP reales no verificados; copia y restauración verificadas solo en local con almacenamiento local.
-* **Qdrant sin copia propia**: los vectores se reconstruyen reprocesando.
-* **Un solo planificador (beat)**: debe haber exactamente una instancia.
-* **Word sin vista previa**: se descarga el original; las páginas de Word sin saltos explícitos son estimadas (`~p.N`).
-
-## Producto
-
-* Un revisor por ejecución de extracción; sin asignación de revisores.
-* Webhooks sin filtro por proyecto (solo envían id y evento).
-* Licencia propietaria pendiente de revisión jurídica.
+* **Pendiente de despliegue en staging y producción reales.** Almacenamiento S3 con SSE-KMS real, SMTP real, Alertmanager conectado a destinatarios y backups automáticos en producción están documentados y probados en sintaxis/local, pero no validados en la infraestructura destino.
+* **Qdrant sin respaldo binario automático:** los vectores se reconstruyen reprocesando o con [`scripts/reindex_vectors.py`](../backend/scripts/reindex_vectors.py).
+* **Visor sin renderizado nativo de `.docx`:** Word y hojas/presentaciones muestran texto extraído y ofrecen descarga del original; la paginación de Word sin saltos explícitos es estimada.
+* **Documentación legal y licencia comercial:** [`PRIVACY.md`](PRIVACY.md), [`TERMS_OF_SERVICE_DRAFT_CL.md`](TERMS_OF_SERVICE_DRAFT_CL.md), [`DPA_TEMPLATE_CL_21719.md`](DPA_TEMPLATE_CL_21719.md) y `LICENSE` requieren revisión formal de un abogado habilitado en Chile antes de comercialización.

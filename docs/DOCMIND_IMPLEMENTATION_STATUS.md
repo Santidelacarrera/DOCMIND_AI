@@ -1,4 +1,8 @@
-# DocMind AI — Estado de implementación (2026-11-10)
+# DocMind AI — Estado de implementación
+
+> **Actualización 2026-12-16 (DOCMIND AI 1.0):** El estado vigente completo, auditado tras las Fases A–H sobre la rama `feat/docmind-1.0-enterprise` (incluyendo MFA TOTP, RLS `0015`, DocMind Assistant, módulo multimodal de voz/adjuntos, UI *Archival Precision* de 22 rutas, facturación Sandbox y cumplimiento Ley N° 21.855), se encuentra en [**`FINAL_AUDIT_AND_READINESS_REPORT.md`**](FINAL_AUDIT_AND_READINESS_REPORT.md) y [`MASTER_IMPLEMENTATION_PLAN.md`](MASTER_IMPLEMENTATION_PLAN.md). La tabla inferior conserva el registro histórico del bloque de noviembre.
+
+## Registro histórico (2026-11-10)
 
 **VALIDADA** = ejecutada y comprobada en esta sesión. **IMPLEMENTADA** = el código y sus pruebas existen, pero no se ejecutó de extremo a extremo hoy, o solo con dobles de prueba. **PENDIENTE** / **BLOQUEADA** = no existe, o depende de algo externo. Una prueba unitaria con dobles no cuenta como validación del servicio real.
 
