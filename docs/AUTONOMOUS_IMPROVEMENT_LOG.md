@@ -10,7 +10,7 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 | 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Completada | Inmediato |
 | 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Completada | Inmediato |
 | 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Completada | Inmediato |
-| 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Pendiente | — |
+| 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Completada | Inmediato |
 | 8 | Verificación en vivo Docker (ClamAV EICAR, Mailpit SMTP, MinIO S3, resiliencia worker/Redis, RLS Postgres 17 y E2E) | Pendiente | — |
 | 9 | Auto-auditoría de regresiones y batería completa de verificación tras cierre | Pendiente | — |
 | 10 | Consolidación documental, merge fast-forward a `main`, verificación CI remota y Obsidian | Pendiente | — |
@@ -66,3 +66,12 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `frontend/components/CommandPalette.tsx` (nuevo): modal accesible (`role="dialog"`, `role="listbox"`, `role="option"`), atajo `Ctrl+K` / `Cmd+K`, navegación `ArrowUp`/`ArrowDown`/`Enter`/`Escape`, acceso a las 16 vistas del espacio de trabajo y búsqueda viva con debounce sobre documentos y proyectos autorizados.
   - `frontend/components/AppShell.tsx`, `frontend/components/Nav.tsx` y `frontend/app/styles.css`: montaje global y botón compacto `Buscar… Ctrl+K`.
 - **Verificación:** frontend `npm run lint`, `npm run typecheck` y `npm run build` (**23/23** rutas en Next.js 16.5.1) sin errores.
+
+## Iteración 7 — Nuevas specs Playwright E2E y auditoría automática WCAG (`@axe-core/playwright`)
+- **Hallazgos:** Faltaban pruebas E2E dedicadas en navegador para las pantallas 1.0 (`/assistant` con DTE XML y citas con versión, `/onboarding`, `/review`, `/settings` MFA, `/audit`, paleta `Ctrl+K`, diff de versiones y auditoría WCAG 2.1 AA automatizada).
+- **Cambios:**
+  - `frontend/package.json` y `frontend/package-lock.json`: añadido `@axe-core/playwright` en `devDependencies` (`0` vulnerabilidades).
+  - `frontend/tests/e2e/assistant.spec.ts` (nuevo): flujo DTE XML -> `/assistant` -> citas `.citation-quote` con versión -> abstención -> botón exportar Markdown.
+  - `frontend/tests/e2e/enterprise-flows.spec.ts` (nuevo): `/onboarding`, `Ctrl+K` -> `/projects`, `/settings` (MFA setup), `/review`, `/audit` y diff visual `v1 -> v2` en `/documents/[id]`.
+  - `frontend/tests/e2e/accessibility.spec.ts` (nuevo): análisis `@axe-core/playwright` (`wcag2a`, `wcag2aa`) sobre `/login`, `/dashboard`, `/documents`, `/assistant`, `/review`, `/billing`, `/privacy` y `/onboarding` + chequeo responsive `375px`.
+- **Verificación:** `npm run lint`, `npm run typecheck`, `npm run build` y `npm audit` limpios; ejecución en vivo contra Compose en la Iteración 8.
