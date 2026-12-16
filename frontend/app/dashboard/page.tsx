@@ -1,234 +1,437 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import Nav from "../../components/Nav";
-import { api } from "../../lib/api";
 
-type Org = { id: string; name: string; role: string };
-type Doc = {
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import AppShell from "../../components/AppShell";
+import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { api } from "../../lib/api";
+import {
+  formatBytesCL,
+  formatDateTimeCL,
+  formatNumberCL,
+  translateCategory,
+  translateStatus,
+} from "../../lib/format";
+import { useWorkspace } from "../../lib/workspace";
+
+type Meter = { used: number; limit: number | null; percent: number | null; status: string };
+
+type UsageSummary = {
+  plan?: string;
+  limits?: { name?: string };
+  consumption?: Record<string, Meter>;
+  alerts?: Array<{ resource: string; status: string; used: number; limit: number | null; percent: number }>;
+};
+
+type DocRow = {
   id: string;
   filename: string;
-  pages: number | null;
   status: string | null;
-  failure_code?: string | null;
-  category?: string | null;
-  project_id: string;
+  category: string | null;
+  pages: number;
+  size_bytes: number;
+  created_at: string;
 };
-type ReviewItem = {
+
+type ReviewRow = {
   document_id: string;
   filename: string;
   issue_count: number;
-};
-type QueryItem = {
-  id: string;
-  question: string;
-  abstained: boolean;
+  flagged_fields: string[];
   created_at: string;
 };
-type UsageMeter = { used: number; limit: number | null; percent: number | null; status: string };
-type UsageSnapshot = {
-  period: string;
-  plan: { code: string; display_name: string };
-  consumption: Record<string, UsageMeter>;
-  alerts: { resource: string; status: string; used: number; limit: number }[];
+
+type QueryRow = {
+  id: string;
+  question: string;
+  abstained?: boolean;
+  created_at: string;
 };
 
-export default function Dashboard() {
-  const router = useRouter();
-  const [orgs, setOrgs] = useState<Org[]>([]);
-  const [docs, setDocs] = useState<Doc[]>([]);
-  const [reviewQueue, setReviewQueue] = useState<ReviewItem[]>([]);
-  const [queries, setQueries] = useState<QueryItem[]>([]);
-  const [usage, setUsage] = useState<UsageSnapshot | null>(null);
-  const [error, setError] = useState("");
+function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral" {
+  const s = (status || "").toUpperCase();
+  if (s === "COMPLETED") return "ok";
+  if (s === "FAILED" || s === "CANCELLED") return "danger";
+  if (s === "PROCESSING" || s === "OCR_PROCESSING" || s === "EXTRACTING" || s === "VALIDATING" || s === "QUEUED") {
+    return "warn";
+  }
+  return "neutral";
+}
+
+function resourceLabel(resource: string): string {
+  const map: Record<string, string> = {
+    pages_per_month: "Páginas procesadas este mes",
+    documents: "Documentos activos",
+    storage_bytes: "Almacenamiento utilizado",
+    queries_per_month: "Consultas del mes",
+    ai_tokens_per_month: "Tokens de IA del mes",
+    users: "Usuarios y invitaciones",
+  };
+  return map[resource] ?? resource;
+}
+
+export default function DashboardPage() {
+  const { orgs, orgId, role, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [docs, setDocs] = useState<DocRow[]>([]);
+  const [reviewQueue, setReviewQueue] = useState<ReviewRow[]>([]);
+  const [queries, setQueries] = useState<QueryRow[]>([]);
+  const [projectsCount, setProjectsCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    (async () => {
-      const me = await api("/api/v1/auth/me");
-      if (!me.ok) {
-        router.replace("/login");
-        return;
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
       }
-      const response = await api("/api/v1/organizations");
-      if (!response.ok) {
-        setError("Could not load workspaces.");
-        return;
-      }
-      const data = (await response.json()) as Org[];
-      setOrgs(data);
-      const lists = await Promise.all(
-        data.map((x) =>
-          api(`/api/v1/documents?organization_id=${x.id}`).then((r) => (r.ok ? r.json() : [])),
-        ),
-      );
-      setDocs(lists.flat() as Doc[]);
+    });
+  }, []);
 
-      const primary = data[0];
-      if (primary) {
-        const [revRes, histRes, usageRes] = await Promise.allSettled([
-          api(`/api/v1/review/queue?organization_id=${primary.id}`),
-          api(`/api/v1/ask/history?organization_id=${primary.id}&limit=5`),
-          api(`/api/v1/billing/usage?organization_id=${primary.id}`),
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (!orgId) {
+        if (active) setLoading(false);
+        return;
+      }
+      if (active) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const [docsRes, revRes, projRes, histRes, usageRes] = await Promise.all([
+          api(`/api/v1/documents?organization_id=${orgId}`),
+          api(`/api/v1/review/queue?organization_id=${orgId}`),
+          api(`/api/v1/projects?organization_id=${orgId}`),
+          api(`/api/v1/ask/history?organization_id=${orgId}`),
+          api(`/api/v1/usage?organization_id=${orgId}`),
         ]);
-        if (revRes.status === "fulfilled" && revRes.value.ok) {
-          setReviewQueue((await revRes.value.json()) as ReviewItem[]);
+        if (!active) return;
+        if (!docsRes.ok) {
+          setError("No se pudieron cargar los datos de la organización.");
+          return;
         }
-        if (histRes.status === "fulfilled" && histRes.value.ok) {
-          setQueries((await histRes.value.json()) as QueryItem[]);
-        }
-        if (usageRes.status === "fulfilled" && usageRes.value.ok) {
-          setUsage((await usageRes.value.json()) as UsageSnapshot);
-        }
+        setDocs((await docsRes.json()) as DocRow[]);
+        if (revRes.ok) setReviewQueue((await revRes.json()) as ReviewRow[]);
+        if (projRes.ok) setProjectsCount(((await projRes.json()) as unknown[]).length);
+        if (histRes.ok) setQueries((await histRes.json()) as QueryRow[]);
+        if (usageRes.ok) setUsage((await usageRes.json()) as UsageSummary);
+        else setUsage(null);
+      } finally {
+        if (active) setLoading(false);
       }
-    })();
-  }, [router]);
+    }
+    void Promise.resolve().then(load);
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
 
-  const completed = docs.filter((d) => d.status === "COMPLETED").length;
-  const pending = docs.filter(
-    (d) => d.status && !["COMPLETED", "FAILED", "CANCELLED"].includes(d.status),
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <p>Inicia sesión para ver la actividad documental de tu organización.</p>
+          <Link href="/login" className="btn">
+            Ir a iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const processed = docs.filter((d) => (d.status || "").toUpperCase() === "COMPLETED").length;
+  const pending = docs.filter((d) =>
+    ["UPLOADED", "QUEUED", "PROCESSING", "OCR_PROCESSING", "EXTRACTING", "VALIDATING"].includes(
+      (d.status || "").toUpperCase(),
+    ),
   ).length;
-  const failed = docs.filter((d) => d.status === "FAILED").length;
+  const failed = docs.filter((d) => (d.status || "").toUpperCase() === "FAILED").length;
+  const totalBytes = docs.reduce((acc, d) => acc + (d.size_bytes || 0), 0);
+  const totalPages = docs.reduce((acc, d) => acc + (d.pages || 0), 0);
+
+  const meters = usage?.consumption
+    ? Object.entries(usage.consumption).filter(([k]) =>
+        ["documents", "pages_per_month", "storage_bytes", "queries_per_month", "users"].includes(k),
+      )
+    : [];
 
   return (
-    <main>
-      <Nav />
-      <section className="dashboard">
-        <div>
-          <p className="eyebrow">WORKSPACE OVERVIEW</p>
-          <h1>Documents, under control.</h1>
-          <p>
-            {error ||
-              "Upload PDFs, Word, spreadsheets, presentations or scans, review extracted evidence and query across your workspace."}
-          </p>
-          <div className="toolbar">
-            <Link className="button" href="/documents">
-              Upload document
+    <AppShell current="dashboard" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow={usage?.limits?.name ? `Plan ${usage.limits.name}` : "Operación documental"}
+        title="Panel de control"
+        description="Actividad en tiempo real, estado de procesamiento, revisiones pendientes y consumo de tu organización."
+        actions={
+          <>
+            <Link href="/documents" className="btn btn-secondary">
+              Subir documentos
             </Link>
-            <Link className="button" href="/ask">
-              Ask documents
+            <Link href="/assistant" className="btn">
+              Abrir DocMind Assistant
             </Link>
-          </div>
-        </div>
-        <div className="stats">
-          <article>
-            <small>Workspaces</small>
-            <b>{orgs.length}</b>
-          </article>
-          <article>
-            <small>Completed</small>
-            <b>{completed}</b>
-          </article>
-          <article>
-            <small>Pending / Failed</small>
-            <b>
-              {pending} / {failed}
-            </b>
-          </article>
-          <article>
-            <small>Pages</small>
-            <b>{docs.reduce((n, d) => n + (d.pages ?? 0), 0)}</b>
-          </article>
-          <article>
-            <small>Needs review</small>
-            <b>{reviewQueue.length}</b>
-          </article>
-          <article>
-            <small>Plan</small>
-            <b>{usage?.plan.display_name ?? (orgs[0]?.role || "—")}</b>
-          </article>
-        </div>
-      </section>
+          </>
+        }
+      />
 
-      {usage && (
-        <section className="panel wide-panel">
-          <div className="viewerbar">
-            <h2>
-              Plan usage ({usage.plan.display_name} · {usage.period})
-            </h2>
-            <Link href="/billing">Manage plan &amp; limits</Link>
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+
+      {usage?.alerts && usage.alerts.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <AlertBanner tone="warn">
+            Alerta de consumo: {usage.alerts.map((a) => resourceLabel(a.resource)).join(", ")}.
+            Revisa tu plan en{" "}
+            <Link href="/billing" style={{ textDecoration: "underline", fontWeight: 600 }}>
+              Facturación
+            </Link>
+            .
+          </AlertBanner>
+        </div>
+      )}
+
+      <div className="stack">
+        <section className="stats-grid" aria-label="Indicadores de organización">
+          <div className="stat-card">
+            <small>Documentos almacenados</small>
+            <strong>{formatNumberCL(docs.length)}</strong>
+            <span className="stat-meta">{formatNumberCL(totalPages)} páginas totales</span>
           </div>
-          {usage.alerts.length > 0 && (
-            <p role="alert" className="error">
-              Consumption alert:{" "}
-              {usage.alerts.map((a) => `${a.resource} (${a.used}/${a.limit})`).join(", ")}
-            </p>
-          )}
-          {Object.entries(usage.consumption).map(([key, meter]) => {
-            const pct = meter.percent !== null ? Math.min(100, meter.percent) : 0;
-            const cls = meter.status === "exceeded" ? "danger" : meter.status === "warning" ? "warn" : "";
-            return (
-              <div key={key} className="meter">
-                <div className="meter-head">
-                  <span>{key.replace(/_/g, " ")}</span>
-                  <span>
-                    {meter.used} / {meter.limit ?? "Unlimited"}
-                  </span>
-                </div>
-                {meter.limit !== null && (
-                  <div className="progress">
-                    <span className={cls} style={{ width: `${pct}%` }} />
-                  </div>
-                )}
+          <div className="stat-card">
+            <small>Procesados</small>
+            <strong>{formatNumberCL(processed)}</strong>
+            <span className="stat-meta">{formatNumberCL(pending)} en curso o cola</span>
+          </div>
+          <div className="stat-card">
+            <small>Requieren revisión</small>
+            <strong>{formatNumberCL(reviewQueue.length)}</strong>
+            <span className="stat-meta">Bandeja de validación humana</span>
+          </div>
+          <div className="stat-card">
+            <small>Con error</small>
+            <strong>{formatNumberCL(failed)}</strong>
+            <span className="stat-meta">Reintentables desde biblioteca</span>
+          </div>
+          <div className="stat-card">
+            <small>Almacenamiento activo</small>
+            <strong>{formatBytesCL(usage?.consumption?.storage_bytes?.used ?? totalBytes)}</strong>
+            <span className="stat-meta">
+              {usage?.consumption?.queries_per_month
+                ? `${formatNumberCL(usage.consumption.queries_per_month.used)} consultas este mes`
+                : `${formatNumberCL(queries.length)} consultas registradas`}
+            </span>
+          </div>
+        </section>
+
+        {!loading && docs.length === 0 && (
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Puesta en marcha de tu organización</h2>
+              <Badge tone="accent">Onboarding</Badge>
+            </div>
+            <p>Completa estos tres pasos para indexar y consultar los primeros expedientes:</p>
+            <div className="grid-3">
+              <div className="card stack">
+                <strong>1. Crear proyecto</strong>
+                <p style={{ fontSize: 13 }}>
+                  {projectsCount > 0
+                    ? `Ya tienes ${projectsCount} proyecto(s) activo(s).`
+                    : "Organiza documentos por cliente, contrato o área contable."}
+                </p>
+                <Link href="/projects" className="btn btn-secondary btn-sm">
+                  Gestionar proyectos
+                </Link>
               </div>
-            );
-          })}
-        </section>
-      )}
-
-      <section className="panel wide-panel">
-        <h2>Recent documents</h2>
-        {docs.length ? (
-          <ul>
-            {docs.slice(0, 8).map((d) => (
-              <li key={d.id}>
-                <span>
-                  <Link href={`/documents/${d.id}`}>{d.filename}</Link>{" "}
-                  {d.category && <span className="badge">{d.category}</span>}
-                </span>
-                <span>
-                  <span
-                    className={`badge ${d.status === "FAILED" ? "danger" : d.status === "COMPLETED" ? "ok" : "warn"}`}
-                  >
-                    {d.status ?? "PENDING"}
-                  </span>{" "}
-                  {d.pages ?? "—"} pages
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No documents yet. Upload your first document to begin.</p>
+              <div className="card stack">
+                <strong>2. Cargar archivos</strong>
+                <p style={{ fontSize: 13 }}>
+                  Sube PDF, Word, Excel, PowerPoint o imágenes con extracción automática y OCR.
+                </p>
+                <Link href="/documents" className="btn btn-sm">
+                  Cargar primer documento
+                </Link>
+              </div>
+              <div className="card stack">
+                <strong>3. Consultar al asistente</strong>
+                <p style={{ fontSize: 13 }}>
+                  Haz preguntas en lenguaje natural con citas por página y detección de contradicciones.
+                </p>
+                <Link href="/assistant" className="btn btn-secondary btn-sm">
+                  Ir a DocMind Assistant
+                </Link>
+              </div>
+            </div>
+          </section>
         )}
-      </section>
 
-      {reviewQueue.length > 0 && (
-        <section className="panel wide-panel">
-          <h2>Pending human review</h2>
-          <ul>
-            {reviewQueue.slice(0, 5).map((item) => (
-              <li key={item.document_id}>
-                <Link href={`/documents/${item.document_id}`}>{item.filename}</Link>
-                <span className="badge warn">{item.issue_count} flagged issue(s)</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+        <div className="grid-2">
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Documentos recientes</h2>
+              <Link href="/documents" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
+                Ver biblioteca completa
+              </Link>
+            </div>
+            {loading ? (
+              <p>Cargando documentos...</p>
+            ) : docs.length === 0 ? (
+              <EmptyState
+                title="Sin documentos cargados"
+                description="Sube el primer documento en la biblioteca para iniciar el procesamiento."
+              />
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Documento</th>
+                      <th>Categoría</th>
+                      <th>Estado</th>
+                      <th>Páginas</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {docs.slice(0, 6).map((d) => (
+                      <tr key={d.id}>
+                        <td>
+                          <Link
+                            href={`/documents/${d.id}`}
+                            style={{ color: "var(--accent)", fontWeight: 500 }}
+                          >
+                            {d.filename}
+                          </Link>
+                        </td>
+                        <td>{translateCategory(d.category)}</td>
+                        <td>
+                          <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
+                        </td>
+                        <td className="tabular">{formatNumberCL(d.pages)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
 
-      {queries.length > 0 && (
-        <section className="panel wide-panel">
-          <h2>Recent questions</h2>
-          <ul>
-            {queries.map((q) => (
-              <li key={q.id}>
-                <span>{q.question}</span>
-                <span className="badge">{q.abstained ? "Abstained" : "Cited answer"}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </main>
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Pendientes de revisión humana</h2>
+              <Link href="/review" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
+                Abrir bandeja
+              </Link>
+            </div>
+            {reviewQueue.length === 0 ? (
+              <EmptyState
+                title="Sin revisiones pendientes"
+                description="No hay campos ambiguos ni inconsistencias esperando validación en este momento."
+              />
+            ) : (
+              <ul className="clean-list">
+                {reviewQueue.slice(0, 5).map((item) => (
+                  <li key={item.document_id}>
+                    <div>
+                      <Link
+                        href={`/documents/${item.document_id}`}
+                        style={{ color: "var(--accent)", fontWeight: 500 }}
+                      >
+                        {item.filename}
+                      </Link>
+                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                        Campos observados: {item.flagged_fields.join(", ") || "revisión general"}
+                      </div>
+                    </div>
+                    <Badge tone="warn">{formatNumberCL(item.issue_count)} alertas</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <div className="grid-2">
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Consumo mensual del plan</h2>
+              {["owner", "admin"].includes((role || "").toLowerCase()) && (
+                <Link href="/billing" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
+                  Administrar plan
+                </Link>
+              )}
+            </div>
+            {meters.length === 0 ? (
+              <p style={{ fontSize: 13 }}>
+                Los medidores de cuota completos están disponibles para administradores en{" "}
+                <Link href="/billing" style={{ color: "var(--accent)" }}>
+                  Facturación
+                </Link>
+                .
+              </p>
+            ) : (
+              <div className="stack">
+                {meters.map(([key, meter]) => {
+                  const pct = Math.min(100, meter.percent ?? 0);
+                  const usedText =
+                    key === "storage_bytes" ? formatBytesCL(meter.used) : formatNumberCL(meter.used);
+                  const limitText =
+                    meter.limit === null
+                      ? "Ilimitado"
+                      : key === "storage_bytes"
+                        ? formatBytesCL(meter.limit)
+                        : formatNumberCL(meter.limit);
+                  const cls =
+                    meter.status === "exceeded" ? "danger" : meter.status === "warning" ? "warn" : "";
+                  return (
+                    <div className="meter" key={key}>
+                      <div className="meter-head">
+                        <span>{resourceLabel(key)}</span>
+                        <span className="tabular">
+                          {usedText} / {limitText}
+                        </span>
+                      </div>
+                      <div className="progress">
+                        <span className={cls} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Últimas consultas realizadas</h2>
+              <Link href="/assistant" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
+                Nueva consulta
+              </Link>
+            </div>
+            {queries.length === 0 ? (
+              <EmptyState
+                title="Aún no hay consultas"
+                description="Formula una pregunta en DocMind Assistant sobre los documentos autorizados."
+              />
+            ) : (
+              <ul className="clean-list">
+                {queries.slice(0, 5).map((q) => (
+                  <li key={q.id}>
+                    <div>
+                      <div style={{ fontWeight: 500 }}>{q.question}</div>
+                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                        {formatDateTimeCL(q.created_at)}
+                      </div>
+                    </div>
+                    {q.abstained && <Badge tone="warn">Sin respaldo</Badge>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
+    </AppShell>
   );
 }

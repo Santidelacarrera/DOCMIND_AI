@@ -1,0 +1,140 @@
+/** Formateadores y validadores regionales para Español de Chile (es-CL). */
+
+const CLP_FORMATTER = new Intl.NumberFormat("es-CL", {
+  style: "currency",
+  currency: "CLP",
+  maximumFractionDigits: 0,
+});
+
+const USD_FORMATTER = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
+const NUM_FORMATTER = new Intl.NumberFormat("es-CL");
+
+const DATE_FORMATTER = new Intl.DateTimeFormat("es-CL", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+const DATETIME_FORMATTER = new Intl.DateTimeFormat("es-CL", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+export const USD_TO_CLP_REF = 950;
+
+export function formatCLP(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount)) return "—";
+  return CLP_FORMATTER.format(Math.round(amount));
+}
+
+export function formatUSD(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount)) return "A medida";
+  return `${USD_FORMATTER.format(amount)} USD`;
+}
+
+export function formatNumberCL(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "0";
+  return NUM_FORMATTER.format(value);
+}
+
+export function formatDateCL(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  const d = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return "—";
+  return DATE_FORMATTER.format(d);
+}
+
+export function formatDateTimeCL(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  const d = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return "—";
+  return DATETIME_FORMATTER.format(d);
+}
+
+export function formatBytesCL(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const val = bytes / 1024 ** idx;
+  return `${val >= 10 ? val.toFixed(0) : val.toFixed(1).replace(".", ",")} ${units[idx]}`;
+}
+
+export function formatRutCL(raw: string): string {
+  const clean = raw.replace(/[^0-9kK]/g, "").toUpperCase();
+  if (clean.length < 2) return clean;
+  const body = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+  const formattedBody = body.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${formattedBody}-${dv}`;
+}
+
+export function validateRutCL(raw: string): boolean {
+  const clean = raw.replace(/[^0-9kK]/g, "").toUpperCase();
+  if (!/^\d{7,8}[0-9K]$/.test(clean)) return false;
+  const body = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+  let sum = 0;
+  let factor = 2;
+  for (let i = body.length - 1; i >= 0; i--) {
+    sum += Number(body[i]) * factor;
+    factor = factor === 7 ? 2 : factor + 1;
+  }
+  const rem = 11 - (sum % 11);
+  const expected = rem === 11 ? "0" : rem === 10 ? "K" : String(rem);
+  return dv === expected;
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  UPLOADED: "Subido",
+  QUEUED: "En cola",
+  PROCESSING: "Procesando",
+  OCR_PROCESSING: "OCR en curso",
+  EXTRACTING: "Extrayendo",
+  VALIDATING: "Validando",
+  COMPLETED: "Completado",
+  FAILED: "Con error",
+  CANCELLED: "Cancelado",
+};
+
+export function translateStatus(status: string | null | undefined): string {
+  if (!status) return "Pendiente";
+  return STATUS_LABELS[status.toUpperCase()] ?? status;
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  invoice: "Factura / DTE",
+  contract: "Contrato",
+  policy: "Póliza",
+  spreadsheet: "Planilla",
+  presentation: "Presentación",
+  financial_report: "Informe financiero",
+  receipt: "Comprobante",
+  technical: "Técnico",
+  general: "General",
+};
+
+export function translateCategory(cat: string | null | undefined): string {
+  if (!cat) return "Sin categoría";
+  return CATEGORY_LABELS[cat.toLowerCase()] ?? cat;
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  OWNER: "Propietario",
+  ADMIN: "Administrador",
+  MEMBER: "Miembro",
+  VIEWER: "Lector",
+};
+
+export function translateRole(role: string | null | undefined): string {
+  if (!role) return "Miembro";
+  return ROLE_LABELS[role.toUpperCase()] ?? role;
+}

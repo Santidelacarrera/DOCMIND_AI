@@ -49,9 +49,9 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 | Fase | Nombre | Estado | Commit | Fecha |
 |---|---|---|---|---|
 | **A** | Auditoría, rama y línea base reproducible | **COMPLETADA** | `49b023c` | 2026-12-16 |
-| **B** | Seguridad empresarial y Zero Trust | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
-| **C** | Rediseño completo UX/UI (`es-CL`) | En progreso | — | — |
-| **D** | DocMind Assistant (agente verificable + costos) | Pendiente | — | — |
+| **B** | Seguridad empresarial y Zero Trust | **COMPLETADA** | `7d9c54b`, `a8b40c3` | 2026-12-16 |
+| **C** | Rediseño completo UX/UI (`es-CL`) | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **D** | DocMind Assistant (agente verificable + costos) | En progreso | — | — |
 | **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | Pendiente | — | — |
 | **F** | Mejoras de módulos existentes y analítica real | Pendiente | — | — |
 | **G** | Operación empresarial, staging y rendimiento | Pendiente | — | — |
@@ -117,3 +117,32 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - En PostgreSQL real con `TEST_RLS_ENFORCED=1` la migración `0015` queda pendiente de validarse en CI `backend-postgres-rls` (en local no hay PostgreSQL levantado).
 8. **Evidencia verificable:**
    - Probado localmente con SQLite/in-memory doubles y `ConsoleEmailProvider` (sin SMTP real).
+
+### Cierre Fase C — Rediseño Completo UX/UI (*Archival Precision*, `es-CL`)
+1. **Archivos modificados / creados:**
+   - Sistema visual y layout base: `frontend/app/styles.css`, `frontend/app/layout.tsx`, `frontend/lib/format.ts`, `frontend/lib/workspace.ts`, `frontend/components/Icons.tsx`, `frontend/components/ui.tsx`, `frontend/components/Nav.tsx`, `frontend/components/AppShell.tsx`.
+   - Páginas públicas y autenticación: `frontend/app/page.tsx`, `frontend/app/login/page.tsx`, `frontend/app/register/page.tsx`, `frontend/app/forgot-password/page.tsx`, `frontend/app/invitations/accept/page.tsx`.
+   - Páginas operativas y administrativas (`es-CL`): `dashboard/page.tsx`, `documents/page.tsx`, `documents/[id]/page.tsx`, `review/page.tsx`, `projects/page.tsx`, `schemas/page.tsx`, `intelligence/page.tsx`, `members/page.tsx`, `audit/page.tsx`, `billing/page.tsx`, `webhooks/page.tsx`, `privacy/page.tsx`, `settings/page.tsx`, `ask/page.tsx`, `conversations/page.tsx`, `assistant/page.tsx`.
+   - Pruebas E2E actualizadas: 11 specs en `frontend/tests/e2e/*.spec.ts` (alineadas a `es-CL` y navegación móvil `"Navegación principal"`, manteniendo sin cambios las pruebas API de `word-upload.spec.ts`).
+2. **Funcionalidades implementadas:**
+   - Paleta clara editorial *Archival Precision* (`#F8F7F4` / `#FFFFFF` / Cobalt Ink `#1E40AF`), tipografía tabular para cifras y `@media (prefers-reduced-motion: reduce)`.
+   - Soporte regional completo `es-CL`: CLP, referencia USD→CLP (`950`), formato/validación de RUT chileno, fechas/horas locales y traducción de estados/roles/categorías.
+   - Navegación persistente con selector de organización activo, barra responsive móvil (`375px`) y cierre de sesión.
+   - Visor documental partido con búsqueda de texto y resaltado `<mark>`, paginación, salto directo desde citas (`?page=N` + "Ir a evidencia"), edición conservando `original_value`, aprobación de revisión, nueva versión, vista PDF/imagen original y exportación JSON/CSV/XLSX.
+   - Flujo UI de login MFA TOTP, recuperación de contraseña, configuración de MFA, revocación de sesiones, webhooks por proyecto, controles ARCOP públicos/autenticados y resumen por proyecto.
+3. **Problemas encontrados:**
+   - React 19 `react-hooks/set-state-in-effect` rechazó invocaciones directas síncronas dentro de `useEffect` (21 errores en primer lint), resuelto programando loaders asíncronos mediante `Promise.resolve().then(...)` y eliminando efectos redundantes en `forgot-password` e `invitations/accept`.
+   - Identificados 5 flujos heredados del frontend que las specs E2E validan (`upload nueva versión`, `no encontrado en texto`, `aria-label Eliminar`, `webhooks scoped por proyecto`, `privacidad pública + confirmación doble`, `resumir proyecto`); se reincorporaron íntegramente.
+4. **Pruebas ejecutadas:**
+   - En `frontend/`: `npm run lint`, `npm run typecheck`, `npm run build` (22 rutas Next.js 16 App Router).
+5. **Resultados observados:**
+   - `eslint .`: 0 errores, 0 warnings.
+   - `tsc --noEmit`: 0 errores.
+   - `next build`: compilado y generado estáticamente (22/22 rutas) sin errores.
+6. **Errores corregidos:**
+   - Corrección de rutas relativas `../../` en `app/settings/page.tsx`.
+   - Corrección de `useSearchParams()` envuelto en `<Suspense>` en `login`, `forgot-password`, `invitations/accept` y `documents/[id]`.
+7. **Riesgos pendientes:**
+   - La suite Playwright E2E completa (`frontend/tests/e2e/*.spec.ts`) requiere levantar backend + worker + PostgreSQL/Qdrant (validación en CI o con Compose).
+8. **Evidencia verificable:**
+   - Compilación, linting y typecheck verificados localmente tras el último cambio en `frontend/`.

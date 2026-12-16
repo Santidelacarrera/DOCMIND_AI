@@ -1,211 +1,278 @@
 "use client";
-import { useRouter } from "next/navigation";
+
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import Nav from "../../components/Nav";
+import AppShell from "../../components/AppShell";
+import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-type Schema = {
+import { useWorkspace } from "../../lib/workspace";
+
+type SchemaSummary = {
   id: string;
   name: string;
   description: string | null;
   active: boolean;
+  versions?: Array<{ id: string; version: number; json_schema: Record<string, unknown> }>;
 };
-type Version = {
-  id: string;
-  version: number;
-  json_schema: Record<string, unknown>;
-  prompt_instructions: string | null;
-  created_at: string;
-};
-type Template = {
-  id: string;
-  name: string;
-  description: string;
-  json_schema: Record<string, unknown>;
-};
-const example = JSON.stringify(
+
+const DEFAULT_SCHEMA = JSON.stringify(
   {
     type: "object",
+    required: ["rut_emisor", "folio", "monto_total"],
     properties: {
-      invoice_number: { type: "string" },
-      total: { type: "number" },
-      currency: { type: "string" },
+      rut_emisor: { type: "string", min_confidence: 0.85 },
+      folio: { type: "string", min_confidence: 0.9 },
+      fecha_emision: { type: "string", format: "date" },
+      monto_total: { type: "number" },
     },
-    required: ["invoice_number"],
-    additionalProperties: false,
   },
   null,
   2,
 );
-export default function Schemas() {
-  const router = useRouter();
-  const [org, setOrg] = useState("");
-  const [items, setItems] = useState<Schema[]>([]);
-  const [templates, setTemplates] = useState<Template[]>([]);
+
+export default function SchemasPage() {
+  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
+  const [schemas, setSchemas] = useState<SchemaSummary[]>([]);
+  const [templates, setTemplates] = useState<Record<string, Record<string, unknown>>>({});
   const [name, setName] = useState("");
-  const [schema, setSchema] = useState(example);
-  const [message, setMessage] = useState("");
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [versions, setVersions] = useState<Record<string, Version[]>>({});
-  const [newVersionSchema, setNewVersionSchema] = useState(example);
+  const [description, setDescription] = useState("");
+  const [promptInstructions, setPromptInstructions] = useState("");
+  const [jsonText, setJsonText] = useState(DEFAULT_SCHEMA);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
+      }
+    });
+  }, []);
+
   const load = useCallback(async () => {
-    const orgs = await api("/api/v1/organizations");
-    if (!orgs.ok) {
-      router.replace("/login");
-      return;
-    }
-    const first = ((await orgs.json()) as { id: string }[])[0];
-    if (!first) return;
-    setOrg(first.id);
-    const [res, tplRes] = await Promise.all([
-      api(`/api/v1/schemas?organization_id=${first.id}`),
-      api(`/api/v1/schemas/templates?organization_id=${first.id}`),
+    if (!orgId) return;
+    const [sRes, tRes] = await Promise.all([
+      api(`/api/v1/schemas?organization_id=${orgId}`),
+      api(`/api/v1/schemas/templates?organization_id=${orgId}`),
     ]);
-    if (res.ok) setItems(await res.json());
-    if (tplRes.ok) setTemplates(await tplRes.json());
-  }, [router]);
+    if (sRes.ok) {
+      const list = (await sRes.json()) as SchemaSummary[];
+      const enriched = await Promise.all(
+        list.map(async (s) => {
+          const vRes = await api(`/api/v1/schemas/${s.id}/versions?organization_id=${orgId}`);
+          const versions = vRes.ok
+            ? ((await vRes.json()) as Array<{ id: string; version: number; json_schema: Record<string, unknown> }>)
+            : [];
+          return { ...s, versions };
+        }),
+      );
+      setSchemas(enriched);
+    }
+    if (tRes.ok) {
+      const raw = (await tRes.json()) as { templates?: Record<string, Record<string, unknown>> };
+      setTemplates(raw.templates ?? {});
+    }
+  }, [orgId]);
+
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
-  async function submit(e: FormEvent) {
+
+  async function createSchema(e: FormEvent) {
     e.preventDefault();
+    if (!orgId) return;
+    setError(null);
+    setNotice(null);
+    let parsed: Record<string, unknown>;
     try {
-      const json_schema = JSON.parse(schema);
-      const res = await api(
-        `/api/v1/schemas?organization_id=${org}&name=${encodeURIComponent(name)}`,
-        { method: "POST", body: JSON.stringify(json_schema) },
-      );
-      if (!res.ok) throw Error();
-      setName("");
-      setMessage("Schema created.");
-      load();
+      parsed = JSON.parse(jsonText) as Record<string, unknown>;
     } catch {
-      setMessage("Enter a valid object JSON Schema.");
-    }
-  }
-  async function toggleVersions(schemaId: string) {
-    if (expanded === schemaId) {
-      setExpanded(null);
+      setError("El JSON del esquema no es válido.");
       return;
     }
-    setExpanded(schemaId);
-    if (!versions[schemaId]) {
-      const res = await api(`/api/v1/schemas/${schemaId}/versions?organization_id=${org}`);
-      if (res.ok) {
-        const data = (await res.json()) as Version[];
-        setVersions((v) => ({ ...v, [schemaId]: data }));
-      }
+    const q = new URLSearchParams({ organization_id: orgId, name: name.trim() });
+    if (description.trim()) q.set("description", description.trim());
+    if (promptInstructions.trim()) q.set("prompt_instructions", promptInstructions.trim());
+
+    const res = await api(`/api/v1/schemas?${q.toString()}`, {
+      method: "POST",
+      body: JSON.stringify(parsed),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo guardar el esquema.");
+      return;
     }
+    setName("");
+    setDescription("");
+    setPromptInstructions("");
+    setNotice("Esquema JSON creado con versión inicial v1.");
+    await load();
   }
-  async function addVersion(schemaId: string, e: FormEvent) {
-    e.preventDefault();
+
+  async function publishNewVersion(schemaId: string, schemaName: string) {
+    if (!orgId) return;
+    setError(null);
+    let parsed: Record<string, unknown>;
     try {
-      const json_schema = JSON.parse(newVersionSchema);
-      const res = await api(`/api/v1/schemas/${schemaId}/versions?organization_id=${org}`, {
-        method: "POST",
-        body: JSON.stringify(json_schema),
-      });
-      if (!res.ok) throw Error();
-      setMessage("New version published.");
-      const refreshed = await api(`/api/v1/schemas/${schemaId}/versions?organization_id=${org}`);
-      if (refreshed.ok) {
-        const data = (await refreshed.json()) as Version[];
-        setVersions((v) => ({ ...v, [schemaId]: data }));
-      }
+      parsed = JSON.parse(jsonText) as Record<string, unknown>;
     } catch {
-      setMessage("Enter a valid object JSON Schema for the new version.");
+      setError("El JSON del editor no es válido para publicar una nueva versión.");
+      return;
     }
+    const res = await api(`/api/v1/schemas/${schemaId}/versions?organization_id=${orgId}`, {
+      method: "POST",
+      body: JSON.stringify(parsed),
+    });
+    if (!res.ok) {
+      setError("No se pudo publicar la nueva versión.");
+      return;
+    }
+    setNotice(`Nueva versión publicada en "${schemaName}".`);
+    await load();
   }
+
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <Link href="/login" className="btn">
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <main>
-      <Nav current="schemas" />
-      <section className="panel">
-        <h1>Extraction schemas</h1>
-        <p>
-          Pick one of these when uploading a document to use it instead of the
-          project/organization default. Each schema keeps every version it has
-          ever had, so in-flight jobs always keep extracting against the
-          version they started with.
-        </p>
-        {templates.length > 0 && (
-          <div className="toolbar">
-            <span>Load template:</span>
-            {templates.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className="linkbutton"
-                onClick={() => {
-                  setName(t.name);
-                  setSchema(JSON.stringify(t.json_schema, null, 2));
-                }}
-              >
-                {t.name}
-              </button>
-            ))}
-          </div>
-        )}
-        <form onSubmit={submit}>
-          <label>
-            Name
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            JSON Schema
-            <textarea
-              value={schema}
-              onChange={(e) => setSchema(e.target.value)}
-              rows={14}
-            />
-          </label>
-          <button>Create schema</button>
-        </form>
-        {message && <p role="status">{message}</p>}
-      </section>
-      <section className="panel">
-        <h2>Available schemas</h2>
-        {items.map((x) => (
-          <article key={x.id} className="field">
-            <p>
-              <strong>{x.name}</strong> — {x.active ? "Active" : "Inactive"}
-              <button type="button" className="linkbutton" onClick={() => toggleVersions(x.id)}>
-                {expanded === x.id ? "Hide versions" : "View versions"}
-              </button>
-            </p>
-            {expanded === x.id && (
-              <div>
-                <ul>
-                  {(versions[x.id] ?? []).map((v) => (
-                    <li key={v.id}>
-                      <strong>v{v.version}</strong> — {new Date(v.created_at).toLocaleString()}
-                      <details>
-                        <summary>JSON Schema</summary>
-                        <pre>{JSON.stringify(v.json_schema, null, 2)}</pre>
-                      </details>
-                    </li>
-                  ))}
-                  {!(versions[x.id] ?? []).length && <li>Loading versions…</li>}
-                </ul>
-                <form onSubmit={(e) => addVersion(x.id, e)}>
-                  <label>
-                    Publish a new version
-                    <textarea
-                      value={newVersionSchema}
-                      onChange={(e) => setNewVersionSchema(e.target.value)}
-                      rows={10}
-                    />
-                  </label>
-                  <button>Add version</button>
-                </form>
+    <AppShell current="schemas" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow="Extracción estructurada"
+        title="Esquemas JSON y plantillas"
+        description="Define campos obligatorios, reglas de confianza y versiones inmutables para facturas DTE chilenas, contratos o expedientes."
+      />
+
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+      {notice && (
+        <div style={{ marginBottom: 14 }}>
+          <AlertBanner tone="ok">{notice}</AlertBanner>
+        </div>
+      )}
+
+      <div className="grid-2">
+        <section className="panel stack">
+          <div className="section-head">
+            <h2>Editor de esquema JSON</h2>
+            {Object.keys(templates).length > 0 && (
+              <div className="toolbar">
+                {Object.entries(templates).map(([key, tpl]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => {
+                      setName(key === "dte_cl" ? "DTE Factura Electrónica Chile" : `Plantilla ${key}`);
+                      setJsonText(JSON.stringify(tpl, null, 2));
+                    }}
+                  >
+                    Usar {key}
+                  </button>
+                ))}
               </div>
             )}
-          </article>
-        ))}
-        {!items.length && <p>No schemas yet.</p>}
-      </section>
-    </main>
+          </div>
+
+          <form onSubmit={createSchema}>
+            <label>
+              Nombre del esquema
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ej. Factura SII 2026"
+                required
+              />
+            </label>
+            <label>
+              Descripción
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Campos tributarios requeridos por contabilidad"
+              />
+            </label>
+            <label>
+              Reglas adicionales de extracción (opcional)
+              <input
+                type="text"
+                value={promptInstructions}
+                onChange={(e) => setPromptInstructions(e.target.value)}
+                placeholder="Ej. Normalizar RUT chileno con dígito verificador"
+              />
+            </label>
+            <label>
+              Definición JSON Schema (type: &quot;object&quot;)
+              <textarea
+                rows={13}
+                value={jsonText}
+                onChange={(e) => setJsonText(e.target.value)}
+                required
+              />
+            </label>
+            <button type="submit">Crear esquema (v1)</button>
+          </form>
+        </section>
+
+        <section className="panel stack">
+          <div className="section-head">
+            <h2>Esquemas registrados</h2>
+            <Badge>{schemas.length}</Badge>
+          </div>
+
+          {schemas.length === 0 ? (
+            <EmptyState
+              title="Sin esquemas personalizados"
+              description="Carga una plantilla (por ejemplo DTE Chile) o escribe tu propio esquema JSON."
+            />
+          ) : (
+            <ul className="clean-list">
+              {schemas.map((s) => (
+                <li key={s.id} style={{ alignItems: "flex-start" }}>
+                  <div>
+                    <strong>{s.name}</strong>
+                    {s.description && (
+                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>{s.description}</div>
+                    )}
+                    <div className="chip-list" style={{ marginTop: 6 }}>
+                      {(s.versions ?? []).map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => setJsonText(JSON.stringify(v.json_schema, null, 2))}
+                        >
+                          Cargar v{v.version}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => void publishNewVersion(s.id, s.name)}
+                  >
+                    Publicar nueva versión
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </AppShell>
   );
 }

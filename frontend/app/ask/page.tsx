@@ -1,295 +1,148 @@
 "use client";
+
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import Nav from "../../components/Nav";
+import AppShell from "../../components/AppShell";
+import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { submitAnswerFeedback } from "../../lib/feedback";
+import { useWorkspace } from "../../lib/workspace";
 
 type Citation = {
   document_id: string;
-  document: string;
-  page: number;
-  page_basis: string;
-  score: number;
-  label: string;
-  chunk_index: number | null;
-  excerpt: string;
+  filename: string;
+  page_number: number;
+  snippet: string;
 };
-type ConflictSource = { document_id: string; document: string; page: number; text: string };
-type Conflict = { kind: string; sources: ConflictSource[] };
-type Answer = {
+
+type AskResponse = {
   answer: string;
   abstained: boolean;
-  mode?: string;
   citations: Citation[];
-  conflicts?: Conflict[];
-};
-type DocItem = { id: string; filename: string; status: string | null };
-type HistoryItem = {
-  id: string;
-  question: string;
-  answer_preview: string;
-  abstained: boolean;
-  created_at: string;
+  conflicts?: Array<{ topic: string; description: string }>;
 };
 
-const SUGGESTIONS = [
-  "What are the payment terms and due dates?",
-  "What is the termination notice period?",
-  "What total amounts or fees are specified?",
-];
-
-export default function Ask() {
-  const router = useRouter();
-  const [org, setOrg] = useState("");
-  const [docs, setDocs] = useState<DocItem[]>([]);
-  const [selectedDocs, setSelectedDocs] = useState<string[]>([]);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+export default function AskPage() {
+  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
   const [question, setQuestion] = useState("");
-  const [askedQuestion, setAskedQuestion] = useState("");
-  const [result, setResult] = useState<Answer | null>(null);
-  const [feedbackSent, setFeedbackSent] = useState<"positive" | "negative" | null>(null);
-  const [message, setMessage] = useState("");
+  const [result, setResult] = useState<AskResponse | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const loadHistory = useCallback(async (orgId: string) => {
-    const res = await api(`/api/v1/ask/history?organization_id=${orgId}&limit=8`);
-    if (res.ok) setHistory((await res.json()) as HistoryItem[]);
-  }, []);
-
-  const load = useCallback(async () => {
-    const orgs = await api("/api/v1/organizations");
-    if (!orgs.ok) {
-      router.replace("/login");
-      return;
-    }
-    const first = ((await orgs.json()) as { id: string }[])[0];
-    if (!first) return;
-    setOrg(first.id);
-    const [docsRes] = await Promise.all([
-      api(`/api/v1/documents?organization_id=${first.id}`),
-      loadHistory(first.id),
-    ]);
-    if (docsRes.ok) setDocs((await docsRes.json()) as DocItem[]);
-  }, [router, loadHistory]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void Promise.resolve().then(load);
-  }, [load]);
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
+      }
+    });
+  }, []);
 
-  function toggleDoc(id: string) {
-    setSelectedDocs((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+  const submit = useCallback(
+    async (e: FormEvent) => {
+      e.preventDefault();
+      if (!orgId || !question.trim()) return;
+      setError(null);
+      setBusy(true);
+      try {
+        const res = await api(`/api/v1/ask?organization_id=${orgId}`, {
+          method: "POST",
+          body: JSON.stringify({ question: question.trim(), top_k: 6 }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { detail?: string };
+          setError(body.detail || "No se pudo ejecutar la consulta.");
+          return;
+        }
+        setResult((await res.json()) as AskResponse);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [orgId, question],
+  );
+
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <Link href="/login" className="btn">
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
     );
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMessage("");
-    setResult(null);
-    setFeedbackSent(null);
-    setAskedQuestion(question);
-    try {
-      const payload: Record<string, unknown> = { question };
-      if (selectedDocs.length > 0) payload.document_ids = selectedDocs;
-      const res = await api(`/api/v1/ask?organization_id=${org}`, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      if (res.status === 402) {
-        setMessage("Your plan's monthly query quota is exhausted.");
-      } else if (res.status === 503) {
-        setMessage("Question answering is not enabled on this server.");
-      } else if (!res.ok) {
-        setMessage("The question could not be answered.");
-      } else {
-        setResult((await res.json()) as Answer);
-        await loadHistory(org);
-      }
-    } catch {
-      setMessage("The question could not be answered.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function exportAnswer() {
-    if (!result) return;
-    const blob = new Blob([JSON.stringify({ question, ...result }, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "answer-with-citations.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function sendFeedback(rating: "positive" | "negative") {
-    if (!org || !result || !askedQuestion) return;
-    const ok = await submitAnswerFeedback(org, {
-      question: askedQuestion,
-      answer: result.answer,
-      rating,
-      cited_document_ids: Array.from(new Set(result.citations.map((c) => c.document_id))),
-    });
-    if (ok) setFeedbackSent(rating);
-  }
-
   return (
-    <main>
-      <Nav current="ask" />
-      <section className="panel wide-panel">
-        <h1>Ask your documents</h1>
-        <p>
-          Answers are grounded in your processed documents and always name the document and page
-          they come from. If nothing relevant is found, the answer abstains instead of guessing.
-        </p>
-        <div className="chip-list">
-          {SUGGESTIONS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className="linkbutton"
-              onClick={() => setQuestion(s)}
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-        <form onSubmit={submit}>
-          <label>
-            Question
-            <input
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              minLength={3}
-              maxLength={500}
-              required
-            />
-          </label>
-          {docs.length > 0 && (
-            <details>
-              <summary>
-                Scope to specific documents (
-                {selectedDocs.length ? `${selectedDocs.length} selected` : "all accessible"})
-              </summary>
-              <ul>
-                {docs.slice(0, 20).map((d) => (
-                  <li key={d.id}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={selectedDocs.includes(d.id)}
-                        onChange={() => toggleDoc(d.id)}
-                      />{" "}
-                      {d.filename}
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          <button disabled={busy || !org}>{busy ? "Searching…" : "Ask"}</button>
-        </form>
-        {message && <p role="status">{message}</p>}
-      </section>
+    <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow="Consulta directa"
+        title="Búsqueda y respuesta con citas"
+        description="Consulta puntual sobre los documentos autorizados. Para conversaciones completas y herramientas avanzadas usa DocMind Assistant."
+        actions={
+          <Link href="/assistant" className="btn">
+            Ir a DocMind Assistant
+          </Link>
+        }
+      />
 
-      {result && (
-        <section className="panel wide-panel" aria-live="polite">
-          <div className="viewerbar">
-            <h2>{result.abstained ? "No answer found" : "Answer"}</h2>
-            <button type="button" onClick={exportAnswer}>
-              Export JSON
-            </button>
-          </div>
-          <p>{result.answer}</p>
-          {!result.abstained && (
-            <div className="toolbar" style={{ marginTop: 8, marginBottom: 12 }}>
-              {feedbackSent ? (
-                <span className="badge ok" role="status">
-                  Feedback recorded ({feedbackSent})
-                </span>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="linkbutton"
-                    onClick={() => void sendFeedback("positive")}
-                  >
-                    Helpful ✓
-                  </button>
-                  <button
-                    type="button"
-                    className="linkbutton"
-                    onClick={() => void sendFeedback("negative")}
-                  >
-                    Incorrect ✗
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          {result.citations.length > 0 && (
-            <>
-              <h3>Sources</h3>
-              <ul>
-                {result.citations.map((c) => (
-                  <li key={`${c.document_id}-${c.page}`}>
-                    <Link href={`/documents/${c.document_id}`}>{c.label}</Link>
-                    {c.chunk_index !== null && <small> · fragment {c.chunk_index + 1}</small>}
-                    {c.excerpt && <blockquote>{c.excerpt}</blockquote>}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {(result.conflicts ?? []).length > 0 && (
-            <div role="alert">
-              <h3>Sources that may disagree</h3>
-              <p>
-                These passages give different dates, figures or a negation for what looks like the
-                same statement. Check both before relying on the answer.
-              </p>
-              <ul>
-                {(result.conflicts ?? []).map((conflict, i) => (
-                  <li key={i}>
-                    {conflict.sources.map((s) => (
-                      <blockquote key={`${s.document_id}-${s.page}`}>
-                        <Link href={`/documents/${s.document_id}`}>
-                          {s.document}, p.{s.page}
-                        </Link>
-                        : {s.text}
-                      </blockquote>
-                    ))}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
-      {history.length > 0 && (
-        <section className="panel wide-panel">
-          <h2>Recent query history</h2>
-          <ul>
-            {history.map((h) => (
-              <li key={h.id}>
-                <span>
-                  <strong>{h.question}</strong>
-                  <br />
-                  <small>{h.answer_preview}</small>
-                </span>
-                <span className="badge">{h.abstained ? "Abstained" : "Answered"}</span>
-              </li>
-            ))}
-          </ul>
+      <div className="stack">
+        <section className="panel">
+          <form onSubmit={submit}>
+            <label>
+              Pregunta sobre tus documentos
+              <textarea
+                rows={3}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="Ej. ¿Cuál es el plazo de pago y vigencia establecidos en el contrato?"
+                required
+              />
+            </label>
+            <div className="toolbar">
+              <button type="submit" disabled={busy || !question.trim()}>
+                {busy ? "Consultando..." : "Consultar documentos"}
+              </button>
+            </div>
+          </form>
         </section>
-      )}
-    </main>
+
+        {result && (
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Respuesta fundamentada</h2>
+              <Badge tone={result.abstained ? "warn" : "ok"}>
+                {result.abstained ? "Evidencia insuficiente" : "Con respaldo documental"}
+              </Badge>
+            </div>
+            <p style={{ whiteSpace: "pre-wrap", color: "var(--ink-primary)" }}>{result.answer}</p>
+
+            {result.citations.length > 0 && (
+              <div className="stack">
+                <h3 style={{ fontSize: 13.5 }}>Fuentes citadas</h3>
+                {result.citations.map((c, idx) => (
+                  <blockquote key={`${c.document_id}-${idx}`} className="citation-quote">
+                    <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                      <Link
+                        href={`/documents/${c.document_id}?page=${c.page_number}`}
+                        style={{ color: "var(--accent)", fontWeight: 600 }}
+                      >
+                        {c.filename}, p.{c.page_number}
+                      </Link>
+                      <span>fragmento {idx + 1}</span>
+                    </div>
+                    <div>{c.snippet}</div>
+                  </blockquote>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </AppShell>
   );
 }

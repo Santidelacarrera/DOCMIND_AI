@@ -1,312 +1,579 @@
 "use client";
 
 import Link from "next/link";
-import { DragEvent, FormEvent, useEffect, useState } from "react";
+import { DragEvent, FormEvent, useCallback, useEffect, useState } from "react";
+import AppShell from "../../components/AppShell";
+import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { api } from "../../lib/api";
+import {
+  formatBytesCL,
+  formatDateTimeCL,
+  formatNumberCL,
+  translateCategory,
+  translateStatus,
+} from "../../lib/format";
+import { useWorkspace } from "../../lib/workspace";
 
-import Nav from "../../components/Nav";
-import { API_URL, api, csrfHeaders } from "../../lib/api";
+type Project = { id: string; name: string; description: string | null };
 
-type Organization = { id: string; name: string };
-type Project = { id: string; name: string };
-type Document = {
+type DocItem = {
   id: string;
   filename: string;
+  mime_type: string;
+  size_bytes: number;
+  pages: number;
+  category: string | null;
+  tags: string[];
+  tables_detected: number;
   status: string | null;
-  category?: string | null;
-  tags?: string[];
-  pages?: number | null;
-  project_id?: string;
-};
-type Schema = { id: string; name: string; active: boolean };
-
-const ACCEPTED_FILES =
-  ".pdf,.docx,.txt,.md,.csv,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,image/png,image/jpeg,image/webp,image/tiff";
-
-const UPLOAD_ERRORS: Record<string, string> = {
-  FILE_TOO_LARGE: "The file exceeds the size limit.",
-  UNSUPPORTED_FILE_TYPE: "Supported formats: PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, PNG, JPG, WEBP, TIFF.",
-  DOCUMENT_INVALID: "The document could not be read or appears corrupted.",
-  ACTIVE_CONTENT_REJECTED: "The document contains macros or embedded active content and was rejected.",
-  PDF_ENCRYPTED: "Encrypted documents are not supported.",
-  DOCUMENT_ENCRYPTED: "Encrypted documents are not supported.",
-  PDF_PAGE_LIMIT_EXCEEDED: "The document has too many pages.",
-  DUPLICATE_DOCUMENT: "This document was already uploaded to the project.",
-  QUOTA_EXCEEDED: "Your plan's monthly quota or storage limit is exhausted.",
-  MALWARE_DETECTED: "The file was rejected by the malware scanner.",
-  RATE_LIMITED: "Too many uploads. Try again in a minute.",
+  failure_code: string | null;
+  created_at: string;
+  project_id: string;
 };
 
-async function uploadError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return UPLOAD_ERRORS[body.detail] ?? "Please try again.";
-  } catch {}
-  return "Please try again.";
+type SchemaItem = {
+  id: string;
+  name: string;
+  active_version?: number;
+  versions: Array<{ id: string; version: number }>;
+};
+
+type QueueUpload = {
+  name: string;
+  size: number;
+  state: "pending" | "uploading" | "done" | "duplicate" | "error";
+  detail?: string;
+};
+
+function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral" {
+  const s = (status || "").toUpperCase();
+  if (s === "COMPLETED") return "ok";
+  if (s === "FAILED" || s === "CANCELLED") return "danger";
+  if (["QUEUED", "PROCESSING", "OCR_PROCESSING", "EXTRACTING", "VALIDATING"].includes(s)) return "warn";
+  return "neutral";
 }
 
-export default function Documents() {
-  const [organizationId, setOrganizationId] = useState("");
+export default function DocumentsPage() {
+  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
+  const [schemas, setSchemas] = useState<SchemaItem[]>([]);
+  const [docs, setDocs] = useState<DocItem[]>([]);
   const [projectId, setProjectId] = useState("");
-  const [schemas, setSchemas] = useState<Schema[]>([]);
-  const [schemaId, setSchemaId] = useState("");
-  const [documents, setDocuments] = useState<Document[]>([]);
-  const [file, setFile] = useState<File | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [message, setMessage] = useState("");
-  const [projectName, setProjectName] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [schemaVersionId, setSchemaVersionId] = useState("");
 
-  async function load(orgId: string, q = search, st = statusFilter, cat = categoryFilter) {
+  const [filterText, setFilterText] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
+  const [filterCategory, setFilterCategory] = useState("");
+  const [filterProject, setFilterProject] = useState("");
+
+  const [files, setFiles] = useState<File[]>([]);
+  const [queueStatus, setQueueStatus] = useState<QueueUpload[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+  const [busyUpload, setBusyUpload] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
+      }
+    });
+  }, []);
+
+  const loadData = useCallback(async () => {
+    if (!orgId) return;
     const params = new URLSearchParams({ organization_id: orgId });
-    if (q.trim()) params.set("q", q.trim());
-    if (st) params.set("status", st);
-    if (cat) params.set("category", cat);
+    if (filterText.trim()) params.set("q", filterText.trim());
+    if (filterStatus) params.set("status", filterStatus);
+    if (filterCategory) params.set("category", filterCategory);
+    if (filterProject) params.set("project_id", filterProject);
 
-    const [projectResult, documentResult, schemaResult] = await Promise.allSettled([
+    const [projRes, docsRes, schemaRes] = await Promise.all([
       api(`/api/v1/projects?organization_id=${orgId}`),
       api(`/api/v1/documents?${params.toString()}`),
       api(`/api/v1/schemas?organization_id=${orgId}`),
     ]);
-    if (projectResult.status === "fulfilled" && projectResult.value.ok) {
-      const values = (await projectResult.value.json()) as Project[];
-      setProjects(values);
-      setProjectId((prev) => prev || values[0]?.id || "");
+
+    if (projRes.ok) {
+      const list = (await projRes.json()) as Project[];
+      setProjects(list);
+      if (list.length > 0) {
+        setProjectId((prev) => (prev && list.some((p) => p.id === prev) ? prev : list[0].id));
+      } else {
+        setProjectId("");
+      }
     }
-    if (documentResult.status === "fulfilled" && documentResult.value.ok) {
-      setDocuments((await documentResult.value.json()) as Document[]);
+    if (docsRes.ok) {
+      setDocs((await docsRes.json()) as DocItem[]);
     }
-    if (schemaResult.status === "fulfilled" && schemaResult.value.ok) {
-      setSchemas((await schemaResult.value.json()) as Schema[]);
+    if (schemaRes.ok) {
+      const rawSchemas = (await schemaRes.json()) as Array<{ id: string; name: string }>;
+      const withVersions = await Promise.all(
+        rawSchemas.map(async (s) => {
+          const vRes = await api(`/api/v1/schemas/${s.id}/versions?organization_id=${orgId}`);
+          const versions = vRes.ok
+            ? ((await vRes.json()) as Array<{ id: string; version: number }>)
+            : [];
+          return { ...s, versions };
+        }),
+      );
+      setSchemas(withVersions);
     }
-  }
+  }, [orgId, filterText, filterStatus, filterCategory, filterProject]);
 
   useEffect(() => {
-    void (async () => {
-      const response = await api("/api/v1/organizations");
-      if (!response.ok) return;
-      const organizations = (await response.json()) as Organization[];
-      const first = organizations[0];
-      if (first) {
-        setOrganizationId(first.id);
-        await load(first.id, "", "", "");
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void Promise.resolve().then(loadData);
+  }, [loadData]);
 
-  async function createProject(event: FormEvent) {
-    event.preventDefault();
-    if (!organizationId || !projectName.trim()) return;
-    const response = await api(
-      `/api/v1/projects?organization_id=${encodeURIComponent(organizationId)}&name=${encodeURIComponent(projectName.trim())}`,
-      { method: "POST" },
-    );
-    if (response.ok) {
-      setProjectName("");
-      setMessage("Project created.");
-      await load(organizationId);
-    } else setMessage("Could not create the project.");
-  }
-
-  async function remove(id: string) {
-    if (!window.confirm("Delete this document? The stored file is removed permanently.")) return;
-    const response = await api(
-      `/api/v1/documents/${id}?organization_id=${encodeURIComponent(organizationId)}`,
-      { method: "DELETE" },
-    );
-    if (response.ok) {
-      setMessage("Document deleted.");
-      await load(organizationId);
-    } else setMessage("Could not delete the document.");
-  }
-
-  async function retryJob(id: string) {
-    const response = await api(
-      `/api/v1/documents/${id}/process?organization_id=${encodeURIComponent(organizationId)}`,
-      { method: "POST" },
-    );
-    if (response.ok) {
-      setMessage("Reprocessing queued.");
-      await load(organizationId);
-    } else setMessage("Could not restart processing.");
-  }
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!file || !organizationId || !projectId) return;
-    setUploading(true);
-    const data = new FormData();
-    data.append("file", file);
-    const schemaParam = schemaId ? `&schema_id=${encodeURIComponent(schemaId)}` : "";
-    const response = await fetch(
-      `${API_URL}/api/v1/documents?organization_id=${encodeURIComponent(organizationId)}&project_id=${encodeURIComponent(projectId)}${schemaParam}`,
-      { method: "POST", body: data, credentials: "include", headers: csrfHeaders() },
-    );
-    setUploading(false);
-    if (response.ok) {
-      setMessage("Document queued for processing.");
-      setFile(null);
-      await load(organizationId);
-    } else setMessage(`Upload failed: ${await uploadError(response)}`);
-  }
-
-  function onDrop(e: DragEvent<HTMLDivElement>) {
+  async function createProject(e: FormEvent) {
     e.preventDefault();
-    setDragging(false);
-    const dropped = e.dataTransfer.files?.[0];
-    if (dropped) setFile(dropped);
+    if (!orgId || !newProjectName.trim()) return;
+    setError(null);
+    const res = await api(
+      `/api/v1/projects?organization_id=${orgId}&name=${encodeURIComponent(newProjectName.trim())}`,
+      { method: "POST" },
+    );
+    if (!res.ok) {
+      setError("No se pudo crear el proyecto.");
+      return;
+    }
+    const created = (await res.json()) as Project;
+    setNewProjectName("");
+    setNotice(`Proyecto "${created.name}" creado.`);
+    await loadData();
+    setProjectId(created.id);
   }
+
+  function appendFiles(incoming: FileList | null) {
+    if (!incoming || incoming.length === 0) return;
+    const list = Array.from(incoming);
+    setFiles((prev) => [...prev, ...list]);
+    setQueueStatus((prev) => [
+      ...prev,
+      ...list.map((f) => ({ name: f.name, size: f.size, state: "pending" as const })),
+    ]);
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setDragActive(false);
+    appendFiles(e.dataTransfer.files);
+  }
+
+  async function uploadQueue(e: FormEvent) {
+    e.preventDefault();
+    if (!orgId || !projectId || files.length === 0) return;
+    setError(null);
+    setNotice(null);
+    setBusyUpload(true);
+
+    let okCount = 0;
+    let dupCount = 0;
+    const statuses: QueueUpload[] = files.map((f) => ({
+      name: f.name,
+      size: f.size,
+      state: "pending",
+    }));
+    setQueueStatus([...statuses]);
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        statuses[i] = { ...statuses[i], state: "uploading" };
+        setQueueStatus([...statuses]);
+
+        const fd = new FormData();
+        fd.append("file", f);
+        const query = new URLSearchParams({
+          organization_id: orgId,
+          project_id: projectId,
+        });
+        if (schemaVersionId) query.set("schema_version_id", schemaVersionId);
+
+        const res = await api(`/api/v1/documents?${query.toString()}`, {
+          method: "POST",
+          body: fd,
+        });
+
+        if (res.status === 200 || res.status === 202) {
+          const data = (await res.json().catch(() => ({}))) as { duplicate?: boolean; document_id?: string };
+          if (data.duplicate) {
+            dupCount += 1;
+            statuses[i] = { ...statuses[i], state: "duplicate", detail: "Ya existe en el proyecto" };
+          } else {
+            okCount += 1;
+            statuses[i] = { ...statuses[i], state: "done", detail: "En cola de procesamiento" };
+          }
+        } else {
+          const err = (await res.json().catch(() => ({}))) as { detail?: string };
+          statuses[i] = {
+            ...statuses[i],
+            state: "error",
+            detail: err.detail || `Error HTTP ${res.status}`,
+          };
+        }
+        setQueueStatus([...statuses]);
+      }
+
+      setNotice(
+        `Carga finalizada: ${okCount} archivo(s) ingresados${dupCount ? `, ${dupCount} duplicado(s) omitidos` : ""}.`,
+      );
+      setFiles([]);
+      await loadData();
+    } finally {
+      setBusyUpload(false);
+    }
+  }
+
+  async function processDoc(id: string) {
+    if (!orgId) return;
+    const res = await api(`/api/v1/documents/${id}/process?organization_id=${orgId}`, { method: "POST" });
+    if (res.ok) {
+      setNotice("Reprocesamiento encolado.");
+      await loadData();
+    } else {
+      setError("No se pudo iniciar el reprocesamiento.");
+    }
+  }
+
+  async function deleteDoc(id: string, filename: string) {
+    if (!orgId) return;
+    const res = await api(`/api/v1/documents/${id}?organization_id=${orgId}`, { method: "DELETE" });
+    if (res.ok) {
+      setNotice(`Documento "${filename}" eliminado.`);
+      await loadData();
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo eliminar el documento.");
+    }
+  }
+
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <Link href="/login" className="btn">
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const projectMap = new Map(projects.map((p) => [p.id, p.name]));
 
   return (
-    <main>
-      <Nav current="documents" />
-      <section className="panel wide-panel">
-        <h1>Upload a document</h1>
-        <p>
-          Supports PDF, Word (.docx), TXT, Markdown, CSV, Excel (.xlsx), PowerPoint (.pptx) and
-          scanned images (PNG, JPG, WEBP, TIFF).
-        </p>
-        <form onSubmit={createProject}>
-          <label>
-            New project
-            <input
-              value={projectName}
-              maxLength={160}
-              onChange={(event) => setProjectName(event.target.value)}
-              placeholder="Invoices 2026"
-            />
-          </label>
-          <button disabled={!projectName.trim()}>Create project</button>
-        </form>
-        {!projects.length && <p>Create a project before uploading.</p>}
-        <form onSubmit={submit}>
-          <label>
-            Project
-            <select value={projectId} onChange={(event) => setProjectId(event.target.value)} required>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Extraction schema
-            <select value={schemaId} onChange={(event) => setSchemaId(event.target.value)}>
-              <option value="">Use the project/org default</option>
-              {schemas
-                .filter((s) => s.active)
-                .map((schema) => (
-                  <option key={schema.id} value={schema.id}>
-                    {schema.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <div
-            className={`dropzone ${dragging ? "active" : ""}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-          >
-            <label>
-              PDF, Word, Spreadsheet, Slides or Image
-              <input
-                type="file"
-                accept={ACCEPTED_FILES}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                required={!file}
-              />
-            </label>
-            {file && <small>Selected: {file.name}</small>}
-          </div>
-          <button disabled={!projectId || !file || uploading}>
-            {uploading ? "Uploading…" : "Upload and process"}
+    <AppShell current="documents" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow="Biblioteca documental"
+        title="Documentos y expedientes"
+        description="Carga uno o múltiples archivos con detección automática de duplicados por huella SHA-256, clasificación y extracción estructurada."
+        actions={
+          <button type="button" className="btn-secondary" onClick={() => void loadData()}>
+            Actualizar lista
           </button>
-        </form>
-        {message && <p role="status">{message}</p>}
-      </section>
+        }
+      />
 
-      <section className="panel wide-panel">
-        <div className="viewerbar">
-          <h2>Documents ({documents.length})</h2>
-          <Link href="/intelligence">Compare documents</Link>
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+      {notice && (
+        <div style={{ marginBottom: 14 }}>
+          <AlertBanner tone="ok">{notice}</AlertBanner>
         </div>
-        <form
-          className="toolbar"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (organizationId) void load(organizationId);
-          }}
-        >
-          <input
-            type="search"
-            placeholder="Search text, filename or category…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">All statuses</option>
-            <option value="COMPLETED">COMPLETED</option>
-            <option value="QUEUED">QUEUED</option>
-            <option value="PROCESSING">PROCESSING</option>
-            <option value="FAILED">FAILED</option>
-          </select>
-          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-            <option value="">All categories</option>
-            <option value="invoice">Invoice</option>
-            <option value="contract">Contract</option>
-            <option value="policy">Policy</option>
-            <option value="spreadsheet">Spreadsheet</option>
-            <option value="presentation">Presentation</option>
-            <option value="financial_report">Financial report</option>
-            <option value="general">General</option>
-          </select>
-          <button type="submit">Filter</button>
-        </form>
-        <ul>
-          {documents.map((document) => (
-            <li key={document.id}>
-              <span>
-                <Link href={`/documents/${document.id}`}>{document.filename}</Link>{" "}
-                {document.category && <span className="badge">{document.category}</span>}{" "}
-                {(document.tags ?? []).slice(0, 3).map((t) => (
-                  <span key={t} className="badge">
-                    #{t}
-                  </span>
-                ))}
-              </span>
-              <span>
-                <small>{document.status ?? ""}</small>{" "}
-                {document.status === "FAILED" && (
+      )}
+
+      <div className="stack">
+        <div className="grid-2">
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>1. Proyecto de destino</h2>
+              <Link href="/projects" style={{ color: "var(--accent)", fontSize: 12.5 }}>
+                Permisos por proyecto
+              </Link>
+            </div>
+            <form onSubmit={createProject}>
+              <label>
+                Crear nuevo proyecto o expediente
+                <div className="toolbar">
+                  <input
+                    type="text"
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                    placeholder="Ej. Auditoría Tributaria 2026"
+                    style={{ flex: 1 }}
+                  />
+                  <button type="submit" disabled={!newProjectName.trim()}>
+                    Crear proyecto
+                  </button>
+                </div>
+              </label>
+            </form>
+
+            <label htmlFor="upload-project-select">
+              Proyecto seleccionado para carga
+              <select
+                id="upload-project-select"
+                aria-label="Proyecto"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                {projects.length === 0 ? (
+                  <option value="">Crea un proyecto primero</option>
+                ) : (
+                  projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+
+            <label htmlFor="upload-schema-select">
+              Esquema JSON de extracción (opcional)
+              <select
+                id="upload-schema-select"
+                value={schemaVersionId}
+                onChange={(e) => setSchemaVersionId(e.target.value)}
+              >
+                <option value="">Detección automática según documento</option>
+                {schemas.flatMap((s) =>
+                  s.versions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {s.name} (v{v.version})
+                    </option>
+                  )),
+                )}
+              </select>
+            </label>
+          </section>
+
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>2. Carga múltiple de archivos</h2>
+              <Badge>{files.length} en cola</Badge>
+            </div>
+            <form onSubmit={uploadQueue}>
+              <div
+                className={`dropzone${dragActive ? " active" : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+              >
+                <p style={{ marginBottom: 10, fontSize: 13 }}>
+                  Arrastra PDF, Word, Excel, PowerPoint o imágenes aquí, o selecciona archivos manualmente.
+                </p>
+                <input
+                  type="file"
+                  aria-label="Seleccionar archivos"
+                  multiple
+                  onChange={(e) => appendFiles(e.target.files)}
+                />
+              </div>
+
+              {queueStatus.length > 0 && (
+                <ul className="clean-list" style={{ fontSize: 12.5 }}>
+                  {queueStatus.map((q, idx) => (
+                    <li key={`${q.name}-${idx}`}>
+                      <span>
+                        <strong>{q.name}</strong> ({formatBytesCL(q.size)})
+                        {q.detail ? ` — ${q.detail}` : ""}
+                      </span>
+                      <Badge
+                        tone={
+                          q.state === "done"
+                            ? "ok"
+                            : q.state === "error"
+                              ? "danger"
+                              : q.state === "duplicate" || q.state === "uploading"
+                                ? "warn"
+                                : "neutral"
+                        }
+                      >
+                        {q.state === "pending"
+                          ? "Listo"
+                          : q.state === "uploading"
+                            ? "Subiendo"
+                            : q.state === "done"
+                              ? "Subido"
+                              : q.state === "duplicate"
+                                ? "Duplicado"
+                                : "Error"}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="toolbar">
+                <button type="submit" disabled={busyUpload || files.length === 0 || !projectId}>
+                  {busyUpload ? "Subiendo archivos..." : "Subir y procesar"}
+                </button>
+                {files.length > 0 && (
                   <button
                     type="button"
-                    className="linkbutton"
-                    onClick={() => void retryJob(document.id)}
+                    className="btn-secondary"
+                    onClick={() => {
+                      setFiles([]);
+                      setQueueStatus([]);
+                    }}
                   >
-                    Retry
+                    Limpiar cola
                   </button>
-                )}{" "}
-                <button
-                  type="button"
-                  className="linkbutton"
-                  onClick={() => remove(document.id)}
-                  aria-label={`Delete ${document.filename}`}
-                >
-                  Delete
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </main>
+                )}
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <section className="panel stack">
+          <div className="section-head">
+            <h2>Documentos de la organización</h2>
+            <span style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>
+              {formatNumberCL(docs.length)} documento(s) visibles
+            </span>
+          </div>
+
+          <div className="grid-3">
+            <label>
+              Buscar por nombre o contenido
+              <input
+                type="search"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Ej. factura, contrato, RUT..."
+              />
+            </label>
+            <label>
+              Estado
+              <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+                <option value="">Todos los estados</option>
+                <option value="COMPLETED">Completado</option>
+                <option value="QUEUED">En cola</option>
+                <option value="PROCESSING">Procesando</option>
+                <option value="FAILED">Con error</option>
+              </select>
+            </label>
+            <label>
+              Proyecto
+              <select value={filterProject} onChange={(e) => setFilterProject(e.target.value)}>
+                <option value="">Todos los proyectos</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="toolbar">
+            <label style={{ minWidth: 220 }}>
+              Categoría documental
+              <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
+                <option value="">Todas las categorías</option>
+                <option value="invoice">Factura / DTE</option>
+                <option value="contract">Contrato</option>
+                <option value="policy">Póliza</option>
+                <option value="financial_report">Informe financiero</option>
+                <option value="spreadsheet">Planilla</option>
+                <option value="general">General</option>
+              </select>
+            </label>
+          </div>
+
+          {docs.length === 0 ? (
+            <EmptyState
+              title="No hay documentos que coincidan con el filtro"
+              description="Sube nuevos documentos arriba o ajusta los criterios de búsqueda."
+            />
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nombre</th>
+                    <th>Proyecto</th>
+                    <th>Categoría</th>
+                    <th>Estado</th>
+                    <th>Páginas</th>
+                    <th>Tamaño</th>
+                    <th>Fecha</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        <Link
+                          href={`/documents/${d.id}`}
+                          style={{ color: "var(--accent)", fontWeight: 500 }}
+                        >
+                          {d.filename}
+                        </Link>
+                        {d.tags.length > 0 && (
+                          <div style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>
+                            {d.tags.map((t) => (
+                              <span key={t} className="badge">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td>{projectMap.get(d.project_id) ?? "—"}</td>
+                      <td>{translateCategory(d.category)}</td>
+                      <td>
+                        <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
+                        {d.failure_code && (
+                          <div style={{ fontSize: 11, color: "var(--danger)", marginTop: 2 }}>
+                            {d.failure_code}
+                          </div>
+                        )}
+                      </td>
+                      <td className="tabular">{formatNumberCL(d.pages)}</td>
+                      <td className="tabular">{formatBytesCL(d.size_bytes)}</td>
+                      <td>{formatDateTimeCL(d.created_at)}</td>
+                      <td>
+                        <div className="toolbar">
+                          <Link href={`/documents/${d.id}`} className="btn btn-secondary btn-sm">
+                            Abrir
+                          </Link>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => void processDoc(d.id)}
+                          >
+                            Reprocesar
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            aria-label={`Eliminar ${d.filename}`}
+                            style={{ color: "var(--danger)" }}
+                            onClick={() => void deleteDoc(d.id, d.filename)}
+                          >
+                            Eliminar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </AppShell>
   );
 }

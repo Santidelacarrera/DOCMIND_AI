@@ -1,0 +1,34 @@
+"use client";
+
+import type { ReactNode } from "react";
+import type { OrgSummary } from "../lib/workspace";
+import Nav from "./Nav";
+
+export default function AppShell({
+  current,
+  orgs,
+  orgId,
+  onSelectOrg,
+  userEmail,
+  children,
+}: {
+  current?: string;
+  orgs?: OrgSummary[];
+  orgId?: string;
+  onSelectOrg?: (id: string) => void;
+  userEmail?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="app-layout">
+      <Nav
+        current={current}
+        orgs={orgs}
+        orgId={orgId}
+        onSelectOrg={onSelectOrg}
+        userEmail={userEmail}
+      />
+      <main className="app-main">{children}</main>
+    </div>
+  );
+}

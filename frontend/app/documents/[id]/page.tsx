@@ -1,551 +1,716 @@
 "use client";
-import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import Nav from "../../../components/Nav";
-import { API_URL, api, csrfHeaders } from "../../../lib/api";
 
-type Trust = "human_reviewed" | "automatic_evidenced" | "automatic_unverified";
-type Evidence = {
-  status: "exact" | "normalized" | "not_found" | "not_applicable" | "unavailable";
-  document_id: string;
-  page: number | null;
-  snippet: string | null;
-};
-type Field = {
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
+import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from "react";
+import AppShell from "../../../components/AppShell";
+import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
+import { API_URL, api } from "../../../lib/api";
+import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
+import { useWorkspace } from "../../../lib/workspace";
+
+type DocDetail = {
   id: string;
-  name: string;
-  value: unknown;
-  original_value: unknown;
-  confidence: number | null;
-  manually_verified: boolean;
-  needs_review: boolean;
-  correction_reason: string | null;
-  trust: Trust;
-  evidence: Evidence;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  pages: number;
+  category: string | null;
+  tags: string[];
+  tables_detected: number;
+  protected: boolean;
+  created_at: string;
 };
+
 type PreviewPage = {
   page_number: number;
   text: string;
   ocr_used: boolean;
   ocr_confidence: number | null;
 };
-type EntityEntry = { value: string; page: number; snippet: string };
-type SummaryResult = {
-  summary: string;
-  abstained: boolean;
-  bullet_points: { page: number; text: string }[];
+
+type FieldItem = {
+  id: string;
+  name: string;
+  value: unknown;
+  original_value: unknown;
+  confidence: number;
+  manually_verified: boolean;
+  needs_review: boolean;
+  correction_reason: string | null;
+  corrected_at: string | null;
+  trust: string;
+  evidence: { status: string; document_id: string; page: number | null; snippet: string | null };
 };
 
-const TRUST_TEXT: Record<Trust, string> = {
-  human_reviewed: "Confirmed or corrected by a person",
-  automatic_evidenced: "Found in the document text",
-  automatic_unverified: "Not verified automatically",
+type ExtractionPayload = {
+  run_id: string;
+  requires_review: boolean;
+  validation_issues: string[];
+  review: { status: string; pending_fields: string[]; approved_at: string | null };
+  method: { kind: string; text_source: string; confidence_calibrated: boolean };
+  model: string | null;
+  fields: FieldItem[];
 };
 
-function evidenceNote(evidence: Evidence): string {
-  if (evidence.status === "not_found") {
-    return "The value could not be found in the document text. Check it against the original.";
-  }
-  if (evidence.status === "exact" || evidence.status === "normalized") {
-    const where = evidence.page !== null ? `page ${evidence.page}` : "the document";
-    const how = evidence.status === "normalized" ? " (same number or date, different notation)" : "";
-    return `Source: ${where}${how}`;
-  }
-  return "No source location is available for this value.";
+type EntitiesPayload = {
+  dates?: string[];
+  amounts?: string[];
+  identifiers?: string[];
+  organizations?: string[];
+};
+
+function highlightMatch(text: string, query: string): ReactNode {
+  const clean = query.trim();
+  if (!clean) return text;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((part, idx) =>
+    part.toLowerCase() === clean.toLowerCase() ? <mark key={idx}>{part}</mark> : part,
+  );
 }
 
-type ValidationIssue = { field: string | null; rule: string; message: string };
-type Review = { status: "not_required" | "pending" | "approved"; pending_fields: string[] };
-const REASONS: [string, string][] = [
-  ["wrong_value", "Model value was wrong"],
-  ["missing_value", "Model missed the value"],
-  ["ocr_misread", "Scan was misread (OCR)"],
-  ["hallucinated_value", "Value is not in the document"],
-  ["format", "Formatting / normalisation"],
-  ["other", "Other"],
-];
-
-export default function DocumentDetail() {
+function DocumentViewerInner() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
-  const [org, setOrg] = useState("");
-  const [fields, setFields] = useState<Field[]>([]);
-  const [requiresReview, setRequiresReview] = useState(false);
-  const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
-  const [review, setReview] = useState<Review>({ status: "not_required", pending_fields: [] });
-  const [reason, setReason] = useState("wrong_value");
-  const [message, setMessage] = useState("Loading document…");
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [failed, setFailed] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [filename, setFilename] = useState("");
-  const [mimeType, setMimeType] = useState("");
-  const [category, setCategory] = useState("");
-  const [tagsText, setTagsText] = useState("");
-  const [pagesPreview, setPagesPreview] = useState<PreviewPage[]>([]);
-  const [tab, setTab] = useState<"fields" | "entities" | "summary">("fields");
-  const [entities, setEntities] = useState<Record<string, EntityEntry[]> | null>(null);
-  const [summary, setSummary] = useState<SummaryResult | null>(null);
+  const searchParams = useSearchParams();
+  const docId = params?.id ?? "";
+  const initialPage = Number(searchParams.get("page") || "1") || 1;
+  const initialSearch = searchParams.get("q") || "";
+
+  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
+  const [doc, setDoc] = useState<DocDetail | null>(null);
+  const [pages, setPages] = useState<PreviewPage[]>([]);
+  const [extraction, setExtraction] = useState<ExtractionPayload | null>(null);
+  const [entities, setEntities] = useState<EntitiesPayload | null>(null);
+  const [summaryText, setSummaryText] = useState<string>("");
+
+  const [viewMode, setViewMode] = useState<"text" | "embed">("text");
+  const [activePage, setActivePage] = useState(initialPage);
+  const [docSearch, setDocSearch] = useState(initialSearch);
+  const [rightTab, setRightTab] = useState<"fields" | "entities" | "summary" | "metadata">("fields");
+
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [metaCategory, setMetaCategory] = useState("");
+  const [metaTags, setMetaTags] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      const orgs = await api("/api/v1/organizations");
-      if (!orgs.ok) {
-        router.replace("/login");
-        return;
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
       }
-      const list = (await orgs.json()) as { id: string }[];
-      if (!list[0]) {
-        setMessage("No workspace is available.");
-        return;
-      }
-      const orgId = list[0].id;
-      setOrg(orgId);
-      const info = await api(`/api/v1/documents/${params.id}?organization_id=${orgId}`);
-      if (info.ok && !cancelled) {
-        const meta = (await info.json()) as {
-          filename?: string;
-          mime_type?: string;
-          category?: string | null;
-          tags?: string[];
-        };
-        setFilename(meta.filename ?? "");
-        setMimeType(meta.mime_type ?? "");
-        setCategory(meta.category ?? "");
-        setTagsText((meta.tags ?? []).join(", "));
-      }
-      const data = await api(
-        `/api/v1/documents/${params.id}/extraction?organization_id=${orgId}`,
-      );
-      if (data.ok) {
-        if (cancelled) return;
-        const payload = await data.json();
-        setFields(payload.fields);
-        setRequiresReview(Boolean(payload.requires_review));
-        setValidationIssues(payload.validation_issues ?? []);
-        setReview(payload.review ?? { status: "not_required", pending_fields: [] });
-        setMessage("");
-        const prev = await api(`/api/v1/documents/${params.id}/preview?organization_id=${orgId}`);
-        if (prev.ok && !cancelled) {
-          setPagesPreview(((await prev.json()) as { pages: PreviewPage[] }).pages);
-        }
-      } else {
-        const status = await api(
-          `/api/v1/documents/${params.id}/status?organization_id=${orgId}`,
-        );
-        if (cancelled) return;
-        if (!status.ok) {
-          setMessage("Document not found or not available.");
-          return;
-        }
-        const st = (await status.json()) as { status: string };
-        if (st?.status === "FAILED") {
-          setFailed(true);
-          setMessage("Processing failed. You can retry it.");
-          return;
-        }
-        setFailed(false);
-        setMessage(
-          `Processing (${st.status.toLowerCase().replace("_", " ")})… this page updates automatically.`,
-        );
-        timer = setTimeout(load, 1500);
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [params.id, router, reloadKey]);
-
-  async function save(field: Field) {
-    if (!org) return;
-    let value: unknown = draft;
-    try {
-      value = JSON.parse(draft);
-    } catch {}
-    const changed = JSON.stringify(value) !== JSON.stringify(field.original_value);
-    const why = changed ? reason : "confirmed";
-    const res = await api(
-      `/api/v1/extraction-fields/${field.id}?organization_id=${org}&reason=${encodeURIComponent(why)}`,
-      { method: "PATCH", body: JSON.stringify(value) },
-    );
-    if (res.ok) {
-      setFields(
-        fields.map((x) =>
-          x.id === field.id
-            ? { ...x, value, manually_verified: true, needs_review: false, correction_reason: why }
-            : x,
-        ),
-      );
-      setReview((r) => ({ ...r, pending_fields: r.pending_fields.filter((n) => n !== field.name) }));
-      setEditing(null);
-    } else setMessage("Could not save the field.");
-  }
-
-  async function approve() {
-    if (!org) return;
-    const res = await api(
-      `/api/v1/documents/${params.id}/review/approve?organization_id=${org}`,
-      { method: "POST" },
-    );
-    if (res.ok) {
-      setReview((r) => ({ ...r, status: "approved", pending_fields: [] }));
-      setMessage("");
-    } else if (res.status === 409) {
-      const body = (await res.json()) as { pending_fields?: string[] };
-      setMessage(`${(body.pending_fields ?? []).length} flagged field(s) still need a decision before approval.`);
-    } else setMessage("Could not approve the review.");
-  }
-
-  async function retry() {
-    if (!org) return;
-    const res = await api(
-      `/api/v1/documents/${params.id}/process?organization_id=${org}`,
-      { method: "POST" },
-    );
-    if (res.ok) {
-      setFailed(false);
-      setMessage("Processing restarted…");
-      setReloadKey((n) => n + 1);
-    } else setMessage("Could not restart processing.");
-  }
-
-  async function uploadVersion(file: File | undefined) {
-    if (!org || !file) return;
-    const data = new FormData();
-    data.append("file", file);
-    const res = await fetch(`${API_URL}/api/v1/documents/${params.id}/versions?organization_id=${org}`, {
-      method: "POST",
-      body: data,
-      credentials: "include",
-      headers: csrfHeaders(),
     });
-    if (res.status === 409) setMessage("The document is still processing, or this file is already another document.");
-    else if (!res.ok) setMessage("The new version could not be uploaded.");
-    else if ((await res.json()).status === "unchanged") setMessage("That file is the current version already.");
-    else {
-      setMessage("New version queued: it replaces the content, extractions and search index of this document.");
-      setReloadKey((n) => n + 1);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    if (!orgId || !docId) return;
+    setError(null);
+    const [dRes, pRes, eRes, entRes] = await Promise.all([
+      api(`/api/v1/documents/${docId}?organization_id=${orgId}`),
+      api(`/api/v1/documents/${docId}/preview?organization_id=${orgId}`),
+      api(`/api/v1/documents/${docId}/extraction?organization_id=${orgId}`),
+      api(`/api/v1/documents/${docId}/entities?organization_id=${orgId}`),
+    ]);
+
+    if (!dRes.ok) {
+      setError("No se encontró el documento o no tienes permiso para verlo.");
+      return;
     }
-  }
 
-  async function saveMetadata() {
-    if (!org) return;
-    const tags = tagsText
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const res = await api(`/api/v1/documents/${params.id}/metadata?organization_id=${org}`, {
-      method: "PATCH",
-      body: JSON.stringify({ category: category || null, tags }),
+    const dData = (await dRes.json()) as DocDetail;
+    setDoc(dData);
+    setMetaCategory(dData.category ?? "");
+    setMetaTags((dData.tags ?? []).join(", "));
+
+    if (pRes.ok) {
+      const pData = (await pRes.json()) as { pages: PreviewPage[] };
+      setPages(pData.pages ?? []);
+    }
+    if (eRes.ok) {
+      const exData = (await eRes.json()) as ExtractionPayload;
+      setExtraction(exData);
+      const nextEdits: Record<string, string> = {};
+      for (const f of exData.fields) {
+        nextEdits[f.id] = typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? "");
+      }
+      setEdits(nextEdits);
+    }
+    if (entRes.ok) {
+      setEntities((await entRes.json()) as EntitiesPayload);
+    }
+  }, [orgId, docId]);
+
+  useEffect(() => {
+    void Promise.resolve().then(loadAll);
+  }, [loadAll]);
+
+  async function uploadNewVersion(file: File | undefined) {
+    if (!file || !orgId || !docId) return;
+    setError(null);
+    setNotice(null);
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await api(`/api/v1/documents/${docId}/versions?organization_id=${orgId}`, {
+      method: "POST",
+      body: fd,
     });
-    if (res.ok) setMessage("Metadata updated.");
-    else setMessage("Could not update metadata.");
+    if (res.status === 200) {
+      const body = (await res.json().catch(() => ({}))) as { duplicate?: boolean };
+      if (body.duplicate) {
+        setNotice("Este archivo ya corresponde a la versión actual.");
+        return;
+      }
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo subir la nueva versión.");
+      return;
+    }
+    setNotice("Nueva versión encolada para procesamiento.");
+    await loadAll();
   }
 
-  async function loadEntities() {
-    setTab("entities");
-    if (!org || entities) return;
-    const res = await api(`/api/v1/documents/${params.id}/entities?organization_id=${org}`);
-    if (res.ok) setEntities(((await res.json()) as { entities: Record<string, EntityEntry[]> }).entities);
+  function jumpToCitation(pageNum: number | null, snippet: string | null) {
+    if (pageNum && pageNum > 0) setActivePage(pageNum);
+    if (snippet) setDocSearch(snippet.slice(0, 48).trim());
+    setViewMode("text");
+  }
+
+  async function saveField(field: FieldItem) {
+    if (!orgId) return;
+    setError(null);
+    setNotice(null);
+    const raw = edits[field.id] ?? "";
+    const q = new URLSearchParams({ organization_id: orgId });
+    const r = (reasons[field.id] ?? "").trim();
+    if (r) q.set("reason", r);
+
+    const res = await api(`/api/v1/extraction-fields/${field.id}?${q.toString()}`, {
+      method: "PATCH",
+      body: JSON.stringify({ value: raw }),
+    });
+    if (!res.ok) {
+      setError(`No se pudo guardar el campo "${field.name}".`);
+      return;
+    }
+    setNotice(`Campo "${field.name}" actualizado conservando el valor original.`);
+    await loadAll();
+  }
+
+  async function approveReview() {
+    if (!orgId || !docId) return;
+    setError(null);
+    const res = await api(`/api/v1/documents/${docId}/review/approve?organization_id=${orgId}`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string; pending_fields?: string[] };
+      setError(
+        body.pending_fields?.length
+          ? `Aún faltan campos por revisar: ${body.pending_fields.join(", ")}`
+          : body.detail || "No se pudo aprobar la revisión.",
+      );
+      return;
+    }
+    setNotice("Revisión aprobada y registrada en auditoría.");
+    await loadAll();
   }
 
   async function runSummary() {
-    setTab("summary");
-    if (!org || summary) return;
-    const res = await api(`/api/v1/documents/${params.id}/summarize?organization_id=${org}`, {
+    if (!orgId || !docId) return;
+    const res = await api(`/api/v1/documents/${docId}/summarize?organization_id=${orgId}`, {
       method: "POST",
       body: JSON.stringify({ max_sentences: 5 }),
     });
-    if (res.ok) setSummary((await res.json()) as SummaryResult);
+    if (res.ok) {
+      const data = (await res.json()) as { summary?: string };
+      setSummaryText(data.summary || "No se generó resumen extractivo.");
+    }
   }
 
-  function download(format: string) {
-    if (org)
-      window.open(
-        `${API_URL}/api/v1/documents/${params.id}/export?organization_id=${org}&format=${format}`,
-        "_blank",
-        "noopener,noreferrer",
-      );
+  async function saveMetadata(e: FormEvent) {
+    e.preventDefault();
+    if (!orgId || !docId) return;
+    const tags = metaTags
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const res = await api(`/api/v1/documents/${docId}/metadata?organization_id=${orgId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ category: metaCategory || null, tags }),
+    });
+    if (res.ok) {
+      setNotice("Metadatos actualizados.");
+      await loadAll();
+    } else {
+      setError("No se pudieron actualizar los metadatos.");
+    }
   }
 
-  const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(filename);
-  const isImage = /^image\/(png|jpeg|webp)$/i.test(mimeType) || /\.(png|jpe?g|webp)$/i.test(filename);
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <Link href="/login" className="btn">
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const downloadUrl = `${API_URL}/api/v1/documents/${docId}/download?organization_id=${encodeURIComponent(orgId)}`;
+  const isPdf = doc?.mime_type === "application/pdf";
+  const isImage = (doc?.mime_type || "").startsWith("image/");
+  const matchingPages = docSearch.trim()
+    ? pages.filter((p) => p.text.toLowerCase().includes(docSearch.trim().toLowerCase()))
+    : pages;
+  const visiblePage = pages.find((p) => p.page_number === activePage) ?? pages[0];
 
   return (
-    <main>
-      <Nav current="documents" />
-      <div className="detail">
-        <section className="viewer">
-          <div className="viewerbar">
-            <span>{filename || "Document"}</span>
-            {org && (
-              <a href={`${API_URL}/api/v1/documents/${params.id}/download?organization_id=${org}`}>
-                Download
-              </a>
+    <AppShell current="documents" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow="Visor documental"
+        title={doc?.filename ?? "Cargando documento..."}
+        description={
+          doc
+            ? `${translateCategory(doc.category)} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
+            : undefined
+        }
+        actions={
+          <>
+            <Link href="/documents" className="btn btn-secondary">
+              Volver a biblioteca
+            </Link>
+            {orgId && docId && (
+              <>
+                <a className="btn btn-secondary" href={downloadUrl} download>
+                  Descargar original
+                </a>
+                <a
+                  className="btn btn-secondary"
+                  download
+                  href={`${API_URL}/api/v1/documents/${docId}/export?organization_id=${encodeURIComponent(orgId)}&format=json`}
+                >
+                  JSON
+                </a>
+                <a
+                  className="btn btn-secondary"
+                  download
+                  href={`${API_URL}/api/v1/documents/${docId}/export?organization_id=${encodeURIComponent(orgId)}&format=csv`}
+                >
+                  CSV
+                </a>
+                <a
+                  className="btn btn-secondary"
+                  download
+                  href={`${API_URL}/api/v1/documents/${docId}/export?organization_id=${encodeURIComponent(orgId)}&format=xlsx`}
+                >
+                  XLSX
+                </a>
+              </>
             )}
-          </div>
-          {org && isPdf ? (
-            <iframe
-              title="PDF document"
-              src={`${API_URL}/api/v1/documents/${params.id}/download?organization_id=${org}&inline=true`}
-            />
-          ) : org && isImage ? (
-            <div>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="preview-img"
-                alt={filename}
-                src={`${API_URL}/api/v1/documents/${params.id}/download?organization_id=${org}&inline=true`}
-              />
-              {pagesPreview.length > 0 && (
-                <div className="page-preview">
-                  <strong>OCR text</strong>
-                  {pagesPreview.map((p) => (
-                    <pre key={p.page_number}>{p.text || "(no text recognized)"}</pre>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : pagesPreview.length > 0 ? (
-            <div className="page-preview">
-              {pagesPreview.map((p) => (
-                <div key={p.page_number}>
-                  <small>
-                    Page / Section {p.page_number}
-                    {p.ocr_used && p.ocr_confidence !== null
-                      ? ` · OCR ${Math.round(p.ocr_confidence * 100)}%`
-                      : ""}
-                  </small>
-                  <pre>{p.text}</pre>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="panel">Download the original to inspect this file.</p>
-          )}
-        </section>
+          </>
+        }
+      />
 
-        <section className="results">
-          <div className="viewerbar">
-            <strong>Extracted data</strong>
-            <span>
-              <button onClick={() => download("json")}>JSON</button>
-              <button onClick={() => download("csv")}>CSV</button>
-              <button onClick={() => download("xlsx")}>XLSX</button>
-            </span>
-          </div>
-          <div className="tabs">
-            <button
-              type="button"
-              className={tab === "fields" ? "active" : ""}
-              onClick={() => setTab("fields")}
-            >
-              Fields
-            </button>
-            <button
-              type="button"
-              className={tab === "entities" ? "active" : ""}
-              onClick={() => void loadEntities()}
-            >
-              Entities
-            </button>
-            <button
-              type="button"
-              className={tab === "summary" ? "active" : ""}
-              onClick={() => void runSummary()}
-            >
-              Summary
-            </button>
-          </div>
-          {message && <p role="status">{message}</p>}
-          {failed && <button onClick={retry}>Retry processing</button>}
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+      {notice && (
+        <div style={{ marginBottom: 14 }}>
+          <AlertBanner tone="ok">{notice}</AlertBanner>
+        </div>
+      )}
 
-          {tab === "fields" && (
-            <>
-              <div className="field">
-                <label>
-                  Category &amp; tags
-                  <input
-                    value={category}
-                    placeholder="contract, invoice…"
-                    onChange={(e) => setCategory(e.target.value)}
-                  />
-                  <input
-                    value={tagsText}
-                    placeholder="tag1, tag2"
-                    onChange={(e) => setTagsText(e.target.value)}
-                  />
-                </label>
-                <button type="button" onClick={() => void saveMetadata()}>
-                  Save tags
+      <div className="detail-grid">
+        <section className="viewer-pane" aria-label="Contenido del documento">
+          <div className="pane-bar">
+            <div className="toolbar">
+              <button
+                type="button"
+                className={viewMode === "text" ? "btn-sm" : "btn-secondary btn-sm"}
+                onClick={() => setViewMode("text")}
+              >
+                Texto por página
+              </button>
+              {(isPdf || isImage) && (
+                <button
+                  type="button"
+                  className={viewMode === "embed" ? "btn-sm" : "btn-secondary btn-sm"}
+                  onClick={() => setViewMode("embed")}
+                >
+                  Vista original
                 </button>
-              </div>
-              <label className="field">
-                Upload a new version
-                <input
-                  type="file"
-                  accept=".pdf,.docx,.txt,.md,.csv,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.tif,.tiff"
-                  onChange={(e) => void uploadVersion(e.target.files?.[0])}
-                />
-              </label>
-              {review.status === "approved" && <p role="status">Reviewed and approved.</p>}
-              {requiresReview && review.status !== "approved" && (
-                <div role="alert" className="field">
-                  <strong>Needs review</strong>
-                  {review.pending_fields.length > 0 && (
-                    <small>
-                      {review.pending_fields.length} field
-                      {review.pending_fields.length === 1 ? "" : "s"} still to check
-                    </small>
-                  )}
-                  <button onClick={approve} disabled={review.pending_fields.length > 0}>
-                    Approve review
-                  </button>
-                  <ul>
-                    {validationIssues.map((issue, index) => (
-                      <li key={index}>
-                        {issue.field ? `${issue.field}: ` : ""}
-                        {issue.message}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
               )}
-              {fields.length > 0 && (
-                <p>
-                  <small>
-                    Confidence values are scores reported by the extraction model. They are not
-                    calibrated probabilities: use the source location, not the percentage, to decide
-                    whether a value is right.
-                  </small>
-                </p>
-              )}
-              {fields.map((field) => {
-                const lowConfidence = field.needs_review;
-                const corrected =
-                  field.manually_verified &&
-                  JSON.stringify(field.value) !== JSON.stringify(field.original_value);
-                return (
-                  <article
-                    className={`field${lowConfidence ? " low-confidence" : ""}`}
-                    key={field.id}
-                  >
-                    <label>{field.name}</label>
-                    {editing === field.id ? (
-                      <>
-                        <input value={draft} onChange={(e) => setDraft(e.target.value)} />
-                        <select
-                          aria-label="Reason for the change"
-                          value={reason}
-                          onChange={(e) => setReason(e.target.value)}
-                        >
-                          {REASONS.map(([code, label]) => (
-                            <option key={code} value={code}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
-                        <button onClick={() => save(field)}>Save</button>
-                        <button onClick={() => setEditing(null)}>Cancel</button>
-                      </>
-                    ) : (
-                      <>
-                        <strong>{String(field.value ?? "—")}</strong>
-                        <small>{TRUST_TEXT[field.trust] ?? "Verification status unknown"}</small>
-                        <small>{evidenceNote(field.evidence)}</small>
-                        {field.evidence.snippet && (
-                          <blockquote>
-                            <small>{field.evidence.snippet}</small>
-                          </blockquote>
-                        )}
-                        {field.evidence.status === "not_found" && field.value !== null && (
-                          <small role="status">Not found in the document text</small>
-                        )}
-                        <small>
-                          {field.confidence !== null
-                            ? `Model score ${Math.round(field.confidence * 100)}% (not calibrated)`
-                            : "No model score"}
-                          {lowConfidence ? " · Needs review" : ""}
-                          {field.manually_verified ? " · Verified manually" : ""}
-                        </small>
-                        {corrected && (
-                          <small>
-                            Model said: {String(field.original_value ?? "—")}
-                            {field.correction_reason
-                              ? ` · reason: ${field.correction_reason.replace("_", " ")}`
-                              : ""}
-                          </small>
-                        )}
-                        <button
-                          onClick={() => {
-                            setEditing(field.id);
-                            setDraft(
-                              typeof field.value === "string"
-                                ? field.value
-                                : JSON.stringify(field.value),
-                            );
-                          }}
-                        >
-                          Edit
-                        </button>
-                      </>
-                    )}
-                  </article>
-                );
-              })}
-            </>
+            </div>
+
+            <div className="toolbar">
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={activePage <= 1}
+                onClick={() => setActivePage((p) => Math.max(1, p - 1))}
+              >
+                Anterior
+              </button>
+              <span className="tabular" style={{ fontSize: 12.5 }}>
+                Pág. {activePage} / {Math.max(1, pages.length)}
+              </span>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={activePage >= pages.length}
+                onClick={() => setActivePage((p) => Math.min(pages.length, p + 1))}
+              >
+                Siguiente
+              </button>
+            </div>
+          </div>
+
+          <div style={{ padding: "10px 14px", borderBottom: "1px solid var(--border-subtle)" }}>
+            <input
+              type="search"
+              aria-label="Buscar texto en el documento"
+              value={docSearch}
+              onChange={(e) => setDocSearch(e.target.value)}
+              placeholder="Buscar cláusula, RUT, monto o frase dentro del documento..."
+            />
+          </div>
+
+          {viewMode === "embed" && isPdf && (
+            <iframe
+              title={`Vista PDF de ${doc?.filename}`}
+              src={`${downloadUrl}&inline=true#page=${activePage}`}
+            />
           )}
 
-          {tab === "entities" && (
-            <div className="field">
-              {!entities ? (
-                <p>Loading entities…</p>
-              ) : (
-                Object.entries(entities).map(([kind, list]) => (
-                  <div key={kind}>
-                    <strong>{kind}</strong>
-                    {list.length ? (
-                      <ul>
-                        {list.map((e, i) => (
-                          <li key={i}>
-                            <span>{e.value}</span>
-                            <small>p.{e.page}</small>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p>None detected.</p>
-                    )}
-                  </div>
-                ))
-              )}
+          {viewMode === "embed" && isImage && (
+            <div className="page-preview">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="preview-img" src={`${downloadUrl}&inline=true`} alt={doc?.filename ?? "Documento"} />
             </div>
           )}
 
-          {tab === "summary" && (
-            <div className="field">
-              {!summary ? (
-                <p>Generating grounded summary…</p>
+          {viewMode === "text" && (
+            <div className="page-preview">
+              {pages.length === 0 ? (
+                <EmptyState
+                  title="Sin páginas extraídas aún"
+                  description="Ejecuta o espera a que finalice el procesamiento del documento."
+                />
               ) : (
                 <>
-                  <p>{summary.summary}</p>
-                  {summary.bullet_points.map((b, i) => (
-                    <blockquote key={i}>
-                      <small>p.{b.page}: </small>
-                      {b.text}
-                    </blockquote>
+                  {docSearch.trim() && (
+                    <p style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                      Coincidencias encontradas en {matchingPages.length} de {pages.length} página(s).
+                    </p>
+                  )}
+                  {(docSearch.trim() ? matchingPages : visiblePage ? [visiblePage] : pages).map((p) => (
+                    <article
+                      key={p.page_number}
+                      className={`page-card${p.page_number === activePage ? " active-page" : ""}`}
+                    >
+                      <div className="toolbar" style={{ justifyContent: "space-between" }}>
+                        <strong>Página {p.page_number}</strong>
+                        <div className="toolbar">
+                          {p.ocr_used && <Badge tone="accent">OCR aplicado</Badge>}
+                          {p.ocr_confidence !== null && (
+                            <Badge>{Math.round(p.ocr_confidence * 100)}% lectura OCR</Badge>
+                          )}
+                        </div>
+                      </div>
+                      <pre>{highlightMatch(p.text || "(Página sin texto legible)", docSearch)}</pre>
+                    </article>
                   ))}
                 </>
               )}
             </div>
           )}
         </section>
+
+        <aside className="inspector-pane" aria-label="Campos extraídos y evidencia">
+          <div className="tabs" role="tablist">
+            <button
+              type="button"
+              className={rightTab === "fields" ? "active" : ""}
+              onClick={() => setRightTab("fields")}
+            >
+              Campos ({extraction?.fields.length ?? 0})
+            </button>
+            <button
+              type="button"
+              className={rightTab === "entities" ? "active" : ""}
+              onClick={() => setRightTab("entities")}
+            >
+              Entidades
+            </button>
+            <button
+              type="button"
+              className={rightTab === "summary" ? "active" : ""}
+              onClick={() => {
+                setRightTab("summary");
+                if (!summaryText) void runSummary();
+              }}
+            >
+              Resumen
+            </button>
+            <button
+              type="button"
+              className={rightTab === "metadata" ? "active" : ""}
+              onClick={() => setRightTab("metadata")}
+            >
+              Metadatos
+            </button>
+          </div>
+
+          {rightTab === "fields" && (
+            <div>
+              {extraction && (
+                <div className="pane-bar">
+                  <div className="toolbar">
+                    <Badge tone={extraction.review.status === "approved" ? "ok" : "warn"}>
+                      {extraction.review.status === "approved" ? "Revisión aprobada" : "Pendiente de revisión"}
+                    </Badge>
+                    {!extraction.method.confidence_calibrated && (
+                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
+                        Puntaje orientativo del modelo (no calibrado)
+                      </span>
+                    )}
+                  </div>
+                  {extraction.review.status !== "approved" && (
+                    <button type="button" className="btn-sm" onClick={() => void approveReview()}>
+                      Aprobar revisión
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!extraction || extraction.fields.length === 0 ? (
+                <div style={{ padding: 16 }}>
+                  <EmptyState
+                    title="Sin extracción disponible"
+                    description="Cuando finalice la extracción aparecerán aquí los campos con su cita documental."
+                  />
+                </div>
+              ) : (
+                extraction.fields.map((field) => (
+                  <div
+                    key={field.id}
+                    className={`field${field.needs_review || field.trust === "review_required" ? " low-confidence" : ""}`}
+                  >
+                    <div className="toolbar" style={{ justifyContent: "space-between" }}>
+                      <strong>{field.name}</strong>
+                      <div className="toolbar">
+                        <Badge
+                          tone={
+                            field.trust === "verified" || field.manually_verified
+                              ? "ok"
+                              : field.needs_review
+                                ? "warn"
+                                : "neutral"
+                          }
+                        >
+                          {field.manually_verified
+                            ? "Verificado manualmente"
+                            : field.needs_review
+                              ? "Revisar"
+                              : `Orientativo ${Math.round(field.confidence * 100)}%`}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    {field.evidence.snippet ? (
+                      <blockquote className="citation-quote">
+                        {field.evidence.snippet}
+                      </blockquote>
+                    ) : (
+                      <div style={{ display: "grid", gap: 4 }}>
+                        <span style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                          El valor no pudo ubicarse en el texto del documento.
+                        </span>
+                        <span
+                          role="status"
+                          style={{ fontSize: 12, color: "var(--warn)", fontWeight: 500 }}
+                        >
+                          No encontrado en el texto del documento
+                        </span>
+                      </div>
+                    )}
+                    {field.trust === "unverified" && !field.manually_verified && (
+                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
+                        No verificado automáticamente
+                      </span>
+                    )}
+
+                    <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 12 }}>
+                      <span style={{ color: "var(--ink-tertiary)" }}>
+                        {field.evidence.page ? `Página ${field.evidence.page}` : "Página no especificada"}
+                        {field.original_value && field.manually_verified
+                          ? ` · Original: ${String(field.original_value)}`
+                          : ""}
+                      </span>
+                      {(field.evidence.page || field.evidence.snippet) && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => jumpToCitation(field.evidence.page, field.evidence.snippet)}
+                        >
+                          Ir a evidencia
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="toolbar">
+                      <input
+                        type="text"
+                        aria-label={`Valor de ${field.name}`}
+                        value={edits[field.id] ?? ""}
+                        onChange={(e) => setEdits((p) => ({ ...p, [field.id]: e.target.value }))}
+                        style={{ flex: 1 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Motivo corrección ${field.name}`}
+                        placeholder="Motivo (opcional)"
+                        value={reasons[field.id] ?? ""}
+                        onChange={(e) => setReasons((p) => ({ ...p, [field.id]: e.target.value }))}
+                        style={{ width: 135 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => void saveField(field)}
+                      >
+                        Guardar
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {rightTab === "entities" && (
+            <div style={{ padding: 16 }} className="stack">
+              {!entities ? (
+                <p>Cargando entidades detectadas...</p>
+              ) : (
+                <>
+                  <div>
+                    <strong>Identificadores y RUT</strong>
+                    <div className="chip-list" style={{ marginTop: 6 }}>
+                      {(entities.identifiers ?? []).length === 0 ? (
+                        <span style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>Sin coincidencias</span>
+                      ) : (
+                        (entities.identifiers ?? []).map((item) => (
+                          <span key={item} className="badge">
+                            {item}
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <strong>Montos detectados</strong>
+                    <div className="chip-list" style={{ marginTop: 6 }}>
+                      {(entities.amounts ?? []).map((item) => (
+                        <span key={item} className="badge tabular">
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <strong>Fechas</strong>
+                    <div className="chip-list" style={{ marginTop: 6 }}>
+                      {(entities.dates ?? []).map((item) => (
+                        <span key={item} className="badge">
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <strong>Organizaciones mencionadas</strong>
+                    <div className="chip-list" style={{ marginTop: 6 }}>
+                      {(entities.organizations ?? []).map((item) => (
+                        <span key={item} className="badge">
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {rightTab === "summary" && (
+            <div style={{ padding: 16 }} className="stack">
+              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                Resumen extractivo generado únicamente con las páginas reales de este documento.
+              </p>
+              <div className="page-card">
+                <pre style={{ marginTop: 0 }}>{summaryText || "Generando resumen..."}</pre>
+              </div>
+              <button type="button" className="btn-secondary btn-sm" onClick={() => void runSummary()}>
+                Regenerar resumen
+              </button>
+            </div>
+          )}
+
+          {rightTab === "metadata" && (
+            <div style={{ padding: 16 }} className="stack">
+              <form onSubmit={saveMetadata}>
+                <label>
+                  Categoría
+                  <select value={metaCategory} onChange={(e) => setMetaCategory(e.target.value)}>
+                    <option value="">Sin categoría</option>
+                    <option value="invoice">Factura / DTE</option>
+                    <option value="contract">Contrato</option>
+                    <option value="policy">Póliza</option>
+                    <option value="financial_report">Informe financiero</option>
+                    <option value="spreadsheet">Planilla</option>
+                    <option value="general">General</option>
+                  </select>
+                </label>
+                <label>
+                  Etiquetas (separadas por coma)
+                  <input
+                    type="text"
+                    value={metaTags}
+                    onChange={(e) => setMetaTags(e.target.value)}
+                    placeholder="ej. proveedor, sii, 2026"
+                  />
+                </label>
+                <button type="submit">Guardar metadatos</button>
+              </form>
+
+              <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 14 }}>
+                <label>
+                  Subir nueva versión del documento
+                  <input
+                    type="file"
+                    onChange={(e) => void uploadNewVersion(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </aside>
       </div>
-    </main>
+    </AppShell>
+  );
+}
+
+export default function DocumentDetailPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 32 }}>Cargando visor documental...</div>}>
+      <DocumentViewerInner />
+    </Suspense>
   );
 }
