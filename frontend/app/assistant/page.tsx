@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AppShell from "../../components/AppShell";
+import { IconMic, IconPaperclip, IconVolume } from "../../components/Icons";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { API_URL, api, csrfHeaders } from "../../lib/api";
 import { formatDateTimeCL } from "../../lib/format";
@@ -60,6 +61,18 @@ export default function AssistantPage() {
   const [streamingText, setStreamingText] = useState("");
   const [streamStage, setStreamStage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Voice STT / TTS & chat attachments
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioVolume, setAudioVolume] = useState(0.9);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const audioElemRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -72,6 +85,12 @@ export default function AssistantPage() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (audioElemRef.current) {
+      audioElemRef.current.volume = audioVolume;
+    }
+  }, [audioVolume]);
 
   const loadSidebar = useCallback(async () => {
     if (!orgId) return;
@@ -141,6 +160,123 @@ export default function AssistantPage() {
     const created = (await res.json()) as ConversationSummary;
     setSelectedConvId(created.id);
     setTurns([]);
+    await loadSidebar();
+  }
+
+  function stopAudioPlayback() {
+    if (audioElemRef.current) {
+      audioElemRef.current.pause();
+      audioElemRef.current.currentTime = 0;
+    }
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    setAudioUrl(null);
+    setAudioPlaying(false);
+  }
+
+  async function toggleMicRecording() {
+    setError(null);
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setError("Tu navegador no habilita grabación de micrófono en este contexto.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (!orgId || recordedChunksRef.current.length === 0) return;
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        setTranscribing(true);
+        try {
+          const fd = new FormData();
+          fd.append("file", blob, "consulta-voz.webm");
+          fd.append("language", "es-CL");
+          const res = await api(`/api/v1/assistant/voice/transcribe?organization_id=${orgId}`, {
+            method: "POST",
+            body: fd,
+          });
+          if (!res.ok) {
+            const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+            setError(errBody.detail || "No se pudo transcribir el audio.");
+            return;
+          }
+          const data = (await res.json()) as { transcript: string };
+          setPromptText((prev) => (prev ? `${prev} ${data.transcript}` : data.transcript));
+          setNotice("Audio transcrito para revisión antes de enviar (grabación no retenida).");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      setError("Permiso de micrófono denegado o dispositivo de audio no disponible.");
+    }
+  }
+
+  async function speakTurn(turn: Turn) {
+    if (!orgId || !turn.text) return;
+    setError(null);
+    stopAudioPlayback();
+    const res = await api(`/api/v1/assistant/voice/synthesize?organization_id=${orgId}`, {
+      method: "POST",
+      body: JSON.stringify({
+        text: turn.text,
+        conversation_id: selectedConvId || null,
+        turn_seq: turn.seq > 0 && selectedConvId ? turn.seq : null,
+      }),
+    });
+    if (!res.ok) {
+      setError("No se pudo sintetizar la respuesta de audio.");
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    setAudioUrl(url);
+    setTimeout(() => {
+      if (audioElemRef.current) {
+        audioElemRef.current.volume = audioVolume;
+        void audioElemRef.current.play().then(() => setAudioPlaying(true)).catch(() => {});
+      }
+    }, 30);
+  }
+
+  async function attachFile(file: File | undefined) {
+    if (!file || !orgId) return;
+    setError(null);
+    setNotice(null);
+    const targetProject = projectScope || projects[0]?.id;
+    if (!targetProject) {
+      setError("Crea al menos un proyecto antes de adjuntar archivos en el chat.");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await api(
+      `/api/v1/assistant/attachments?organization_id=${orgId}&project_id=${targetProject}`,
+      { method: "POST", body: fd },
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "El archivo adjunto fue rechazado por validación de seguridad.");
+      return;
+    }
+    const data = (await res.json()) as { document_id?: string };
+    if (data.document_id) {
+      const docId = data.document_id;
+      setSelectedDocIds((prev) => (prev.includes(docId) ? prev : [...prev, docId]));
+    }
+    setNotice(`Archivo "${file.name}" adjuntado al contexto seguro del chat.`);
     await loadSidebar();
   }
 
@@ -311,9 +447,9 @@ export default function AssistantPage() {
   return (
     <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Agente documental verificable"
+        eyebrow="Agente multimodal verificable"
         title="DocMind Assistant"
-        description="Consulta tus documentos con herramientas de agregación, comparación y búsqueda híbrida. Cada afirmación se respalda con citas reales y se abstiene si falta evidencia."
+        description="Consulta por texto, voz o adjuntos sobre tus documentos autorizados con citas reales por página."
         actions={
           turns.length > 0 ? (
             <button type="button" className="btn-secondary btn-sm" onClick={exportMarkdown}>
@@ -327,6 +463,38 @@ export default function AssistantPage() {
       {notice && (
         <div style={{ marginBottom: 14 }}>
           <AlertBanner tone="ok">{notice}</AlertBanner>
+        </div>
+      )}
+
+      {audioUrl && (
+        <div className="panel toolbar" style={{ marginBottom: 14, justifyContent: "space-between" }}>
+          <div className="toolbar">
+            <Badge tone="accent">{audioPlaying ? "Reproduciendo respuesta" : "Audio listo"}</Badge>
+            <audio
+              ref={audioElemRef}
+              src={audioUrl}
+              controls
+              onPlay={() => setAudioPlaying(true)}
+              onPause={() => setAudioPlaying(false)}
+              onEnded={() => setAudioPlaying(false)}
+            />
+          </div>
+          <div className="toolbar">
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+              Volumen
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.1}
+                value={audioVolume}
+                onChange={(e) => setAudioVolume(Number(e.target.value))}
+              />
+            </label>
+            <button type="button" className="btn-secondary btn-sm" onClick={stopAudioPlayback}>
+              Interrumpir audio
+            </button>
+          </div>
         </div>
       )}
 
@@ -412,7 +580,7 @@ export default function AssistantPage() {
             {turns.length === 0 && !streamingText ? (
               <EmptyState
                 title="Conversa con los documentos de tu empresa"
-                description="Ejemplos: ¿Cuál es el monto total e IVA de las facturas?, ¿Qué vencimientos existen?, ¿Existen diferencias entre contratos?"
+                description="Escribe, graba una consulta por micrófono o adjunta imágenes, PDF o Word directamente."
               />
             ) : (
               <>
@@ -421,10 +589,24 @@ export default function AssistantPage() {
                     key={`${t.seq}-${idx}`}
                     className={`turn-row ${t.role === "user" ? "turn-user" : "turn-assistant"}`}
                   >
-                    <div className="turn-role">
-                      {t.role === "user" ? "Usuario" : "DocMind Assistant"}{" "}
-                      {t.abstained && <Badge tone="warn">Evidencia insuficiente</Badge>}
+                    <div className="toolbar" style={{ justifyContent: "space-between" }}>
+                      <div className="turn-role">
+                        {t.role === "user" ? "Usuario" : "DocMind Assistant"}{" "}
+                        {t.abstained && <Badge tone="warn">Evidencia insuficiente</Badge>}
+                      </div>
+                      {t.role === "assistant" && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => void speakTurn(t)}
+                          aria-label="Escuchar respuesta en audio"
+                        >
+                          <IconVolume size={14} />
+                          Escuchar
+                        </button>
+                      )}
                     </div>
+
                     <div className="turn-body">{t.text}</div>
 
                     {t.tables &&
@@ -519,19 +701,48 @@ export default function AssistantPage() {
           </div>
 
           <form onSubmit={sendMessage} className="assistant-composer">
-            {streamStage && (
-              <div style={{ fontSize: 12, color: "var(--accent)", fontWeight: 500 }}>{streamStage}</div>
+            {(streamStage || recording || transcribing) && (
+              <div style={{ fontSize: 12, color: "var(--accent)", fontWeight: 500 }}>
+                {recording
+                  ? "Escuchando micrófono... pulsa Detener cuando termines."
+                  : transcribing
+                    ? "Transcribiendo audio para tu revisión..."
+                    : streamStage}
+              </div>
             )}
             <textarea
               rows={2}
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Pregunta sobre facturas, montos, IVA, contratos, vencimientos o estado de procesamiento..."
+              placeholder="Pregunta sobre facturas, montos, IVA, contratos, vencimientos o revisa aquí tu dictado por voz..."
             />
             <div className="toolbar" style={{ justifyContent: "space-between" }}>
-              <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                Respuestas vinculadas exclusivamente a evidencia verificada del usuario.
-              </span>
+              <div className="toolbar">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  aria-label="Adjuntar archivo al asistente"
+                  style={{ display: "none" }}
+                  onChange={(e) => void attachFile(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <IconPaperclip size={14} />
+                  Adjuntar archivo
+                </button>
+                <button
+                  type="button"
+                  className={recording ? "btn-danger btn-sm" : "btn-secondary btn-sm"}
+                  onClick={() => void toggleMicRecording()}
+                  disabled={transcribing}
+                >
+                  <IconMic size={14} />
+                  {recording ? "Detener voz" : "Dictar"}
+                </button>
+              </div>
               <div className="toolbar">
                 {busy && (
                   <button type="button" className="btn-secondary" onClick={cancelGeneration}>

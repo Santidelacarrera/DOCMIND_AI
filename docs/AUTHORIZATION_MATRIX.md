@@ -13,11 +13,15 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | DELETE | `/api/v1/api-keys/{key_id}` | membership(org_id, user, db, Role.admin) |
 | POST | `/api/v1/ask` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/ask/history` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
+| POST | `/api/v1/assistant/attachments` | membership(org_id, user, db, Role.member, scope="documents:write") |
 | POST | `/api/v1/assistant/chat` | membership(org_id, user, db, scope="documents:read") |
 | POST | `/api/v1/assistant/chat/stream` | membership(org_id, user, db, scope="documents:read") |
 | POST | `/api/v1/assistant/confirm/{action_id}` | membership(org_id, user, db, Role.member); require_document(db, org_id, user, doc_uuid, write=True) |
+| GET | `/api/v1/assistant/realtime/config` | membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/assistant/tools` | membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/assistant/usage` | membership(org_id, user, db, Role.admin, scope="usage:read") |
+| POST | `/api/v1/assistant/voice/synthesize` | membership(org_id, user, db, scope="documents:read") |
+| POST | `/api/v1/assistant/voice/transcribe` | membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/audit-logs` | membership(org_id, user, db, Role.admin) |
 | POST | `/api/v1/auth/change-password` | **ninguna** |
 | POST | `/api/v1/auth/login` | **ninguna** |

@@ -48,6 +48,7 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/assistant/chat"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/confirm/{action_id}"): {"approved": True},
+    ("POST", "/api/v1/assistant/voice/synthesize"): {"text": "Prueba de voz"},
     ("POST", "/api/v1/conversations"): {"project_id": None},
     ("POST", "/api/v1/conversations/{conversation_id}/ask"): {"question": "outsider attempt to read"},
     ("PATCH", "/api/v1/billing/subscription"): {"plan": "STARTER"},
@@ -69,6 +70,7 @@ EXTRA_QUERY = {
     ("POST", "/api/v1/schemas"): "&name=evil",
     ("POST", "/api/v1/api-keys"): "&name=evil",
     ("POST", "/api/v1/documents"): "&project_id={project_id}",
+    ("POST", "/api/v1/assistant/attachments"): "&project_id={project_id}",
 }
 
 
@@ -127,9 +129,13 @@ class World:
             path = path.replace("{" + name + "}", value)
         extra = EXTRA_QUERY.get((method, template), "").replace("{project_id}", self.project)
         url = f"{path}?organization_id={org}{extra}"
-        if (method, template) == ("POST", "/api/v1/documents"):
+        if (method, template) in {("POST", "/api/v1/documents"), ("POST", "/api/v1/assistant/attachments")}:
             return self.client.post(
                 url, files={"file": ("x.pdf", make_pdf(), "application/pdf")}, headers=headers
+            )
+        if (method, template) == ("POST", "/api/v1/assistant/voice/transcribe"):
+            return self.client.post(
+                url, files={"file": ("x.wav", b"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav")}, headers=headers
             )
         if (method, template) == ("POST", "/api/v1/documents/{document_id}/versions"):
             return self.client.post(

@@ -51,9 +51,9 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 | **A** | Auditoría, rama y línea base reproducible | **COMPLETADA** | `49b023c` | 2026-12-16 |
 | **B** | Seguridad empresarial y Zero Trust | **COMPLETADA** | `7d9c54b`, `a8b40c3` | 2026-12-16 |
 | **C** | Rediseño completo UX/UI (`es-CL`) | **COMPLETADA** | `eee33df` | 2026-12-16 |
-| **D** | DocMind Assistant (agente verificable + costos) | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
-| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | En progreso | — | — |
-| **F** | Mejoras de módulos existentes y analítica real | Pendiente | — | — |
+| **D** | DocMind Assistant (agente verificable + costos) | **COMPLETADA** | `63cc419` | 2026-12-16 |
+| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **F** | Mejoras de módulos existentes y analítica real | En progreso | — | — |
 | **G** | Operación empresarial, staging y rendimiento | Pendiente | — | — |
 | **H** | Comercialización, cumplimiento Chile y entrega | Pendiente | — | — |
 
@@ -172,3 +172,30 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - Proveedores LLM externos reales (OpenAI/Anthropic/Gemini/Vertex) y Redis/Qdrant distribuidos quedan validados en pruebas locales con adaptadores `mock` y `QdrantClient(":memory:")`.
 8. **Evidencia verificable:**
    - Todas las comprobaciones ejecutadas después del último cambio en `backend/` y `frontend/`.
+
+### Cierre Fase E — Agente Multimodal (Voz STT/TTS, Adjuntos y Tiempo Real)
+1. **Archivos modificados / creados:**
+   - `backend/pyproject.toml` (`app.multimodal`), `backend/app/multimodal/__init__.py`, `backend/app/multimodal/audio.py`.
+   - `backend/app/routers/multimodal.py`, `backend/app/main.py`, `frontend/app/assistant/page.tsx`.
+   - `docs/MULTIMODAL_ARCHITECTURE.md`, `backend/tests/test_multimodal_assistant.py`, `backend/tests/test_tenant_isolation.py`, `docs/AUTHORIZATION_MATRIX.md` (105 rutas).
+2. **Funcionalidades implementadas:**
+   - Adaptadores de audio desacoplados (`MockAudioAdapter`, `OpenAIAudioAdapter` fail-closed sin `OPENAI_API_KEY`).
+   - Validación estricta de *magic bytes* (WAV, MP3, OGG, WebM, M4A), límites de peso/duración (`AUDIO_MAX_UPLOAD_BYTES`, `AUDIO_MAX_DURATION_SECONDS`) y retención cero por defecto de grabaciones.
+   - Transcripción STT en memoria editable antes de enviar, síntesis TTS acotada a turnos verificados del asistente (`conversation_id` + `turn_seq`), adjuntos directos en chat delegados al pipeline seguro de ingesta/OCR y endpoint `/assistant/realtime/config` con feature flag (`FEATURE_REALTIME_VOICE_ENABLED=false`).
+   - Integración UI en `/assistant` con captura `MediaRecorder`, revisión del texto transcrito, reproductor inline con control de volumen/interrupción y botón para adjuntar documentos/imágenes.
+3. **Problemas encontrados:**
+   - La primera imagen PNG sintética sin estructura completa de cabecera fue rechazada (`422 DOCUMENT_INVALID`) por la validación real de contenido del pipeline; se generó un PNG válido con Pillow en la prueba.
+   - Ajustados `embedding_base_url` en `OpenAIAudioAdapter` y llamada a `audit()` sin argumento `metadata` inexistente.
+4. **Pruebas ejecutadas:**
+   - `python backend/scripts/authorization_matrix.py`, `ruff check . tests/test_multimodal_assistant.py`, `mypy app`, `bandit -r app -ll -q`, `pytest tests/test_multimodal_assistant.py tests/test_tenant_isolation.py -q`, `frontend` `lint`/`typecheck`/`build`.
+5. **Resultados observados:**
+   - `authorization_matrix`: 105 rutas verificadas.
+   - `ruff`, `mypy` (91 archivos), `bandit`: 0 errores/hallazgos.
+   - `pytest`: **18 passed, 0 failed**.
+   - `frontend`: `eslint`, `tsc --noEmit` y `next build` (22 rutas) limpios.
+6. **Errores corregidos:**
+   - Firma de `audit()` en `routers/multimodal.py`, URL base en `audio.py` y fixture PNG real en `test_multimodal_assistant.py`.
+7. **Riesgos pendientes:**
+   - Captura real de micrófono en navegador, Whisper/TTS externo de OpenAI y transporte WebRTC/WebSocket en vivo quedan evaluados detrás de adaptadores y feature flag (`MockAudioAdapter` validado localmente).
+8. **Evidencia verificable:**
+   - Suites backend y build frontend ejecutados y aprobados tras el último cambio.
