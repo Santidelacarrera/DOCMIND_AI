@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import (
     APIRouter,
@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import api_support, plans
+from app.agent.cost import monthly_spend_microusd
 from app.api_support import Name, audit
 from app.core import settings
 from app.db import get_db
@@ -24,14 +25,18 @@ from app.models import (
     ApiKey,
     AuditLog,
     Document,
+    ExtractionRun,
+    JobStatus,
     Organization,
     ProcessingJob,
     Project,
+    QueryHistory,
     Role,
     UsageRecord,
     User,
     Webhook,
 )
+from app.project_access import accessible_project_ids
 from app.security import (
     ALLOWED_SCOPES,
     ApiPrincipal,
@@ -147,6 +152,131 @@ def usage(
         "consumption": snapshot["consumption"],
         "alerts": snapshot["alerts"],
         "totals": snapshot["totals"],
+    }
+
+
+@router.get("/api/v1/dashboard/summary")
+def dashboard_summary(
+    organization_id: str,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Real SQL activity metrics and 14-day daily series scoped to accessible projects."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    visible = accessible_project_ids(db, org_id, user)
+    now = datetime.now(UTC)
+    days = [(now - timedelta(days=i)).date() for i in range(13, -1, -1)]
+    day_docs: dict[str, int] = {d.isoformat(): 0 for d in days}
+    day_queries: dict[str, int] = {d.isoformat(): 0 for d in days}
+
+    if not visible:
+        return {
+            "documents": {
+                "total": 0,
+                "completed": 0,
+                "processing": 0,
+                "failed": 0,
+                "pending_review": 0,
+                "total_pages": 0,
+                "storage_bytes": 0,
+            },
+            "queries_30d": 0,
+            "ai_cost_mtd_usd": 0.0,
+            "series_14d": [
+                {"date": d.isoformat(), "documents": 0, "queries": 0} for d in days
+            ],
+        }
+
+    latest = (
+        select(ProcessingJob.document_id, func.max(ProcessingJob.attempt).label("attempt"))
+        .where(ProcessingJob.organization_id == org_id)
+        .group_by(ProcessingJob.document_id)
+        .subquery()
+    )
+    doc_rows = db.execute(
+        select(Document, ProcessingJob.status)
+        .outerjoin(latest, latest.c.document_id == Document.id)
+        .outerjoin(
+            ProcessingJob,
+            (ProcessingJob.document_id == latest.c.document_id)
+            & (ProcessingJob.attempt == latest.c.attempt),
+        )
+        .where(
+            Document.organization_id == org_id,
+            Document.deleted_at.is_(None),
+            Document.project_id.in_(visible),
+        )
+    ).all()
+
+    completed = 0
+    processing = 0
+    failed = 0
+    total_pages = 0
+    storage_bytes = 0
+    doc_ids: list[uuid.UUID] = []
+
+    for doc, job_status in doc_rows:
+        doc_ids.append(doc.id)
+        total_pages += int(doc.page_count or 0)
+        storage_bytes += int(doc.size_bytes or 0)
+        if job_status == JobStatus.completed:
+            completed += 1
+        elif job_status == JobStatus.failed:
+            failed += 1
+        elif job_status != JobStatus.cancelled:
+            processing += 1
+        day_key = doc.created_at.date().isoformat()
+        if day_key in day_docs:
+            day_docs[day_key] += 1
+
+    pending_review = 0
+    if doc_ids:
+        pending_review = int(
+            db.scalar(
+                select(func.count(func.distinct(ExtractionRun.document_id))).where(
+                    ExtractionRun.organization_id == org_id,
+                    ExtractionRun.document_id.in_(doc_ids),
+                    ExtractionRun.requires_review.is_(True),
+                    ExtractionRun.reviewed_at.is_(None),
+                )
+            )
+            or 0
+        )
+
+    since_30 = now - timedelta(days=30)
+    q_stmt = select(QueryHistory.created_at).where(
+        QueryHistory.organization_id == org_id,
+        QueryHistory.created_at >= since_30,
+        (QueryHistory.project_id.in_(visible)) | (QueryHistory.project_id.is_(None)),
+    )
+    q_timestamps = db.scalars(q_stmt).all()
+    for ts in q_timestamps:
+        day_key = ts.date().isoformat()
+        if day_key in day_queries:
+            day_queries[day_key] += 1
+
+    ai_cost_usd = round(monthly_spend_microusd(db, org_id) / 1_000_000.0, 6)
+    return {
+        "documents": {
+            "total": len(doc_rows),
+            "completed": completed,
+            "processing": processing,
+            "failed": failed,
+            "pending_review": pending_review,
+            "total_pages": total_pages,
+            "storage_bytes": storage_bytes,
+        },
+        "queries_30d": len(q_timestamps),
+        "ai_cost_mtd_usd": ai_cost_usd,
+        "series_14d": [
+            {
+                "date": d.isoformat(),
+                "documents": day_docs[d.isoformat()],
+                "queries": day_queries[d.isoformat()],
+            }
+            for d in days
+        ],
     }
 
 

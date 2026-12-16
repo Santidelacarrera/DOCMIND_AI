@@ -52,7 +52,8 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | DELETE | `/api/v1/conversations/{conversation_id}` | membership(org_id, user, db) |
 | GET | `/api/v1/conversations/{conversation_id}` | membership(org_id, user, db) |
 | POST | `/api/v1/conversations/{conversation_id}/ask` | membership(org_id, user, db, scope="documents:read"); require_project(db, org_id, user, conv.project_id) |
-| GET | `/api/v1/documents` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
+| GET | `/api/v1/dashboard/summary` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
+| GET | `/api/v1/documents` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, Role.admin, scope="documents:read"); membership(org_id, user, db, scope="documents:read") |
 | POST | `/api/v1/documents` | membership(org_id, user, db, Role.member, scope="documents:write"); require_project(db, org_id, user, project_id, write=True) |
 | POST | `/api/v1/documents/compare` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, doc_id) |
 | DELETE | `/api/v1/documents/{document_id}` | membership(org_id, user, db, Role.member, scope=delete_scopes); require_document(db, org_id, user, document_id, write=True) |
@@ -68,6 +69,7 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | POST | `/api/v1/documents/{document_id}/review/approve` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, document_id, write=True) |
 | GET | `/api/v1/documents/{document_id}/status` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
 | POST | `/api/v1/documents/{document_id}/summarize` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
+| GET | `/api/v1/documents/{document_id}/versions` | membership(org_id, user, db, scope="documents:read"); require_document(db, org_id, user, document_id) |
 | POST | `/api/v1/documents/{document_id}/versions` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, document_id, write=True) |
 | PATCH | `/api/v1/extraction-fields/{field_id}` | membership(org_id, user, db, Role.member, scope="documents:write"); require_document(db, org_id, user, row[1].document_id, write=True, not_found="FIELD_NOT_FOUND") |
 | GET | `/api/v1/feedback` | membership(org_id, principal, db, scope="documents:read") |

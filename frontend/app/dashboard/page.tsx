@@ -7,10 +7,13 @@ import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui"
 import { api } from "../../lib/api";
 import {
   formatBytesCL,
+  formatCLP,
   formatDateTimeCL,
   formatNumberCL,
+  formatUSD,
   translateCategory,
   translateStatus,
+  USD_TO_CLP_REF,
 } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 
@@ -48,6 +51,21 @@ type QueryRow = {
   created_at: string;
 };
 
+type DashboardSummary = {
+  documents: {
+    total: number;
+    completed: number;
+    processing: number;
+    failed: number;
+    pending_review: number;
+    total_pages: number;
+    storage_bytes: number;
+  };
+  queries_30d: number;
+  ai_cost_mtd_usd: number;
+  series_14d: Array<{ date: string; documents: number; queries: number }>;
+};
+
 function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral" {
   const s = (status || "").toUpperCase();
   if (s === "COMPLETED") return "ok";
@@ -74,6 +92,7 @@ export default function DashboardPage() {
   const { orgs, orgId, role, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [docs, setDocs] = useState<DocRow[]>([]);
   const [reviewQueue, setReviewQueue] = useState<ReviewRow[]>([]);
   const [queries, setQueries] = useState<QueryRow[]>([]);
@@ -102,12 +121,13 @@ export default function DashboardPage() {
         setError(null);
       }
       try {
-        const [docsRes, revRes, projRes, histRes, usageRes] = await Promise.all([
+        const [docsRes, revRes, projRes, histRes, usageRes, sumRes] = await Promise.all([
           api(`/api/v1/documents?organization_id=${orgId}`),
           api(`/api/v1/review/queue?organization_id=${orgId}`),
           api(`/api/v1/projects?organization_id=${orgId}`),
           api(`/api/v1/ask/history?organization_id=${orgId}`),
           api(`/api/v1/usage?organization_id=${orgId}`),
+          api(`/api/v1/dashboard/summary?organization_id=${orgId}`),
         ]);
         if (!active) return;
         if (!docsRes.ok) {
@@ -120,6 +140,8 @@ export default function DashboardPage() {
         if (histRes.ok) setQueries((await histRes.json()) as QueryRow[]);
         if (usageRes.ok) setUsage((await usageRes.json()) as UsageSummary);
         else setUsage(null);
+        if (sumRes.ok) setSummary((await sumRes.json()) as DashboardSummary);
+        else setSummary(null);
       } finally {
         if (active) setLoading(false);
       }
@@ -217,14 +239,68 @@ export default function DashboardPage() {
           </div>
           <div className="stat-card">
             <small>Almacenamiento activo</small>
-            <strong>{formatBytesCL(usage?.consumption?.storage_bytes?.used ?? totalBytes)}</strong>
+            <strong>{formatBytesCL(summary?.documents.storage_bytes ?? usage?.consumption?.storage_bytes?.used ?? totalBytes)}</strong>
             <span className="stat-meta">
-              {usage?.consumption?.queries_per_month
-                ? `${formatNumberCL(usage.consumption.queries_per_month.used)} consultas este mes`
-                : `${formatNumberCL(queries.length)} consultas registradas`}
+              {formatNumberCL(summary?.queries_30d ?? queries.length)} consultas últimos 30 días
             </span>
           </div>
+          {summary && (
+            <div className="stat-card">
+              <small>Consumo IA acumulado (mes)</small>
+              <strong>{formatUSD(summary.ai_cost_mtd_usd)}</strong>
+              <span className="stat-meta">
+                Ref. {formatCLP(summary.ai_cost_mtd_usd * USD_TO_CLP_REF)}
+              </span>
+            </div>
+          )}
         </section>
+
+        {summary && summary.series_14d.length > 0 && (
+          <section className="panel stack">
+            <div className="section-head">
+              <h2>Tendencia de actividad real (14 días)</h2>
+              <div className="toolbar" style={{ fontSize: 12 }}>
+                <Badge tone="accent">Documentos</Badge>
+                <Badge tone="ok">Consultas IA</Badge>
+              </div>
+            </div>
+            {(() => {
+              const maxVal = Math.max(
+                1,
+                ...summary.series_14d.map((p) => Math.max(p.documents, p.queries)),
+              );
+              return (
+                <svg
+                  viewBox="0 0 560 120"
+                  role="img"
+                  aria-label="Gráfico de actividad real últimos 14 días"
+                  style={{ width: "100%", height: 120, display: "block" }}
+                >
+                  {summary.series_14d.map((point, idx) => {
+                    const x = idx * 40 + 8;
+                    const docH = Math.round((point.documents / maxVal) * 76);
+                    const qH = Math.round((point.queries / maxVal) * 76);
+                    return (
+                      <g key={point.date}>
+                        <rect x={x} y={90 - docH} width={11} height={docH} rx={2} fill="#1E40AF" />
+                        <rect x={x + 13} y={90 - qH} width={11} height={qH} rx={2} fill="#047857" />
+                        <text
+                          x={x + 12}
+                          y={108}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fill="#64748B"
+                        >
+                          {point.date.slice(8)}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              );
+            })()}
+          </section>
+        )}
 
         {!loading && docs.length === 0 && (
           <section className="panel stack">

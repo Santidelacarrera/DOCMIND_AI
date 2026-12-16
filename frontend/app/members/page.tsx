@@ -17,7 +17,7 @@ export default function MembersPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("member");
+  const [inviteRole, setInviteRole] = useState("MEMBER");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,10 +71,10 @@ export default function MembersPage() {
   async function updateRole(userId: string, nextRole: string) {
     if (!orgId) return;
     setError(null);
-    const res = await api(`/api/v1/members/${userId}?organization_id=${orgId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ role: nextRole }),
-    });
+    const res = await api(
+      `/api/v1/members/${userId}?organization_id=${orgId}&role=${encodeURIComponent(nextRole)}`,
+      { method: "PATCH" },
+    );
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
       setError(body.detail || "No se pudo cambiar el rol.");
@@ -162,10 +162,10 @@ export default function MembersPage() {
                       onChange={(e) => void updateRole(m.user_id, e.target.value)}
                       style={{ width: 140 }}
                     >
-                      <option value="owner">Propietario</option>
-                      <option value="admin">Administrador</option>
-                      <option value="member">Miembro</option>
-                      <option value="viewer">Lector</option>
+                      <option value="OWNER">Propietario</option>
+                      <option value="ADMIN">Administrador</option>
+                      <option value="MEMBER">Miembro</option>
+                      <option value="VIEWER">Lector</option>
                     </select>
                     <button
                       type="button"
@@ -198,9 +198,9 @@ export default function MembersPage() {
             <label>
               Rol inicial
               <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
-                <option value="viewer">Lector (solo lectura)</option>
-                <option value="member">Miembro (cargar, revisar y consultar)</option>
-                <option value="admin">Administrador (gestión de usuarios y API)</option>
+                <option value="VIEWER">Lector (solo lectura)</option>
+                <option value="MEMBER">Miembro (cargar, revisar y consultar)</option>
+                <option value="ADMIN">Administrador (gestión de usuarios y API)</option>
               </select>
             </label>
             <button type="submit">Enviar invitación</button>

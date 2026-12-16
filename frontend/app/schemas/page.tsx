@@ -71,8 +71,19 @@ export default function SchemasPage() {
       setSchemas(enriched);
     }
     if (tRes.ok) {
-      const raw = (await tRes.json()) as { templates?: Record<string, Record<string, unknown>> };
-      setTemplates(raw.templates ?? {});
+      const raw = (await tRes.json()) as
+        | Array<{ code?: string; id?: string; json_schema?: Record<string, unknown> }>
+        | { templates?: Record<string, Record<string, unknown>> };
+      if (Array.isArray(raw)) {
+        const mapped: Record<string, Record<string, unknown>> = {};
+        for (const item of raw) {
+          const key = item.code || item.id;
+          if (key && item.json_schema) mapped[key] = item.json_schema;
+        }
+        setTemplates(mapped);
+      } else {
+        setTemplates(raw.templates ?? {});
+      }
     }
   }, [orgId]);
 

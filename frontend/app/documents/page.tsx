@@ -28,6 +28,7 @@ type DocItem = {
   status: string | null;
   failure_code: string | null;
   created_at: string;
+  deleted_at?: string | null;
   project_id: string;
 };
 
@@ -54,7 +55,7 @@ function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral"
 }
 
 export default function DocumentsPage() {
-  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const { orgs, orgId, role, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [schemas, setSchemas] = useState<SchemaItem[]>([]);
@@ -67,6 +68,7 @@ export default function DocumentsPage() {
   const [filterStatus, setFilterStatus] = useState("");
   const [filterCategory, setFilterCategory] = useState("");
   const [filterProject, setFilterProject] = useState("");
+  const [includeDeleted, setIncludeDeleted] = useState(false);
 
   const [files, setFiles] = useState<File[]>([]);
   const [queueStatus, setQueueStatus] = useState<QueueUpload[]>([]);
@@ -91,6 +93,7 @@ export default function DocumentsPage() {
     if (filterStatus) params.set("status", filterStatus);
     if (filterCategory) params.set("category", filterCategory);
     if (filterProject) params.set("project_id", filterProject);
+    if (includeDeleted) params.set("include_deleted", "true");
 
     const [projRes, docsRes, schemaRes] = await Promise.all([
       api(`/api/v1/projects?organization_id=${orgId}`),
@@ -123,7 +126,7 @@ export default function DocumentsPage() {
       );
       setSchemas(withVersions);
     }
-  }, [orgId, filterText, filterStatus, filterCategory, filterProject]);
+  }, [orgId, filterText, filterStatus, filterCategory, filterProject, includeDeleted]);
 
   useEffect(() => {
     void Promise.resolve().then(loadData);
@@ -488,6 +491,16 @@ export default function DocumentsPage() {
                 <option value="general">General</option>
               </select>
             </label>
+            {["owner", "admin"].includes((role || "").toLowerCase()) && (
+              <label className="inline-check" style={{ marginTop: 18 }}>
+                <input
+                  type="checkbox"
+                  checked={includeDeleted}
+                  onChange={(e) => setIncludeDeleted(e.target.checked)}
+                />
+                <span>Ver papelera (eliminados)</span>
+              </label>
+            )}
           </div>
 
           {docs.length === 0 ? (
@@ -545,25 +558,49 @@ export default function DocumentsPage() {
                       <td>{formatDateTimeCL(d.created_at)}</td>
                       <td>
                         <div className="toolbar">
-                          <Link href={`/documents/${d.id}`} className="btn btn-secondary btn-sm">
-                            Abrir
-                          </Link>
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => void processDoc(d.id)}
-                          >
-                            Reprocesar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-ghost btn-sm"
-                            aria-label={`Eliminar ${d.filename}`}
-                            style={{ color: "var(--danger)" }}
-                            onClick={() => void deleteDoc(d.id, d.filename)}
-                          >
-                            Eliminar
-                          </button>
+                          {d.deleted_at ? (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() =>
+                                void api(
+                                  `/api/v1/documents/${d.id}/restore?organization_id=${orgId}`,
+                                  { method: "POST" },
+                                ).then(async (res) => {
+                                  if (res.ok) {
+                                    setNotice(`Documento "${d.filename}" restaurado.`);
+                                    await loadData();
+                                  } else {
+                                    setError("No se pudo restaurar el documento.");
+                                  }
+                                })
+                              }
+                            >
+                              Restaurar
+                            </button>
+                          ) : (
+                            <>
+                              <Link href={`/documents/${d.id}`} className="btn btn-secondary btn-sm">
+                                Abrir
+                              </Link>
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                onClick={() => void processDoc(d.id)}
+                              >
+                                Reprocesar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost btn-sm"
+                                aria-label={`Eliminar ${d.filename}`}
+                                style={{ color: "var(--danger)" }}
+                                onClick={() => void deleteDoc(d.id, d.filename)}
+                              >
+                                Eliminar
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -53,11 +53,19 @@ type ExtractionPayload = {
   fields: FieldItem[];
 };
 
+type EntityHit = { value: string; page: number; snippet?: string };
+
 type EntitiesPayload = {
-  dates?: string[];
-  amounts?: string[];
-  identifiers?: string[];
-  organizations?: string[];
+  dates?: EntityHit[];
+  amounts?: EntityHit[];
+  tax_ids?: EntityHit[];
+};
+
+type VersionItem = {
+  id: string;
+  document_id: string;
+  checksum: string;
+  created_at: string;
 };
 
 function highlightMatch(text: string, query: string): ReactNode {
@@ -83,12 +91,13 @@ function DocumentViewerInner() {
   const [pages, setPages] = useState<PreviewPage[]>([]);
   const [extraction, setExtraction] = useState<ExtractionPayload | null>(null);
   const [entities, setEntities] = useState<EntitiesPayload | null>(null);
+  const [versions, setVersions] = useState<VersionItem[]>([]);
   const [summaryText, setSummaryText] = useState<string>("");
 
   const [viewMode, setViewMode] = useState<"text" | "embed">("text");
   const [activePage, setActivePage] = useState(initialPage);
   const [docSearch, setDocSearch] = useState(initialSearch);
-  const [rightTab, setRightTab] = useState<"fields" | "entities" | "summary" | "metadata">("fields");
+  const [rightTab, setRightTab] = useState<"fields" | "entities" | "summary" | "versions" | "metadata">("fields");
 
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -109,11 +118,12 @@ function DocumentViewerInner() {
   const loadAll = useCallback(async () => {
     if (!orgId || !docId) return;
     setError(null);
-    const [dRes, pRes, eRes, entRes] = await Promise.all([
+    const [dRes, pRes, eRes, entRes, vRes] = await Promise.all([
       api(`/api/v1/documents/${docId}?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/preview?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/extraction?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/entities?organization_id=${orgId}`),
+      api(`/api/v1/documents/${docId}/versions?organization_id=${orgId}`),
     ]);
 
     if (!dRes.ok) {
@@ -140,7 +150,11 @@ function DocumentViewerInner() {
       setEdits(nextEdits);
     }
     if (entRes.ok) {
-      setEntities((await entRes.json()) as EntitiesPayload);
+      const entWrap = (await entRes.json()) as { entities?: EntitiesPayload };
+      setEntities(entWrap.entities ?? {});
+    }
+    if (vRes.ok) {
+      setVersions((await vRes.json()) as VersionItem[]);
     }
   }, [orgId, docId]);
 
@@ -460,6 +474,13 @@ function DocumentViewerInner() {
             </button>
             <button
               type="button"
+              className={rightTab === "versions" ? "active" : ""}
+              onClick={() => setRightTab("versions")}
+            >
+              Versiones ({versions.length})
+            </button>
+            <button
+              type="button"
               className={rightTab === "metadata" ? "active" : ""}
               onClick={() => setRightTab("metadata")}
             >
@@ -603,13 +624,18 @@ function DocumentViewerInner() {
                   <div>
                     <strong>Identificadores y RUT</strong>
                     <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.identifiers ?? []).length === 0 ? (
+                      {(entities.tax_ids ?? []).length === 0 ? (
                         <span style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>Sin coincidencias</span>
                       ) : (
-                        (entities.identifiers ?? []).map((item) => (
-                          <span key={item} className="badge">
-                            {item}
-                          </span>
+                        (entities.tax_ids ?? []).map((item, idx) => (
+                          <button
+                            key={`${item.value}-${idx}`}
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => jumpToCitation(item.page, item.value)}
+                          >
+                            {item.value} (p.{item.page})
+                          </button>
                         ))
                       )}
                     </div>
@@ -617,34 +643,59 @@ function DocumentViewerInner() {
                   <div>
                     <strong>Montos detectados</strong>
                     <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.amounts ?? []).map((item) => (
-                        <span key={item} className="badge tabular">
-                          {item}
-                        </span>
+                      {(entities.amounts ?? []).map((item, idx) => (
+                        <button
+                          key={`${item.value}-${idx}`}
+                          type="button"
+                          className="btn-secondary btn-sm tabular"
+                          onClick={() => jumpToCitation(item.page, item.value)}
+                        >
+                          {item.value} (p.{item.page})
+                        </button>
                       ))}
                     </div>
                   </div>
                   <div>
                     <strong>Fechas</strong>
                     <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.dates ?? []).map((item) => (
-                        <span key={item} className="badge">
-                          {item}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <strong>Organizaciones mencionadas</strong>
-                    <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.organizations ?? []).map((item) => (
-                        <span key={item} className="badge">
-                          {item}
-                        </span>
+                      {(entities.dates ?? []).map((item, idx) => (
+                        <button
+                          key={`${item.value}-${idx}`}
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => jumpToCitation(item.page, item.value)}
+                        >
+                          {item.value} (p.{item.page})
+                        </button>
                       ))}
                     </div>
                   </div>
                 </>
+              )}
+            </div>
+          )}
+
+          {rightTab === "versions" && (
+            <div style={{ padding: 16 }} className="stack">
+              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                Historial inmutable de versiones cargadas con su huella criptográfica SHA-256.
+              </p>
+              {versions.length === 0 ? (
+                <EmptyState title="Sin versiones registradas" description="La versión inicial aparecerá tras guardar el archivo." />
+              ) : (
+                <ul className="clean-list">
+                  {versions.map((v, idx) => (
+                    <li key={v.id}>
+                      <div>
+                        <strong>{idx === 0 ? "Versión vigente" : `Versión previa #${versions.length - idx}`}</strong>
+                        <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                          <code>{v.checksum.slice(0, 16)}…</code> · {formatDateTimeCL(v.created_at)}
+                        </div>
+                      </div>
+                      <Badge tone={idx === 0 ? "accent" : "neutral"}>{idx === 0 ? "Actual" : "Histórica"}</Badge>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           )}

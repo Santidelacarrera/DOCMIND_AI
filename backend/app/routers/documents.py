@@ -279,11 +279,15 @@ def list_documents(
     category: str | None = Query(default=None, max_length=64),
     tag: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
+    include_deleted: bool = Query(default=False),
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
     org_id = api_support.organization_id(organization_id)
-    membership(org_id, user, db, scope="documents:read")
+    if include_deleted:
+        membership(org_id, user, db, Role.admin, scope="documents:read")
+    else:
+        membership(org_id, user, db, scope="documents:read")
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
@@ -309,10 +313,11 @@ def list_documents(
         )
         .where(
             Document.organization_id == org_id,
-            Document.deleted_at.is_(None),
             Document.project_id.in_(visible),
         )
     )
+    if not include_deleted:
+        query = query.where(Document.deleted_at.is_(None))
     if status is not None:
         query = query.where(ProcessingJob.status == status)
     if category is not None and category.strip():
@@ -346,6 +351,7 @@ def list_documents(
                 "status": job_status.value if job_status else None,
                 "failure_code": failure_code,
                 "created_at": d.created_at,
+                "deleted_at": d.deleted_at,
                 "project_id": str(d.project_id),
             }
         )
@@ -503,6 +509,33 @@ def upload_document_version(
         raise
     _enqueue(job.id)
     return {"document_id": str(item.id), "job_id": str(job.id), "status": job.status.value}
+
+
+@router.get("/api/v1/documents/{document_id}/versions")
+def list_document_versions(
+    document_id: uuid.UUID,
+    organization_id: str,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Chronological immutable version history for a document."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    item = require_document(db, org_id, user, document_id)
+    versions = db.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == item.id)
+        .order_by(DocumentVersion.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": str(v.id),
+            "document_id": str(v.document_id),
+            "checksum": v.checksum,
+            "created_at": v.created_at,
+        }
+        for v in versions
+    ]
 
 
 @router.get("/api/v1/documents/{document_id}/status")
