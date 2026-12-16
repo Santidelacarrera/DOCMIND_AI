@@ -75,3 +75,16 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `frontend/tests/e2e/enterprise-flows.spec.ts` (nuevo): `/onboarding`, `Ctrl+K` -> `/projects`, `/settings` (MFA setup), `/review`, `/audit` y diff visual `v1 -> v2` en `/documents/[id]`.
   - `frontend/tests/e2e/accessibility.spec.ts` (nuevo): análisis `@axe-core/playwright` (`wcag2a`, `wcag2aa`) sobre `/login`, `/dashboard`, `/documents`, `/assistant`, `/review`, `/billing`, `/privacy` y `/onboarding` + chequeo responsive `375px`.
 - **Verificación:** `npm run lint`, `npm run typecheck`, `npm run build` y `npm audit` limpios; ejecución en vivo contra Compose en la Iteración 8.
+
+## Iteración 8 — Validación real en Docker Compose, corrección WCAG 2.1 AA, fijación de versión de cita y resiliencia
+- **Hallazgos:** Al levantar los 10 servicios en Docker Compose (`db` PostgreSQL 17.11, `redis`, `qdrant`, `api`, `worker`, `scheduler`, `web`, `mailpit`, `s3live` Moto, `clamav`), `@axe-core/playwright` detectó contraste insuficiente en `--ink-tertiary`/`--ink-muted` y enlaces sin subrayado dentro de párrafos, y `assistant.spec.ts` reveló que `loadThread()` en `frontend/app/assistant/page.tsx` descartaba `document_version` y `document_url` al recargar el hilo tras el primer mensaje SSE.
+- **Cambios:**
+  - `frontend/app/styles.css`: ajustados `--ink-tertiary` (`#475569`) y `--ink-muted` (`#526071`), además de subrayado distinguible en enlaces inline de prosa (`link-in-text-block`).
+  - `frontend/app/assistant/page.tsx`: preservación de `document_version`, `document_url`, `tables` y `tool_calls` en `loadThread()`.
+  - `frontend/tests/e2e/accessibility.spec.ts`: añadido `test.slow()` para absorber compilación/arranque inicial del contenedor `web`.
+- **Verificación en vivo contra Compose (`docmind-iter8`):**
+  - `test_live_services.py` (Qdrant + ClamAV EICAR + Moto S3 + Mailpit SMTP): **4 passed**.
+  - `python -m app.evaluation --min-f1 0.89`: completado en **28 s** (Tesseract 5.5.0 real, `0.6437 s/doc`).
+  - PostgreSQL 17.11 RLS: `test_rls_policies.py` (**57 passed**) y 8 suites con `TEST_RLS_ENFORCED=1` (**46 passed, 0 skipped, 0 failed**).
+  - Drill de resiliencia: subida de 2 documentos, `docker compose restart worker redis` en caliente y verificación de estado `COMPLETED` en ambos.
+  - Suite completa Playwright E2E tras reconstruir `web`: **17 passed** (`1.5m`), con 0 violaciones WCAG 2.1 AA críticas/serias, más `npm run lint` y `npm run typecheck` limpios.

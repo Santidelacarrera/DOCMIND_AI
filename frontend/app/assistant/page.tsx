@@ -129,9 +129,16 @@ export default function AssistantPage() {
               document: String(c.document ?? c.filename ?? "Documento"),
               page: Number(c.page ?? c.page_number ?? 1),
               excerpt: String(c.excerpt ?? c.snippet ?? ""),
+              document_version:
+                c.document_version !== undefined && c.document_version !== null
+                  ? Number(c.document_version)
+                  : undefined,
+              document_url: typeof c.document_url === "string" ? c.document_url : undefined,
             }))
           : [],
         conflicts: Array.isArray(t.conflicts) ? t.conflicts : [],
+        tables: Array.isArray(t.tables) ? (t.tables as AgentTable[]) : undefined,
+        tool_calls: Array.isArray(t.tool_calls) ? (t.tool_calls as Array<{ tool: string }>) : undefined,
       }));
       setTurns(mapped);
     }

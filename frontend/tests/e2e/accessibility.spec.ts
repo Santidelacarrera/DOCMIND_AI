@@ -8,6 +8,7 @@ test("core routes pass axe-core WCAG 2.1 AA without serious/critical violations 
   page,
   request,
 }) => {
+  test.slow();
   const email = `a11y-e2e-${Date.now()}@example.com`;
   const regRes = await request.post(`${API}/api/v1/auth/register`, {
     data: { email, password: PASSWORD, organization_name: "Accesibilidad E2E" },

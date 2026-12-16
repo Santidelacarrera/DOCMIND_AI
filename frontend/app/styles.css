@@ -6,11 +6,11 @@
   --surface-hover: #f4f3ef;
   --input-bg: #faf9f6;
 
-  /* 4-tier Slate Ink Hierarchy */
+  /* 4-tier Slate Ink Hierarchy (WCAG 2.1 AA >= 4.5:1 on --canvas and --surface) */
   --ink-primary: #0f172a;
   --ink-secondary: #334155;
-  --ink-tertiary: #64748b;
-  --ink-muted: #94a3b8;
+  --ink-tertiary: #475569;
+  --ink-muted: #526071;
 
   /* Hairline Borders */
   --border-subtle: rgba(15, 23, 42, 0.08);
@@ -76,6 +76,12 @@ body {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+p a:not(.btn):not(.btn-secondary):not(.nav-link):not(.brand-mark),
+li a:not(.btn):not(.btn-secondary):not(.nav-link) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 a:focus-visible,
