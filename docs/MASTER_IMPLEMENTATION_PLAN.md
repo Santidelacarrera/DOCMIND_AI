@@ -1,0 +1,88 @@
+# DOCMIND AI 1.0 — Plan Maestro de Implementación y Auditoría
+
+**Rama de trabajo:** `feat/docmind-1.0-enterprise` (desde `main` @ `a39a697`)  
+**Fecha de inicio:** 2026-12-16  
+**Propósito:** Transformar DOCMIND AI en una plataforma SaaS B2B empresarial 1.0 con identidad visual propia (*Archival Precision*, `es-CL`), agente documental multimodal verificable (**DocMind Assistant**), seguridad Zero Trust reforzada, operación reproducible y cumplimiento normativo chileno actualizado.
+
+---
+
+## 1. Resumen Ejecutivo de Auditoría (Fase 0 / Commit `a39a697`)
+
+Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `deploy/`, `docs/`, `.github/workflows/`), se constató que el proyecto cuenta con una base técnica sólida en backend, multi-tenancy, ingesta multiformato y RAG v2, pero presenta brechas críticas para su lanzamiento comercial 1.0 en identidad/seguridad avanzada, experiencia visual y localización `es-CL`, orquestación agéntica con herramientas y control de costos, multimodalidad (voz + adjuntos en chat), analítica real del dashboard y actualización jurídica chilena (Ley N° 21.855).
+
+### Hallazgos de Línea Base (antes de cambios)
+- **Backend (`backend/.venv`, Python 3.12.10):**
+  - `pytest --ignore=tests/test_docker_integration.py --cov=app --cov-fail-under=75`: **722 passed, 82 skipped, 0 failed**, cobertura **85,95 %** (9.783 sentencias). Las 82 omitidas corresponden a pruebas que requieren PostgreSQL vivo/RLS, Tesseract/Poppler en host Windows, Redis local o servicios externos opt-in.
+  - `ruff check .`: limpio.
+  - `bandit -r app -ll -q`: 0 hallazgos de severidad media/alta.
+  - `mypy app`: **3 errores preexistentes** en `backend/app/routers/privacy.py` (líneas 231, 253, 262: `Result[...]` sin atributo `rowcount` bajo SQLAlchemy 2.1.10 + mypy 2.4.1). **Corregido en Fase A.**
+  - `python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative`: `recall@5=1.0`, `mrr=1.0`, `ndcg@5=1.0`, `fact_accuracy=1.0`, `citation_accuracy=1.0`, `faithfulness=1.0`, `abstention_accuracy=1.0`, `conflict_detection=1.0`, `cross_tenant_leaks=0`, `injection_documents_used=0`.
+  - `python -m app.evaluation`: en host Windows sin Tesseract/Poppler (`where.exe tesseract pdftoppm` no disponibles localmente), el runner queda bloqueado/lento en la fase OCR del corpus; en CI Linux con `tesseract-ocr` y `poppler-utils` sí corre completo.
+- **Frontend (`frontend/`, Next.js 16.4.6 / React 19.3.1):**
+  - `npm run lint`, `npm run typecheck`, `npm run build`: limpios (16 rutas compiladas).
+  - Visualmente utiliza una plantilla oscura genérica (`styles.css`: gradiente morado `#28214b` / `#0b0a15`, fuente `Arial`), idioma inglés (`<html lang="en">`), sin sidebar profesional, sin buscador/resaltado en visor PDF, sin bandeja de revisión dedicada, sin páginas de proyectos/auditoría/configuración/recuperación de contraseña, y sin soporte regional `es-CL` (CLP, RUT, fechas locales).
+
+---
+
+## 2. Matriz Completa de Auditoría (Estado Real en `a39a697`)
+
+| Funcionalidad | Archivo / Módulo | Estado Real | Pruebas Existentes | Problemas Encontrados | Riesgo | Prioridad | Solución Propuesta |
+|---|---|---|---|---|---|---|---|
+| Autenticación base, JWT, Argon2id, CSRF | `backend/app/security.py`, `routers/auth.py`, `main.py` | Implementado y probado | `test_api.py`, `test_cross_org_negative.py` | Falta recuperación de contraseña, cambio de contraseña, revocación explícita de todas las sesiones y MFA TOTP | Alto | **P0** | Añadir `PasswordResetToken`, endpoints `password-reset`, `change-password`, `sessions/revoke-all` y MFA TOTP RFC 6238 en `app/mfa.py` (Fase B) |
+| Aislamiento multi-tenant y PostgreSQL RLS | `app/rls.py`, `project_access.py`, `alembic/versions/0009`–`0014` | Implementado (Fases 1–3) | `test_tenant_isolation.py`, `test_rls_policies.py`, `test_rls_phase3.py` | Nuevas tablas de agente/costos deben quedar cubiertas por RLS (`0015`) y matriz regenerada; `auth` router debe respetar enumeración en `test_tenant_isolation.py` | Crítico | **P0** | Incluir `TENANT_TABLES_0015` en `rls.py` + migración `0015` idempotente + regenerar `AUTHORIZATION_MATRIX.md` (Fase B) |
+| Privacidad y ARCOP (Ley 19.628 / 21.719 / 21.855) | `routers/privacy.py`, `frontend/app/privacy/page.tsx`, `docs/PRIVACY_COMPLIANCE_CL_21719.md` | Implementado | `test_privacy_ley21719.py`, `privacy.spec.ts` | 1) 3 errores `mypy` `.rowcount` en `privacy.py`. 2) Documentación y API citan fecha antigua `1 de diciembre de 2026` en vez de `15 de octubre de 2027` (Ley N° 21.855). 3) Faltan `PRIVACY.md`, `TERMS_OF_SERVICE_DRAFT_CL.md`, `SUBPROCESSORS.md` | Alto | **P0/P1** | Corregir `mypy` en Fase A; actualizar marco legal Ley 21.855 y borradores revisables por abogado en Fase H |
+| Ingesta multiformato, validación y antivirus | `ingestion/formats.py`, `antivirus.py`, `routers/documents.py`, `storage.py` | Implementado | `test_multiformat_ingestion.py`, `test_hardening_audit.py`, `test_antivirus.py` | Falta `include_deleted` + listado de versiones `GET /documents/{id}/versions` y carga múltiple fluida en UI; en prod ClamAV falla cerrado | Medio | **P1** | Mantener validación fail-closed y ampliar endpoints de papelera/versiones y UI multi-archivo (Fase F) |
+| OCR, extracción estructurada y revisión humana | `ocr.py`, `processing.py`, `provenance.py`, `validation.py`, `worker.py` | Implementado | `test_ocr_word_confidence.py`, `test_mandatory_review.py`, `test_review_workflow.py` | Sin Tesseract en host Windows local se omiten pruebas OCR; en UI falta bandeja dedicada `/review` | Medio | **P1** | Crear página `/review` y mejorar visor `/documents/[id]` con búsqueda, salto a página y resaltado (Fase C) |
+| RAG v2, memoria híbrida y citas | `ingestion/answering.py`, `app/rag/*`, `routers/ask.py`, `routers/conversations.py` | Implementado | `test_rag_v2_*.py`, `test_rag_reasoning.py`, `test_source_conflicts.py` | Funciona solo como Q&A pasivo (`/ask` y `/conversations`); faltan herramientas backend estructuradas (montos, vencimientos, estado), streaming SSE y confirmación humana | Alto | **P1** | Construir `app/agent/` (`cost.py`, `tools.py`, `orchestrator.py`) y `routers/assistant.py` con citas verificables y SSE (Fase D) |
+| Multimodalidad (voz STT/TTS, adjuntos en chat, tiempo real) | No existía | Pendiente | Ninguna | No existe captura/transcripción/síntesis de voz, ni adjuntos directos en el chat del asistente, ni evaluación WebRTC/WS; `next.config.mjs` bloquea `microphone=()` | Alto | **P1** | Habilitar `microphone=(self)` y `media-src 'self' blob:`; crear `app/multimodal/audio.py`, `routers/multimodal.py` y controles de voz/adjuntos en `/assistant` (Fase E) |
+| Control de costos y presupuestos de IA | `plans.py` (`ai_tokens_used`), `UsageRecord` | Parcial | `test_billing_and_granular_permissions.py` | No registra eventos granulares por operación/modelo/usuario/conversación/audio ni presupuesto mensual configurable (`AI_MONTHLY_BUDGET_USD`) | Alto | **P1** | Añadir `AiUsageEvent`, tabla configurable de precios texto/audio y `GET /api/v1/assistant/usage` (Fase B/D/E) |
+| Experiencia visual (UX/UI) y localización `es-CL` | `frontend/app/*`, `frontend/components/Nav.tsx`, `frontend/app/styles.css` | Básico / Plantilla oscura | 13 specs Playwright E2E | Estética genérica oscura con gradiente morado, texto en inglés, `Arial`, sin visor con búsqueda/resaltado ni formato chileno CLP/RUT | Alto | **P1** | Rediseño completo *Archival Precision* en `es-CL`, `AppShell` sidebar, `lib/format.ts`, 18+ vistas y E2E actualizados (Fase C) |
+| Inteligencia documental | `app/intelligence.py`, `routers/intelligence.py`, `frontend/app/intelligence/page.tsx` | Implementado | `test_intelligence_and_saas.py`, `intelligence.spec.ts` | Integrar con herramientas del agente y nueva UI `es-CL` | Medio | **P2** | Exponer en herramientas del agente y rediseñar `/intelligence` (Fases C y D) |
+| Facturación y pasarelas SaaS | `plans.py`, `billing_providers.py`, `routers/billing.py` | Implementado (Sandbox + adaptadores HTTP) | `test_billing_and_granular_permissions.py`, `billing-and-webhooks.spec.ts` | Falta modelo de unidad económica detallado, márgenes por plan y costos de audio/IA en `COMMERCIAL_MODEL.md` | Medio | **P1** | Documentar unidad económica real y mantener `BILLING_LIVE_ENABLED=false` hasta autorización (Fase H) |
+| Operación, staging, observabilidad y rendimiento | `docker-compose*.yml`, `deploy/`, `scripts/staging_smoke.py`, `scripts/*load_smoke.py` | Implementado | `test_ops_modules.py`, `test_resilience.py`, `test_retention.py` | Falta alerta de presupuesto/errores de agente, perfil de aceptación unificado `--acceptance`, perfiles 10/50/100 y runbooks RPO/RTO actualizados | Medio | **P1** | Actualizar Prometheus alerts, `staging_smoke.py --acceptance`, load profiles y docs de ops (Fase G) |
+| Documentación y plan comercial de 3 pilotos | `docs/*`, `README.md` | Amplia pero dispersa / desactualizada en Ley 21.855 | — | Faltan `AI_AGENT_ARCHITECTURE.md`, `MULTIMODAL_ARCHITECTURE.md`, `MASTER_IMPLEMENTATION_PLAN.md`, `PRIVACY.md`, `TERMS_OF_SERVICE_DRAFT_CL.md`, `SUBPROCESSORS.md` y plan de 3 pilotos | Medio | **P1/P2** | Consolidar y actualizar en fases B, D, E, G y H |
+
+---
+
+## 3. Tablero de Progreso por Fases (A → H)
+
+| Fase | Nombre | Estado | Commit | Fecha |
+|---|---|---|---|---|
+| **A** | Auditoría, rama y línea base reproducible | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **B** | Seguridad empresarial y Zero Trust | Pendiente | — | — |
+| **C** | Rediseño completo UX/UI (`es-CL`) | Pendiente | — | — |
+| **D** | DocMind Assistant (agente verificable + costos) | Pendiente | — | — |
+| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | Pendiente | — | — |
+| **F** | Mejoras de módulos existentes y analítica real | Pendiente | — | — |
+| **G** | Operación empresarial, staging y rendimiento | Pendiente | — | — |
+| **H** | Comercialización, cumplimiento Chile y entrega | Pendiente | — | — |
+
+---
+
+## 4. Cierres de Fase
+
+### Cierre Fase A — Auditoría y Estabilización de Línea Base
+1. **Archivos modificados / creados:**
+   - `backend/app/routers/privacy.py` (corrección de 3 errores `mypy` en `.rowcount` con `cast(CursorResult[Any], ...)`).
+   - `docs/MASTER_IMPLEMENTATION_PLAN.md` (este documento).
+2. **Funcionalidades implementadas:**
+   - Creación de rama de trabajo `feat/docmind-1.0-enterprise`, virtualenv aislado `backend/.venv` (`pip install -e "backend[dev]"`), instalación reproducible `frontend/node_modules` (`npm ci`) y estabilización de `mypy` en `app/routers/privacy.py`.
+3. **Problemas encontrados:**
+   - Python global del sistema tenía versiones incompatibles (`pypdf 7.1.0`, `fastapi 0.136.3`), resuelto usando `backend/.venv` (`pypdf 6.21.4`, `fastapi 0.168.1`).
+   - `mypy 2.4.1` + `sqlalchemy 2.1.10` reportó 3 errores en `app/routers/privacy.py` sobre `Result.rowcount`.
+   - `python -m app.evaluation` quedó colgado en host Windows local sin `tesseract`/`pdftoppm` instalados en el PATH (la compuerta completa de extracción OCR requiere Linux/Docker/CI con Tesseract).
+4. **Pruebas ejecutadas:**
+   - Frontend: `npm run lint`, `npm run typecheck`, `npm run build` (16/16 rutas).
+   - Backend: `ruff check .`, `mypy app`, `bandit -r app -ll -q`, `pytest --ignore=tests/test_docker_integration.py --cov=app --cov-fail-under=75 -q`, `python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0`, y post-fix `pytest tests/test_privacy_ley21719.py -q`.
+5. **Resultados observados:**
+   - `pytest` línea base: **722 passed, 82 skipped, 0 failed**, cobertura **85,95 %**.
+   - `bandit`: 0 vulnerabilidades medias/altas.
+   - `app.evaluation.rag` (offline hashing + extractive generative): **1.0** en `recall@5`, `mrr`, `ndcg@5`, `fact_accuracy`, `citation_accuracy`, `faithfulness`, `abstention_accuracy` y `conflict_detection`; **0** fugas cross-tenant y **0** documentos con inyección usados (p50 49,6 ms, p95 281,3 ms).
+   - `ruff check .` y `mypy app` post-fix: 0 errores en 82 archivos fuente.
+   - Frontend `lint`, `typecheck`, `build`: 0 errores.
+6. **Errores corregidos:**
+   - Tipado de `CursorResult[Any]` en `backend/app/routers/privacy.py` líneas 231, 253, 262.
+7. **Riesgos pendientes:**
+   - Pruebas OCR con Tesseract real, RLS PostgreSQL en servidor real y E2E Playwright contra Compose quedan para validación con Docker/Linux o en CI (en host Windows no hay Tesseract en PATH).
+8. **Evidencia verificable:**
+   - Salidas directas de `backend/.venv/Scripts/pytest.exe`, `ruff.exe`, `mypy.exe`, `bandit.exe`, `app.evaluation.rag` y `npm run build` ejecutadas en esta sesión (todas probadas localmente con mocks/doubles SQLite/in-memory salvo Qdrant local en memoria).

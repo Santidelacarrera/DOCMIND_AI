@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import delete, select
+from sqlalchemy import CursorResult, delete, select
 from sqlalchemy.orm import Session
 
 from app import api_support, conversations
@@ -228,11 +228,14 @@ def erase_my_history(
     membership(org_id, user, db)
 
     q_deleted = (
-        db.execute(
-            delete(QueryHistory).where(
-                QueryHistory.organization_id == org_id,
-                QueryHistory.user_id == user.id,
-            )
+        cast(
+            CursorResult[Any],
+            db.execute(
+                delete(QueryHistory).where(
+                    QueryHistory.organization_id == org_id,
+                    QueryHistory.user_id == user.id,
+                )
+            ),
         ).rowcount
         or 0
     )
@@ -250,20 +253,26 @@ def erase_my_history(
         db.execute(delete(Conversation).where(Conversation.id.in_(conv_ids)))
 
     mem_deleted = (
-        db.execute(
-            delete(UserSemanticMemory).where(
-                UserSemanticMemory.organization_id == org_id,
-                UserSemanticMemory.user_id == user.id,
-            )
+        cast(
+            CursorResult[Any],
+            db.execute(
+                delete(UserSemanticMemory).where(
+                    UserSemanticMemory.organization_id == org_id,
+                    UserSemanticMemory.user_id == user.id,
+                )
+            ),
         ).rowcount
         or 0
     )
     fb_deleted = (
-        db.execute(
-            delete(AnswerFeedback).where(
-                AnswerFeedback.organization_id == org_id,
-                AnswerFeedback.user_id == user.id,
-            )
+        cast(
+            CursorResult[Any],
+            db.execute(
+                delete(AnswerFeedback).where(
+                    AnswerFeedback.organization_id == org_id,
+                    AnswerFeedback.user_id == user.id,
+                )
+            ),
         ).rowcount
         or 0
     )
