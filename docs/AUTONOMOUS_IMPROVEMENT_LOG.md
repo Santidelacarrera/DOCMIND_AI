@@ -88,3 +88,14 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - PostgreSQL 17.11 RLS: `test_rls_policies.py` (**57 passed**) y 8 suites con `TEST_RLS_ENFORCED=1` (**46 passed, 0 skipped, 0 failed**).
   - Drill de resiliencia: subida de 2 documentos, `docker compose restart worker redis` en caliente y verificación de estado `COMPLETED` en ambos.
   - Suite completa Playwright E2E tras reconstruir `web`: **17 passed** (`1.5m`), con 0 violaciones WCAG 2.1 AA críticas/serias, más `npm run lint` y `npm run typecheck` limpios.
+
+## Iteración 9 — Auditoría interna de paridad, seguridad y congelamiento de código (*code-freeze*)
+- **Hallazgos:** Auditoría cruzada entre esquema OpenAPI, clientes frontend, `Settings` en `backend/app/core.py`, `.env.example`, matriz de autorización y `git diff main..HEAD`.
+- **Verificación integral sin regresiones:**
+  - Contrato OpenAPI ↔ frontend: **`91`** paths OpenAPI, **`70`** paths consumidos desde UI (`MISSING_IN_OPENAPI: []`).
+  - Paridad `.env.example` ↔ `Settings`: **`147/147`** campos cubiertos (`MISSING_IN_ENV_EXAMPLE: []`).
+  - Matriz de autorización regenerada: **`113`** rutas inventariadas en `docs/AUTHORIZATION_MATRIX.md`; escaneo de secretos en `git diff main..HEAD` sin hallazgos.
+  - Análisis estático y dependencias backend: `ruff check . tests`, `mypy app` (`94` archivos), `bandit -r app -ll -q` y `pip-audit --skip-editable` (`0` vulnerabilidades).
+  - Evaluación RAG sin costo externo: base híbrida `hashing-256` (`recall@5=0.95`, `citation_accuracy=0.85`, `faithfulness=1.0`, `abstention_accuracy=1.0`, `cross_tenant_leaks=0`, `p50=4.4 ms`) y extendida generativa híbrida (`recall@5=1.0`, `citation_accuracy=1.0`, `faithfulness=1.0`, `abstention_accuracy=1.0`, `cross_tenant_leaks=0`, `conflict_detection=1.0`, `injection_documents_used=0`, `0` fallos).
+  - Suite completa backend (`pytest --ignore=tests/test_docker_integration.py --cov=app --cov-fail-under=75 -q`): **750 passed, 82 skipped, 0 failed** en Windows (`86.25 %` cobertura sobre `11.673` sentencias).
+  - Frontend: `npm run lint`, `npm run typecheck`, `npm run build` (**23/23** rutas en Next.js 16.5.1) y `npm audit --omit=dev` (**0** vulnerabilidades).
