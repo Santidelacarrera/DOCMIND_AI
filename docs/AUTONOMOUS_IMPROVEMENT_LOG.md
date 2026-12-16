@@ -99,3 +99,8 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - Evaluación RAG sin costo externo: base híbrida `hashing-256` (`recall@5=0.95`, `citation_accuracy=0.85`, `faithfulness=1.0`, `abstention_accuracy=1.0`, `cross_tenant_leaks=0`, `p50=4.4 ms`) y extendida generativa híbrida (`recall@5=1.0`, `citation_accuracy=1.0`, `faithfulness=1.0`, `abstention_accuracy=1.0`, `cross_tenant_leaks=0`, `conflict_detection=1.0`, `injection_documents_used=0`, `0` fallos).
   - Suite completa backend (`pytest --ignore=tests/test_docker_integration.py --cov=app --cov-fail-under=75 -q`): **750 passed, 82 skipped, 0 failed** en Windows (`86.25 %` cobertura sobre `11.673` sentencias).
   - Frontend: `npm run lint`, `npm run typecheck`, `npm run build` (**23/23** rutas en Next.js 16.5.1) y `npm audit --omit=dev` (**0** vulnerabilidades).
+
+## Iteración 10 — Sincronización documental, merge fast-forward a `main` y verificación remota de CI/CodeQL
+- **Cambios:**
+  - Actualizados [`docs/CHANGELOG.md`](CHANGELOG.md), [`docs/DOCMIND_ROADMAP.md`](DOCMIND_ROADMAP.md), [`docs/KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`docs/FINAL_AUDIT_AND_READINESS_REPORT.md`](FINAL_AUDIT_AND_READINESS_REPORT.md), [`README.md`](../README.md) y este registro con todas las métricas y capacidades verificadas tras las iteraciones 1–9.
+- **Integración:** Merge fast-forward de `feat/docmind-1.1-autonomous` sobre `main`, push a `origin/main` y validación remota de workflows GitHub Actions (`CI` + `CodeQL`).

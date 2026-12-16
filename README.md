@@ -53,10 +53,10 @@ El asistente documental vive en [`backend/app/agent/`](backend/app/agent) y [`ba
 
 ## 4. Procesamiento documental y visor
 
-- **Formatos soportados:** PDF digitales y escaneados, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), CSV, texto plano/Markdown (`.txt`, `.md`) e imágenes (`png`, `jpg`, `webp`, `tiff`).
+- **Formatos soportados:** PDF digitales y escaneados, documentos tributarios electrónicos XML del SII (`.xml`), Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), CSV, texto plano/Markdown (`.txt`, `.md`) e imágenes (`png`, `jpg`, `webp`, `tiff`).
 - **Ingesta segura:** validación de extensión, MIME y magic bytes, rechazo de contenido activo y macros OOXML/JavaScript PDF, límites de páginas/tamaño, protección contra zip bombs, escaneo opcional con ClamAV (fail-closed cuando `ENVIRONMENT` es `staging` o `production`) y enmascarado de PII antes de indexar fragmentos en Qdrant.
 - **OCR:** integración con Tesseract y Poppler (`OCR_LANGUAGES`), detección mixta por página y envío automático a revisión humana cuando la confianza promedio o de palabra queda bajo umbral (`OCR_REVIEW_THRESHOLD`, `OCR_WORD_REVIEW_THRESHOLD`).
-- **Visor documental:** la ruta `/documents/[id]` presenta una vista dividida entre la navegación/búsqueda por página (con resaltado de texto citado) y las pestañas de campos extraídos, entidades, resumen y versiones.
+- **Visor documental:** la ruta `/documents/[id]` presenta una vista dividida entre la navegación/búsqueda por página (con resaltado de texto citado) y las pestañas de campos extraídos, entidades, resumen y versiones (incluyendo comparación de diff entre versiones y paleta global `Ctrl+K`).
 
 ---
 
@@ -69,7 +69,7 @@ Navegador (Next.js 16 / React 19 / TypeScript, puerto 3000)
    │ HTTP JSON + Cookies HttpOnly + CSRF + SSE
    ▼
 API FastAPI (/api/v1, Python 3.12, puerto 8000)
-   ├── PostgreSQL 17 (SQLAlchemy 2 + Alembic 0001..0015 + RLS por organizacion)
+   ├── PostgreSQL 17 (SQLAlchemy 2 + Alembic 0001..0016 + RLS por organizacion)
    ├── Almacenamiento (LocalStorageProvider en dev / S3StorageProvider + SSE-KMS)
    ├── Redis 7 (rate limiting + broker/backend de Celery)
    ├── Qdrant (indice vectorial filtrado por tenant_id y project_id)
@@ -81,11 +81,11 @@ API FastAPI (/api/v1, Python 3.12, puerto 8000)
 
 | Capa | Tecnologías principales | Propósito en el proyecto |
 |---|---|---|
-| Backend API y dominio | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic | Endpoints REST/SSE/WS (`103` operaciones HTTP `/api/v1/*`, `1` WebSocket, `111` rutas totales inventariadas), validación y migraciones |
+| Backend API y dominio | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic | Endpoints REST/SSE/WS (`91` paths OpenAPI, `113` rutas inventariadas en matriz de autorización), validación y migraciones |
 | Base de datos y colas | PostgreSQL 17, psycopg 3, Celery 5, Redis 7 | Persistencia relacional con RLS, procesamiento asíncrono idempotente y tareas periódicas |
 | Recuperación e IA | Qdrant, `fastembed` (ONNX), BM25, `cryptography`, adaptadores LLM/STT/TTS | Indexado vectorial aislado por tenant, búsqueda híbrida, verificación de citas y cifrado de hilos |
-| Procesamiento archivos | `pypdf`, `pytesseract`, `openpyxl`, `python-docx`, `python-pptx`, `clamd` | Extracción de texto, tablas, metadatos y control de seguridad en ingesta |
-| Frontend | Next.js 16.4.6, React 19.3, TypeScript 5.9, Playwright | Interfaz *Archival Precision* (`23` rutas App Router incluyendo `/onboarding`) localizada a `es-CL` y pruebas E2E |
+| Procesamiento archivos | `pypdf`, `pytesseract`, `openpyxl`, `python-docx`, `python-pptx`, `defusedxml`, `clamd` | Extracción de texto, tablas, DTE XML, metadatos y control de seguridad en ingesta |
+| Frontend | Next.js 16.5.1, React 19.3, TypeScript 5.9, Playwright | Interfaz *Archival Precision* (`23` rutas App Router incluyendo `/onboarding`) localizada a `es-CL`, accesible WCAG 2.1 AA y pruebas E2E (`17` specs) |
 | Observabilidad | Prometheus, Grafana, OpenTelemetry, JSON logging | Métricas de latencia, consumo IA, trazas distribuibles y reglas de alerta |
 
 ---
@@ -93,7 +93,7 @@ API FastAPI (/api/v1, Python 3.12, puerto 8000)
 ## 6. Estructura del repositorio
 
 - [`backend/app/`](backend/app): núcleo FastAPI, routers (`routers/`), modelos (`models.py`), agente documental (`agent/`), multimodal (`multimodal/`), ingesta (`ingestion/`), RAG (`rag/`), planes/facturación (`plans.py`, `billing_providers.py`), RLS (`rls.py`), MFA (`mfa.py`) y evaluación (`evaluation/`).
-- [`backend/alembic/`](backend/alembic): migraciones reversibles desde `0001` hasta `0015`.
+- [`backend/alembic/`](backend/alembic): migraciones reversibles desde `0001` hasta `0016`.
 - [`backend/tests/`](backend/tests): suite automatizada de API, seguridad, aislamiento multi-tenant, agente, multimodalidad, OCR, PostgreSQL/RLS y resiliencia.
 - [`backend/scripts/`](backend/scripts): generación de matriz de autorización, smoke test de staging (`--acceptance`), reindexado vectorial y perfiles de carga.
 - [`frontend/app/`](frontend/app): páginas App Router (`23` rutas, incluyendo `/onboarding`), componentes compartidos (`frontend/components/`) y utilidades (`frontend/lib/`).
@@ -193,7 +193,7 @@ Para pruebas E2E con Playwright contra el stack levantado: `cd frontend && npm r
 - Aislamiento multi-tenant en Qdrant (`tenant_id` y `project_id` filtrados antes de responder), cifrado AES-256-GCM en conversaciones, eliminación coordinada de archivo, fila y vectores, y reglas de cumplimiento para Chile actualizadas a **Ley N° 19.628 (vigente)** y **Ley N° 21.719 modificada por Ley N° 21.855 (vigencia el 15 de octubre de 2027)**.
 
 ### Estado real y lo que requiere validación externa
-- **Operativo y verificado en local y Docker Compose:** núcleo API, PostgreSQL 17.11 RLS (`TEST_RLS_ENFORCED=1`), Tesseract 5.5.0 + Poppler, Celery/Redis real, Qdrant vivo, flujo E2E Playwright (`14/14`), smoke test de aceptación (`35/35`), respaldo/restauración `pg_dump`/`pg_restore`, reglas Prometheus (`promtool`) y análisis estático/dependencias de backend y frontend.
+- **Operativo y verificado en local y Docker Compose:** núcleo API (**750** pruebas backend en local con cobertura **86,25 %**), PostgreSQL 17.11 RLS (`57/57` y `46/46` con `TEST_RLS_ENFORCED=1`), Tesseract 5.5.0 + Poppler, Celery/Redis real, Qdrant + ClamAV EICAR + Moto S3 + Mailpit (`test_live_services.py` `4/4`), flujo E2E Playwright (`17/17`, incluyendo `@axe-core/playwright` WCAG 2.1 AA), smoke test de aceptación (`35/35`), respaldo/restauración `pg_dump`/`pg_restore`, reglas Prometheus (`promtool`) y análisis estático/dependencias de backend y frontend.
 - **Pendiente de infraestructura o credenciales externas:** validación de proveedores reales de pago en vivo (`BILLING_LIVE_ENABLED=false`), llamadas reales a LLM de pago (Vertex AI / OpenAI / Gemini), IdP OIDC externo y transcripción OpenAI Whisper/TTS sobre documentos reales anonimizados, almacenamiento S3 con KMS real, ClamAV en producción, alertas reales vía Alertmanager, despliegue en staging remoto con pruebas de carga `50`/`100` y revisión legal profesional de los documentos de privacidad y contratos antes de comercialización.
 
 El detalle punto por punto figura en [`docs/FINAL_AUDIT_AND_READINESS_REPORT.md`](docs/FINAL_AUDIT_AND_READINESS_REPORT.md).

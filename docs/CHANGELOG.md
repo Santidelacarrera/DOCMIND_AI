@@ -1,5 +1,20 @@
 # Changelog — DOCMIND AI
 
+## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
+
+### Rendimiento, Base de Datos y Parser Tributario Chileno
+- Añadido parser nativo para XML de Documentos Tributarios Electrónicos (DTE) del SII (`app/ingestion/dte_xml.py`) con `defusedxml`, bloqueo XXE/DTD/etiquetas activas, validación de RUT módulo 11 y extracción de folio, tipo DTE, emisor, receptor, IVA, totales e ítems; integrado en `.xml`, `pipeline.py`, `intelligence.py` (`sii-dte`) y UI (`/documents`).
+- Optimizada la distancia de edición en `app/evaluation/metrics.py` con algoritmo bit-parallel de Myers + recorte prefijo/sufijo (evaluación con Tesseract 5.5.0 reducida a `28 s`, `0.6437 s/doc`).
+- Migración reversible `alembic/versions/0016_performance_indexes.py` con 4 índices compuestos `(organization_id, created_at/updated_at)` sobre `documents`, `audit_logs`, `query_history` y `ai_usage_events`.
+- Corregido `backend/alembic.ini` (`path_separator = os`), consolidación de dependencias compatibles (`fastapi`, `openai`, `pillow`, `python-multipart`, `setuptools`, `next 16.5.1`, `@types/react`, `@types/node`, `eslint 10.16.0`) y `test_readiness_security.py` para evitar falsos negativos en `backend-postgres-rls`.
+
+### Asistente, Versionado y Experiencia de Usuario (`a11y` + `Ctrl+K`)
+- Exportación auditada de conversaciones `GET /api/v1/conversations/{conversation_id}/export` (`format=md|json`) respetando redacción de turnos retirados tras borrado de fuentes y aislamiento multi-tenant.
+- Comparación textual entre versiones documentales (`GET /api/v1/documents/{document_id}/versions/diff`) con recuento de líneas agregadas/eliminadas y selector visual en `/documents/[id]`.
+- Paleta global de comandos `Ctrl+K` / `Cmd+K` (`frontend/components/CommandPalette.tsx`) con búsqueda viva en proyectos/documentos y navegación por teclado.
+- Corregida preservación de `document_version` y `document_url` al recargar conversaciones en `frontend/app/assistant/page.tsx`, ajustado contraste WCAG 2.1 AA (`--ink-tertiary`, `--ink-muted`) y subrayado de enlaces en `frontend/app/styles.css`.
+- Añadido `@axe-core/playwright` y nuevas pruebas E2E (`assistant.spec.ts`, `enterprise-flows.spec.ts`, `accessibility.spec.ts`) además de `test_agent_tools_coverage.py` (`tools.py` **55 % -> 87 %**).
+
 ## [1.0.0] — 2026-12-16 (Rama `feat/docmind-1.0-enterprise`)
 
 ### Seguridad y Cumplimiento Empresarial
