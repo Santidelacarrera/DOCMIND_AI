@@ -34,8 +34,18 @@ def main() -> None:
     parser.add_argument("--api", default="http://localhost:8000")
     parser.add_argument("--documents", type=int, default=20)
     parser.add_argument("--concurrency", type=int, default=4)
+    parser.add_argument(
+        "--profile",
+        type=int,
+        choices=(10, 50, 100),
+        default=None,
+        help="Concurrency test target (10, 50 or 100 concurrent users; test profile only, not capacity promise)",
+    )
     parser.add_argument("--timeout", type=float, default=600.0)
     args = parser.parse_args()
+    if args.profile is not None:
+        args.concurrency = args.profile
+        args.documents = max(args.documents, args.profile * 2)
 
     with httpx.Client(base_url=args.api, timeout=60) as client:
         email = f"load-{uuid.uuid4().hex[:8]}@example.com"

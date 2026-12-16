@@ -52,10 +52,10 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 | **B** | Seguridad empresarial y Zero Trust | **COMPLETADA** | `7d9c54b`, `a8b40c3` | 2026-12-16 |
 | **C** | Rediseño completo UX/UI (`es-CL`) | **COMPLETADA** | `eee33df` | 2026-12-16 |
 | **D** | DocMind Assistant (agente verificable + costos) | **COMPLETADA** | `63cc419` | 2026-12-16 |
-| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
-| **F** | Mejoras de módulos existentes y analítica real | En progreso | — | — |
-| **G** | Operación empresarial, staging y rendimiento | Pendiente | — | — |
-| **H** | Comercialización, cumplimiento Chile y entrega | Pendiente | — | — |
+| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | **COMPLETADA** | `a63c826` | 2026-12-16 |
+| **F** | Mejoras de módulos existentes y analítica real | **COMPLETADA** | `91e9667` | 2026-12-16 |
+| **G** | Operación empresarial, staging y rendimiento | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **H** | Comercialización, cumplimiento Chile y entrega | En progreso | — | — |
 
 ---
 
@@ -199,3 +199,53 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - Captura real de micrófono en navegador, Whisper/TTS externo de OpenAI y transporte WebRTC/WebSocket en vivo quedan evaluados detrás de adaptadores y feature flag (`MockAudioAdapter` validado localmente).
 8. **Evidencia verificable:**
    - Suites backend y build frontend ejecutados y aprobados tras el último cambio.
+
+### Cierre Fase F — Mejoras de Producto y Analítica Real
+1. **Archivos modificados / creados:**
+   - `backend/app/routers/admin.py` (`GET /api/v1/dashboard/summary` con conteos SQL reales y serie diaria de 14 días).
+   - `backend/app/routers/documents.py` (`include_deleted` restringido a administradores en `GET /api/v1/documents` y `GET /api/v1/documents/{document_id}/versions`).
+   - `frontend/app/dashboard/page.tsx`, `frontend/app/documents/page.tsx`, `frontend/app/documents/[id]/page.tsx`, `frontend/app/schemas/page.tsx`, `frontend/app/members/page.tsx`.
+   - `backend/tests/test_product_enhancements.py`, `docs/AUTHORIZATION_MATRIX.md` (107 rutas).
+2. **Funcionalidades implementadas:**
+   - Panel principal alimentado con analítica real SQL (`/dashboard/summary`): totales por estado, almacenamiento, consultas de 30 días, gasto IA acumulado en el mes (USD + ref. CLP) y gráfico SVG de barras de 14 días.
+   - Papelera de reciclaje y restauración para administradores (`include_deleted=true` + botón `Restaurar`).
+   - Pestaña de historial inmutable de versiones SHA-256 en el visor (`/documents/[id]`) y chips navegables de entidades/fechas/RUTs con salto de página.
+   - Corrección en esquemas JSON (lectura de arreglo en `/schemas/templates`) y miembros (`Role` en mayúsculas + query param en `PATCH`).
+3. **Problemas encontrados:**
+   - `Role` exige valores en mayúsculas (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) y `PATCH /api/v1/members/{user_id}` recibe `role` por query parameter.
+4. **Pruebas ejecutadas:**
+   - `python backend/scripts/authorization_matrix.py`, `ruff check . tests/test_product_enhancements.py`, `mypy app`, `bandit -r app -ll -q`, `pytest tests/test_product_enhancements.py tests/test_tenant_isolation.py -q`, `frontend` `lint`/`typecheck`/`build`.
+5. **Resultados observados:**
+   - `authorization_matrix`: 107 rutas verificadas.
+   - `ruff`, `mypy` (91 archivos), `bandit`: 0 errores/hallazgos.
+   - `pytest`: **16 passed, 0 failed**.
+   - `frontend`: `eslint`, `tsc --noEmit` y `next build` (22 rutas) limpios.
+6. **Errores corregidos:**
+   - Alineación de `members/page.tsx` con el contrato exacto del enum `Role`, corrección de `documents/[id]/page.tsx` para `entities.entities`, y corrección en `schemas/page.tsx` para `/schemas/templates`.
+7. **Riesgos pendientes:**
+   - Sin riesgos de regresión detectados en backend ni compilación frontend; validación visual E2E completa pendiente en CI Docker.
+8. **Evidencia verificable:**
+   - Pruebas backend y build frontend ejecutados tras las últimas modificaciones en ambos directorios.
+
+### Cierre Fase G — Operación Empresarial, Staging y Rendimiento
+1. **Archivos modificados / creados:**
+   - `deploy/prometheus/alerts.yml`, `deploy/prometheus/alerts_test.yml`.
+   - `backend/scripts/staging_smoke.py` (`--acceptance`), `backend/scripts/load_smoke.py`, `backend/scripts/ask_load_smoke.py` (`--profile 10|50|100`).
+   - `docs/OPERATIONS.md`, `docs/DEPLOYMENT.md`, `docs/TESTING.md`.
+2. **Funcionalidades implementadas:**
+   - Alerta Prometheus `DocMindProcessingLatencyHigh` (p95 de procesamiento > 120 s) y caso de prueba asociado en `alerts_test.yml`.
+   - Flujo completo de aceptación multi-tenant `--acceptance` en `staging_smoke.py` (registro 2 organizaciones, carga, procesamiento, consulta con cita en DocMind Assistant, abstención cross-tenant y eliminación verificada).
+   - Perfiles de prueba de carga parametrizados (`10`, `50` y `100` usuarios concurrentes) explícitamente etiquetados como metas de medición y no promesas de capacidad.
+   - Runbooks operativos con objetivos RPO/RTO (`<= 5 min / <= 30 min` en PostgreSQL PITR, `0 / <= 30 min` en S3 multi-AZ, recuperación de Redis y reconstrucción de Qdrant).
+3. **Problemas encontrados:**
+   - Ninguno durante la validación de scripts, reglas ni configuración Compose.
+4. **Pruebas ejecutadas:**
+   - `ruff check scripts`, `pytest tests/test_ops_modules.py tests/test_resilience.py tests/test_retention.py -q`, `docker compose config -q`.
+5. **Resultados observados:**
+   - `ruff check scripts`: limpio; `pytest`: **22 passed, 0 failed** en 22,13 s; `docker compose config -q`: código de salida 0.
+6. **Errores corregidos:**
+   - Ninguno requerido en código operativo; documentación de pruebas y despliegue unificada con los nuevos endpoints.
+7. **Riesgos pendientes:**
+   - La ejecución en vivo de `--acceptance`, `promtool test rules` y los perfiles `--profile 10/50/100` contra un clúster staging real depende de infraestructura desplegada.
+8. **Evidencia verificable:**
+   - Pruebas unitarias de resiliencia/retención/ops y validación sintáctica de Compose ejecutadas localmente.

@@ -8,14 +8,19 @@ Qué se prueba, cómo ejecutarlo y qué no se omite en CI. Resultados de referen
 | Backend | `pytest --cov=app` | API, autenticación, aislamiento multi-tenant ruta a ruta, subidas, worker, reintentos, exportaciones, RAG, RUT, OCR por palabra. SQLite y dobles en memoria |
 | Backend en PostgreSQL | `TEST_DATABASE_URL=postgresql+psycopg://… pytest` | Lo mismo con bloqueos de fila reales y las **políticas RLS** (`tests/test_rls_policies.py`, solo PostgreSQL) |
 | Backend con RLS forzado | `TEST_DATABASE_URL=… TEST_RLS_ENFORCED=1 pytest` (el usuario de la URL debe poder crear roles) | La suite completa con la app conectada como `docmind_app`: cada consulta pasa por las políticas (`tests/test_rls_phase3.py`) |
-| Alertas | `promtool check rules alerts.yml` · `promtool test rules alerts_test.yml` (en `deploy/prometheus/`) | Sintaxis y disparo de las reglas |
+| Alertas | `promtool check rules alerts.yml` · `promtool test rules alerts_test.yml` (en `deploy/prometheus/`) | Sintaxis y disparo de las reglas (incl. latencia de procesamiento y costo) |
+| DocMind Assistant y costos | `pytest tests/test_docmind_assistant.py` | 10 herramientas ORM, citas reales, abstención, SSE, confirmaciones humanas y presupuesto USD |
+| Multimodalidad (voz y adjuntos) | `pytest tests/test_multimodal_assistant.py` | Validación binaria de audio, retención cero, TTS sobre turno verificado, adjuntos chat y flag tiempo real |
+| Producto y analítica | `pytest tests/test_product_enhancements.py` | `/dashboard/summary` SQL 14 días, papelera `include_deleted` + restauración e historial de versiones |
+| Seguridad empresarial | `pytest tests/test_enterprise_security.py` | Recuperación de contraseña, revocación de sesiones, cambio de clave y MFA TOTP |
 | Cola real | `pytest tests/test_celery_redis.py` | Celery + Redis reales; requiere `redis-server` |
-| Calidad de extracción | `python -m app.evaluation --min-f1 0.89` | P/R/F1 por campo (incluye documentos chilenos), CER del OCR, atribución de errores (validación, normalización, OCR, extracción), captura de errores por la revisión |
-| Calidad RAG | `python -m app.evaluation.rag --min-recall-at-5 0.95 --min-citation-accuracy 0.85 --min-abstention-accuracy 1.0` | Recall@k, precision@k, MRR, exactitud y precisión de citas, fidelidad, abstención, fugas entre tenants |
+| Calidad de extracción | `python -m app.evaluation --min-f1 0.89` | P/R/F1 por campo (incluye documentos chilenos), CER del OCR, atribución de errores |
+| Calidad RAG | `python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0` | Recall@k, MRR, NDCG, exactitud de citas, fidelidad, abstención y 0 fugas cross-tenant |
 | Demo | `python -m app.ingestion.demo` | 10/10 citas correctas, sin red |
-| Frontend (`frontend/`) | `npm run lint` · `npm run typecheck` · `npm run build` | |
-| Navegador (`frontend/`) | `npm run test:e2e` con el stack levantado | 8 flujos, incluido `/ask` con cita, extracto y abstención |
-| Stack real | `python backend/scripts/staging_smoke.py --base-url … --ask` | Extremo a extremo contra un despliegue |
+| Frontend (`frontend/`) | `npm run lint` · `npm run typecheck` · `npm run build` · `npm audit --omit=dev` | ESLint 9, TypeScript estricto, 22 rutas App Router |
+| Navegador (`frontend/`) | `npm run test:e2e` con el stack levantado | Flujos E2E en `es-CL` y viewport móvil `375px` |
+| Aceptación en staging | `python backend/scripts/staging_smoke.py --base-url … --acceptance` | Ciclo 2 organizaciones (registro, carga, revisión, asistente, citas, borrado y aislamiento) |
+| Perfiles de carga | `python backend/scripts/load_smoke.py --profile 10|50|100` y `ask_load_smoke.py --profile 10|50|100` | Medición de p50/p95 bajo 10, 50 y 100 hilos concurrentes |
 
 ## Configuración de arranque
 

@@ -59,7 +59,7 @@ Ver `.env.example` para la lista completa y los valores de desarrollo.
 4. Una única instancia de beat (o el planificador de la plataforma).
 5. Ningún servicio ContextRAG: la sincronización está retirada (fases 1 y 2 de `docs/CONTEXTRAG_SYNC_RETIREMENT_PLAN.md`).
 
-Comprobación posterior (con datos ficticios, nunca de clientes): `python scripts/staging_smoke.py --base-url https://<staging> --lifecycle`, y para medir latencia `python scripts/ask_load_smoke.py --api https://<staging>`.
+Comprobación posterior de aceptación (2 organizaciones con datos sintéticos, nunca de clientes): `python backend/scripts/staging_smoke.py --base-url https://<staging> --acceptance`, y perfiles de carga (`10`, `50`, `100` usuarios concurrentes de prueba): `python backend/scripts/ask_load_smoke.py --api https://<staging> --profile 50` y `python backend/scripts/load_smoke.py --api https://<staging> --profile 10`. Ver objetivos RPO/RTO y runbooks de recuperación en [OPERATIONS.md](OPERATIONS.md).
 
 ### Backups y restauración
 
