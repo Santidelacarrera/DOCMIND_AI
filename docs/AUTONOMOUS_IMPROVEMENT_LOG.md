@@ -5,7 +5,7 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 | Iteración | Objetivo | Estado | Commit |
 |---|---|---|---|
 | 1 | Auditoría CI de `main`, consolidación segura de Dependabot (`#90`–`#99`), `alembic.ini` y fix flake `test_readiness_security.py` | Completada | Inmediato |
-| 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Pendiente | — |
+| 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Completada | Inmediato |
 | 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Pendiente | — |
 | 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Pendiente | — |
 | 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Pendiente | — |
@@ -25,3 +25,11 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `backend/tests/test_readiness_security.py`: exclusión de `created_at` al verificar ausencia de `"1200"` en `turns` (manteniendo validación estricta sobre todos los campos de contenido, citas y conflictos).
   - `frontend/package.json` y `frontend/package-lock.json`: actualizados `next` (`16.5.1`), `eslint-config-next` (`16.5.1`), `@types/react` (`19.3.3`), `@types/node` (`26.6.11`), `eslint` (`10.16.0`).
 - **Verificación:** `ruff check . tests`, `mypy app` (`93` archivos), `bandit -r app -ll -q`, `pip-audit --skip-editable` (`0` vulns), `pytest tests/test_env_example.py tests/test_evaluation.py tests/test_enterprise_security.py tests/test_readiness_security.py -q`, frontend `npm run lint`, `npm run typecheck`, `npm run build` (**23/23** rutas en Next.js 16.5.1) y `npm audit` (**0** vulns).
+
+## Iteración 2 — Levenshtein bit-paralelo exacto e índices SQL compuestos (`0016`)
+- **Hallazgos:** `edit_distance` en `metrics.py` usaba DP clásico $O(N \cdot M)$ en Python puro (cuello de botella al evaluar contratos de 30 páginas); las tablas `documents`, `audit_logs`, `query_history` y `ai_usage_events` carecían de índices compuestos `(organization_id, [deleted_at], created_at)` para consultas paginadas multi-tenant.
+- **Cambios:**
+  - `backend/app/evaluation/metrics.py`: algoritmo exacto de Myers bit-paralelo con recorte de prefijo y sufijo comunes para `str` y `list[str]`.
+  - `backend/app/models.py` y `backend/alembic/versions/0016_performance_indexes.py`: migración idempotente y reversible con índices `ix_documents_org_deleted_created`, `ix_audit_logs_org_created`, `ix_query_history_org_created` e `ix_ai_usage_events_org_created`.
+  - `backend/tests/test_evaluation.py` y `backend/tests/test_enterprise_security.py`: pruebas aleatorias de equivalencia vs DP clásico + roundtrip `0016` downgrade/upgrade.
+- **Verificación:** `ruff check . tests`, `mypy app` (`93` archivos), `pytest tests/test_evaluation.py tests/test_enterprise_security.py tests/test_product_enhancements.py -q` (**19 passed, 3 skipped**).

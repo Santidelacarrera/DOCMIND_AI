@@ -148,16 +148,47 @@ def aggregate(per_doc: list[dict[str, Counts]]) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- text error rates
 def edit_distance(a: list[str] | str, b: list[str] | str) -> int:
-    """Levenshtein distance over characters or tokens."""
-    if len(a) < len(b):
-        a, b = b, a
-    previous = list(range(len(b) + 1))
-    for i, x in enumerate(a, start=1):
-        current = [i]
-        for j, y in enumerate(b, start=1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (x != y)))
-        previous = current
-    return previous[-1]
+    """Exact Levenshtein distance over characters or tokens using prefix/suffix trim + Myers bit-parallel."""
+    la, lb = len(a), len(b)
+    start = 0
+    while start < la and start < lb and a[start] == b[start]:
+        start += 1
+    end_a, end_b = la, lb
+    while end_a > start and end_b > start and a[end_a - 1] == b[end_b - 1]:
+        end_a -= 1
+        end_b -= 1
+    pa = a[start:end_a]
+    tb = b[start:end_b]
+    if len(pa) > len(tb):
+        pa, tb = tb, pa
+    m, n = len(pa), len(tb)
+    if m == 0:
+        return n
+    if n == 0:
+        return m
+    peq: dict[str, int] = {}
+    for i, item in enumerate(pa):
+        peq[item] = peq.get(item, 0) | (1 << i)
+    mask = (1 << m) - 1
+    vp = mask
+    vn = 0
+    score = m
+    msb = 1 << (m - 1)
+    for item in tb:
+        eq = peq.get(item, 0)
+        xv = eq | vn
+        xh = ((((eq & vp) + vp) ^ vp) | eq) & mask
+        hp = vn | (~(xh | vp) & mask)
+        hm = vp & xh
+        if hp & msb:
+            score += 1
+        elif hm & msb:
+            score -= 1
+        hp_s = ((hp << 1) | 1) & mask
+        hm_s = (hm << 1) & mask
+        vp = hm_s | (~(xv | hp_s) & mask)
+        vn = hp_s & xv
+    return score
 
 
 def squash(text: str) -> str:

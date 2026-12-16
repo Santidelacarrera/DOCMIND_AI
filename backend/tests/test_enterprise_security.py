@@ -234,6 +234,36 @@ def test_alembic_0015_upgrade_and_downgrade_roundtrip(tmp_path: Path, monkeypatc
         settings.cache_clear()
 
 
+def test_alembic_0016_upgrade_and_downgrade_roundtrip(tmp_path: Path, monkeypatch: Any) -> None:
+    from app.core import settings
+
+    db_file = tmp_path / "mig0016.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    settings.cache_clear()
+    try:
+        eng = create_engine(db_url)
+        Base.metadata.create_all(eng)
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.stamp(cfg, "0016_performance_indexes")
+        insp = inspect(eng)
+        assert "ix_documents_org_deleted_created" in {i["name"] for i in insp.get_indexes("documents")}
+        assert "ix_audit_logs_org_created" in {i["name"] for i in insp.get_indexes("audit_logs")}
+
+        command.downgrade(cfg, "0015_enterprise_security_agent_costs")
+        insp_down = inspect(create_engine(db_url))
+        assert "ix_documents_org_deleted_created" not in {i["name"] for i in insp_down.get_indexes("documents")}
+
+        command.upgrade(cfg, "head")
+        insp_up = inspect(create_engine(db_url))
+        assert "ix_documents_org_deleted_created" in {i["name"] for i in insp_up.get_indexes("documents")}
+        assert "ix_ai_usage_events_org_created" in {i["name"] for i in insp_up.get_indexes("ai_usage_events")}
+    finally:
+        monkeypatch.undo()
+        settings.cache_clear()
+
+
 def test_enterprise_oidc_sso_disabled_guards_and_pkce_login(client: Any, monkeypatch: Any) -> None:
     import httpx
     from pydantic import SecretStr

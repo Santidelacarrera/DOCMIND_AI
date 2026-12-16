@@ -149,6 +149,7 @@ class Document(Base):
             postgresql_where=text("deleted_at IS NULL"),
             sqlite_where=text("deleted_at IS NULL"),
         ),
+        Index("ix_documents_org_deleted_created", "organization_id", "deleted_at", "created_at"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
@@ -440,6 +441,7 @@ class WebhookDelivery(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_logs_org_created", "organization_id", "created_at"),)
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), index=True
@@ -593,6 +595,7 @@ class QueryHistory(Base):
     """Tenant-scoped audit/history of /ask queries (masked question, citations metadata, no raw PII)."""
 
     __tablename__ = "query_history"
+    __table_args__ = (Index("ix_query_history_org_created", "organization_id", "created_at"),)
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), index=True
@@ -685,6 +688,7 @@ class AiUsageEvent(Base):
     """Granular AI & multimodal usage/cost ledger per organization, user, conversation and model."""
 
     __tablename__ = "ai_usage_events"
+    __table_args__ = (Index("ix_ai_usage_events_org_created", "organization_id", "created_at"),)
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), index=True
