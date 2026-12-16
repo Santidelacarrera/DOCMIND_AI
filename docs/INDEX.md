@@ -1,10 +1,17 @@
 # Índice de documentación
 
-Qué está vigente y qué es histórico. Revisado el 2026-11-16. Si dos documentos se contradicen, manda el de la sección «Estado actual».
+Qué está vigente y qué es histórico. Revisado el 2026-12-16 (DOCMIND AI 1.0). Si dos documentos se contradicen, manda el de la sección «Estado actual».
 
 ## Estado actual
 
 | Documento | Para qué |
+|---|---|
+| [MASTER_IMPLEMENTATION_PLAN.md](MASTER_IMPLEMENTATION_PLAN.md) | Auditoría de repositorio y cierres verificados de Fases A–H (DOCMIND AI 1.0) |
+| [AI_AGENT_ARCHITECTURE.md](AI_AGENT_ARCHITECTURE.md) | Arquitectura de DocMind Assistant, herramientas ORM, anti-alucinación y costos IA |
+| [MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md) | Voz por turnos STT/TTS, retención cero, adjuntos chat y flag tiempo real |
+| [CHANGELOG.md](CHANGELOG.md) | Registro de cambios de la versión 1.0.0 |
+| [PRIVACY_COMPLIANCE_CL_21719.md](PRIVACY_COMPLIANCE_CL_21719.md) | Marco legal chileno actualizado (Ley N° 19.628 / Ley N° 21.719 / Ley N° 21.855 -> 15 oct 2027) |
+| [PRIVACY.md](PRIVACY.md) · [TERMS_OF_SERVICE_DRAFT_CL.md](TERMS_OF_SERVICE_DRAFT_CL.md) · [SUBPROCESSORS.md](SUBPROCESSORS.md) | Borradores legales y lista de subencargados (requieren revisión de abogado) |
 |---|---|
 | [FINAL_READINESS_REPORT.md](FINAL_READINESS_REPORT.md) | Informe ejecutivo final de preparación técnica, comercial y estado por bloque (2026-11-16) |
 | [FINAL_REPOSITORY_AUDIT.md](FINAL_REPOSITORY_AUDIT.md) | Auditoría integral del repositorio, diff funcional, dependencias y rutas (2026-11-16) |

@@ -50,7 +50,13 @@ def privacy_policy_summary(
     membership(org_id, principal, db)
     cfg = settings()
     return {
-        "framework": "Ley N° 21.719 (Chile — vigencia 1 de diciembre de 2026)",
+        "framework": "Ley N° 19.628 (vigente) / Ley N° 21.719 modificada por Ley N° 21.855 (vigencia 15 de octubre de 2027)",
+        "effective_date": "2027-10-15",
+        "legal_certification": False,
+        "legal_review_notice": (
+            "Los controles tecnicos apoyan el cumplimiento pero no constituyen certificacion "
+            "ni asesoria juridica; validar politicas y DPA con un abogado antes de uso comercial."
+        ),
         "organization_id": str(org_id),
         "llm_provider": cfg.llm_provider,
         "embedding_provider": cfg.embedding_provider,
@@ -59,6 +65,7 @@ def privacy_policy_summary(
         "rls_enforced": cfg.rls_enforced,
         "pii_detectors": [d.strip() for d in cfg.pii_detectors.split(",") if d.strip()],
         "conversations_encrypted_at_rest": conversations.enabled(),
+        "voice_audio_retained": False,
         "retention": {
             "deleted_documents_days": cfg.retention_deleted_days,
             "live_documents_days": cfg.retention_document_days,
@@ -68,7 +75,7 @@ def privacy_policy_summary(
         "third_party_ai_transfer_note": (
             "LLM_PROVIDER=gemini (Google AI Studio) is suitable for synthetic/staging data; "
             "switch to LLM_PROVIDER=vertex with a signed Google Cloud DPA before processing "
-            "confidential client personal data under Ley N° 21.719."
+            "confidential client personal data under Ley N° 19.628 y Ley N° 21.719 / 21.855."
             if cfg.llm_provider == "gemini"
             else "Configured provider does not use consumer AI Studio tier."
         ),

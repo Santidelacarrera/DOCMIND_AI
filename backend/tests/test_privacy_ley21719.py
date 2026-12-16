@@ -22,6 +22,9 @@ def test_privacy_policy_summary_reports_posture_and_gemini_warning(
     assert res.status_code == 200
     body = res.json()
     assert "21.719" in body["framework"]
+    assert "21.855" in body["framework"]
+    assert body["effective_date"] == "2027-10-15"
+    assert body["legal_certification"] is False
     assert body["third_party_ai_transfer_warning"] is True
     assert "access_and_portability" in body["arcop_endpoints"]
 

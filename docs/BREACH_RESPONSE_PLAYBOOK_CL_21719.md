@@ -1,4 +1,6 @@
-# Protocolo de Respuesta y Notificación de Brechas de Seguridad — Ley N° 21.719 (Chile)
+# Protocolo de Respuesta y Notificación de Brechas de Seguridad — Ley N° 19.628 / Ley N° 21.719 / Ley N° 21.855 (Chile)
+
+> **Nota:** Borrador operativo sujeto a revisión jurídica. Entrada en vigencia general de la Ley N° 21.719 modificada al **15 de octubre de 2027** por la **Ley N° 21.855** (Consejo Directivo de 5 consejeros).
 
 Este protocolo define el procedimiento operativo y técnico ante incidentes que comprometan la confidencialidad, integridad o disponibilidad de datos personales tratados en **DocMind AI** (Art. 14 quinquies, Ley N° 21.719).
 

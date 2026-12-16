@@ -54,8 +54,8 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 | **D** | DocMind Assistant (agente verificable + costos) | **COMPLETADA** | `63cc419` | 2026-12-16 |
 | **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | **COMPLETADA** | `a63c826` | 2026-12-16 |
 | **F** | Mejoras de módulos existentes y analítica real | **COMPLETADA** | `91e9667` | 2026-12-16 |
-| **G** | Operación empresarial, staging y rendimiento | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
-| **H** | Comercialización, cumplimiento Chile y entrega | En progreso | — | — |
+| **G** | Operación empresarial, staging y rendimiento | **COMPLETADA** | `8a1d227` | 2026-12-16 |
+| **H** | Comercialización, cumplimiento Chile y entrega | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
 
 ---
 
@@ -249,3 +249,41 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - La ejecución en vivo de `--acceptance`, `promtool test rules` y los perfiles `--profile 10/50/100` contra un clúster staging real depende de infraestructura desplegada.
 8. **Evidencia verificable:**
    - Pruebas unitarias de resiliencia/retención/ops y validación sintáctica de Compose ejecutadas localmente.
+
+### Cierre Fase H — Comercialización, Cumplimiento Chile y Entrega 1.0
+1. **Archivos modificados / creados:**
+   - `backend/app/routers/privacy.py`, `backend/tests/test_privacy_ley21719.py`, `backend/tests/conftest.py`.
+   - `frontend/package-lock.json` (`npm audit fix`).
+   - `docs/PRIVACY_COMPLIANCE_CL_21719.md`, `docs/DPA_TEMPLATE_CL_21719.md`, `docs/BREACH_RESPONSE_PLAYBOOK_CL_21719.md`.
+   - `docs/PRIVACY.md`, `docs/TERMS_OF_SERVICE_DRAFT_CL.md`, `docs/SUBPROCESSORS.md`, `docs/CHANGELOG.md`.
+   - `docs/COMMERCIAL_MODEL.md`, `docs/PILOT.md`, `README.md`, `docs/DOCMIND_ROADMAP.md`, `docs/INDEX.md`, `docs/MASTER_IMPLEMENTATION_PLAN.md`.
+2. **Funcionalidades y documentación implementadas:**
+   - Endpoint `GET /api/v1/privacy/policy-summary` actualizado a **Ley N° 19.628 (vigente) / Ley N° 21.719 modificada por Ley N° 21.855** con vigencia **15 de octubre de 2027** (`effective_date: "2027-10-15"`), `legal_certification: False`, `legal_review_notice` explícito y `voice_audio_retained: False`.
+   - Textos legales y borradores contractuales actualizados (`PRIVACY.md`, `PRIVACY_COMPLIANCE_CL_21719.md`, `DPA_TEMPLATE_CL_21719.md`, `BREACH_RESPONSE_PLAYBOOK_CL_21719.md`, `TERMS_OF_SERVICE_DRAFT_CL.md`, `SUBPROCESSORS.md`) reflejando el aplazamiento al **15 de octubre de 2027**, el Consejo Directivo de 5 consejeros de la Agencia de Protección de Datos y avisos explícitos de revisión obligatoria por abogado chileno.
+   - Modelo comercial SaaS y economía unitaria (`COMMERCIAL_MODEL.md`) para 5 planes (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`), manteniendo `BILLING_LIVE_ENABLED=false` (Sandbox por defecto), y plan de **3 pilotos chilenos autorizados** (`PILOT.md`).
+   - Documentación 1.0 y roadmap 1.1 consolidados (`README.md`, `CHANGELOG.md`, `DOCMIND_ROADMAP.md`, `INDEX.md`).
+3. **Problemas encontrados:**
+   - `npm audit --omit=dev` detectó inicialmente 1 vulnerabilidad moderada en dependencia transitiva (`sharp -> semver` `7.0.0–7.8.5`, `GHSA-rfgr-cjwv-66j6`).
+   - La suite `test_intelligence_and_saas.py` sufría reintentos de conexión Redis (~100 s por carga/borrado cuando Qdrant en memoria estaba activo) porque `backend/tests/conftest.py` mockeaba `process_document.delay` y `dispatch_webhooks.delay`, pero no `worker.index_document.delay` ni `worker.process_vector_deletions.delay`.
+4. **Pruebas ejecutadas (suite de verificación final tras los últimos cambios):**
+   - `ruff check . tests`, `mypy app`, `bandit -r app -ll -q`, `pip-audit`, `python scripts/authorization_matrix.py`.
+   - `python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0`.
+   - `pytest --ignore=tests/test_docker_integration.py --cov=app --cov-fail-under=75 -q`.
+   - Frontend: `npm audit fix`, `npm audit --omit=dev`, `npm run lint`, `npm run typecheck`, `npm run build`.
+   - Infraestructura: `docker compose config -q`.
+5. **Resultados observados:**
+   - `ruff`: **0 errores**; `mypy`: **0 issues en 91 archivos fuente**; `bandit`: **0 hallazgos**; `pip-audit`: **No known vulnerabilities found** (`exit 0`).
+   - `authorization_matrix.py`: **107 rutas** inventariadas y verificadas (`exit 0`).
+   - `app.evaluation.rag` (híbrido + generativo): `recall@1=1.0`, `recall@5=1.0`, `mrr=1.0`, `ndcg@5=1.0`, `fact_accuracy=1.0`, `citation_accuracy=1.0`, `faithfulness=1.0`, `abstention_accuracy=1.0`, `cross_tenant_leaks=0`, `conflict_detection=1.0`, `injection_documents_used=0` (12 preguntas, 0 fallos).
+   - `pytest` completo: **737 passed, 82 skipped, 0 failed** en 862,18 s, cobertura total **84,93 %** (compuerta >= 75 %). (Omitidas localmente: 82 pruebas dependientes de PostgreSQL live/RLS, Redis server, Tesseract/Poppler o servicios externos live; `test_docker_integration.py` excluido en ejecución unitaria local sin Docker).
+   - Frontend: `npm audit --omit=dev` = **0 vulnerabilidades** (`exit 0`), `eslint` limpio, `tsc --noEmit` limpio, `next build` limpio (**22/22 rutas**).
+   - `docker compose config -q`: código de salida **0**.
+6. **Errores corregidos:**
+   - Ejecutado `npm audit fix` en `frontend/` resolviendo `GHSA-rfgr-cjwv-66j6` (`0 vulnerabilities`).
+   - Añadidos stubs herméticos en `backend/tests/conftest.py` para `worker.index_document.delay` y `worker.process_vector_deletions.delay`, reduciendo `test_intelligence_and_saas.py` de ~116 s a **6,04 s**.
+7. **Riesgos pendientes (dependientes del propietario / servicios externos / revisión profesional):**
+   - Revisión legal formal por abogado en Chile de Política de Privacidad, Términos de Servicio, DPA y Playbook antes de comercialización.
+   - Credenciales y validación real con proveedores externos (LLM Vertex AI / OpenAI / Gemini, audio Whisper/TTS, S3/KMS, ClamAV en producción, SMTP, Stripe/Mercado Pago/Transbank con `BILLING_LIVE_ENABLED=false` hasta autorización).
+   - Validación en entorno **staging** y **producción** real con `TEST_RLS_ENFORCED=1`, `docker-compose.prod.yml`, backups cifrados, Alertmanager y los 3 pilotos autorizados.
+8. **Evidencia verificable:**
+   - Salidas directas de verificación ejecutadas tras las últimas ediciones de código y dependencias sobre la rama `feat/docmind-1.0-enterprise`.

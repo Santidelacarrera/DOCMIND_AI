@@ -1,4 +1,21 @@
-# DocMind AI — Roadmap priorizado (2026-11-10)
+# DocMind AI — Roadmap (1.0 y 1.1)
+
+## DOCMIND AI 1.0 (Completado en rama `feat/docmind-1.0-enterprise`)
+- Seguridad Zero Trust: MFA TOTP, recuperación de contraseña, revocación de sesiones, RLS hasta migración `0015`.
+- Experiencia visual *Archival Precision* en español de Chile (`es-CL`), visor partido con búsqueda/resaltado, analítica real y papelera recuperable.
+- **DocMind Assistant** multimodal: 10 herramientas ORM, streaming SSE, citas por afirmación, abstención, detección de contradicciones, confirmaciones humanas, control de costos IA y voz STT/TTS con retención cero.
+- Cumplimiento normativo chileno actualizado (Ley N° 19.628 / Ley N° 21.719 modificada por **Ley N° 21.855** -> **15 de octubre de 2027**).
+
+## Siguiente versión — DOCMIND AI 1.1 (Tras 3 pilotos comerciales)
+1. **Voz bidireccional en tiempo real (WebRTC / WebSocket):** activar `FEATURE_REALTIME_VOICE_ENABLED` cuando se valide demanda y latencia de pasarela de audio en vivo.
+2. **SSO empresarial (OIDC / SAML):** integración con Google Workspace y Microsoft Entra ID para clientes Business/Enterprise.
+3. **Conectores contables y ERP prioritarios en Chile:** validación tras pilotos (p. ej. SII DTE XML directo, Bsale, Defontana o Nubox según feedback real).
+4. **Evaluación neuronal NLI (`DebertaNLI`) y calibración de confianza:** tras reunir corpus anonimizado con autorización en pilotos.
+5. **Activación controlada de pasarela comercial en vivo:** habilitar `BILLING_LIVE_ENABLED=true` con Stripe / Mercado Pago / Transbank previa aprobación comercial y legal.
+
+---
+
+## Histórico de Bloques Anteriores (2026-11-10)
 
 Regla: no se abren funcionalidades nuevas mientras haya un P0 abierto en el flujo principal. Hoy no queda ningún P0 de código abierto; los bloqueos que quedan dependen de cuentas, datos o decisiones del propietario.
 

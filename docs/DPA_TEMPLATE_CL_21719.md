@@ -1,6 +1,7 @@
 # Contrato de Encargo de Tratamiento de Datos Personales (DPA) — Borrador Base
 
-> **Nota legal:** Este documento es un borrador técnico-operativo estructurado conforme a la **Ley N° 21.719** (que modifica la Ley N° 19.628 sobre Protección de la Vida Privada, Chile, vigencia **1 de diciembre de 2026**). Debe ser revisado y completado por asesoría legal antes de su firma comercial.
+> **BORRADOR TÉCNICO — REQUIERE REVISIÓN DE ABOGADO CHILENO ANTES DE USO COMERCIAL.**  
+> Estructurado conforme a la **Ley N° 19.628** vigente y a la **Ley N° 21.719** modificada por la **Ley N° 21.855** (entrada en vigencia diferida al **15 de octubre de 2027**). Los controles técnicos de plataforma no constituyen por sí mismos certificación jurídica.
 
 ---
 

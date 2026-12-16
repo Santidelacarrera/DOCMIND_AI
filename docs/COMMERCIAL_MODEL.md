@@ -1,69 +1,55 @@
-# DOCMIND AI — Modelo Comercial SaaS y Preparación Empresarial
+# DOCMIND AI 1.0 — Modelo Comercial SaaS y Unidad Económica
 
-## 1. Propuesta de Valor
+> **Nota de madurez comercial:** Los precios y márgenes presentados son **hipótesis comerciales de referencia**. Los cobros en vivo permanecen desactivados (`BILLING_LIVE_ENABLED=false`, modo `sandbox` por defecto) hasta obtener autorización expresa del propietario y validación tributaria/contractual.
 
-**DOCMIND AI** es una plataforma SaaS B2B multi-tenant de inteligencia documental diseñada para organizaciones que procesan documentos sensibles (contratos, facturas, DTE, pólizas, informes y planillas) y requieren:
+---
 
-- **Cero alucinaciones sin respaldo:** cada dato extraído y cada respuesta de RAG cita exactamente el documento, página y fragmento literal, y se abstiene cuando no existe evidencia suficiente.
-- **Aislamiento multi-tenant por capas:** separación en API, proyectos/expedientes, Qdrant, almacenamiento de archivos, Redis y PostgreSQL Row-Level Security (RLS).
-- **Control humano y trazabilidad:** umbral de confianza, confianza OCR por palabra, procedencia por campo y flujo obligatorio de revisión y aprobación antes de exportar.
-- **Procesamiento híbrido y local-first:** embeddings locales ONNX (`fastembed`) y modo extractivo determinista sin costo por consulta, más soporte opcional de Vertex AI / OpenAI / Gemini con verificación sentencia a sentencia.
+## 1. Posicionamiento Comercial Inicial (Chile B2B)
 
-## 2. Casos de Uso Objetivo
+Prioridad inicial en empresas chilenas con alto volumen documental y exigencia de trazabilidad:
+1. **Estudios contables y áreas de finanzas:** facturas electrónicas DTE, boletas, conciliación de IVA, validación de RUT chileno módulo 11 y exportación estructurada JSON/CSV/XLSX.
+2. **Empresas con facturación elevada:** control de vencimientos, detección de montos y alertas por estado.
+3. **Estudios jurídicos y áreas de cumplimiento:** comparación de contratos/escrituras, detección de contradicciones, acceso granular por expediente y **DocMind Assistant** con citas verificables por página.
 
-1. **Estudios jurídicos y áreas legales:** comparación de contratos, detección de cláusulas contradictorias, control de acceso por expediente y preguntas trazables.
-2. **Finanzas y contabilidad (incl. DTE Chile):** extracción estructurada de facturas/boletas, validación módulo-11 de RUT chileno, exportación a JSON/CSV/XLSX protegida contra inyección de fórmulas.
-3. **Seguros, cumplimiento y auditoría:** revisión de pólizas, extracción determinista de fechas, montos e identificadores, retención configurable y bitácora de auditoría.
+---
 
-## 3. Planes Comerciales Configurables (Referencia Inicial)
+## 2. Planes Comerciales de Referencia (Hipótesis Configurables)
 
-Los límites y precios de referencia están definidos en [`backend/app/plans.py`](../backend/app/plans.py) y son personalizables sin cambios de código mediante `PLANS_CONFIG_JSON` o `custom_limits` por suscripción. *Los precios mostrados son valores de referencia configurables, no tarifas definitivas ni cobros activos.*
+Configurados en [`backend/app/plans.py`](../backend/app/plans.py) y personalizables por variable `PLANS_CONFIG_JSON`:
 
-| Plan | Precio ref. mensual | Usuarios | Documentos activos | Almacenamiento | Archivo máx. | Páginas / mes | Consultas / mes | Tokens IA / mes |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Free / Trial** | \$0 (ref.) | 5 | 50 | 100 MB | 10 MB | 20 | 200 | 100.000 |
-| **Starter** | \$49 USD (ref.) | 10 | 500 | 1 GB | 25 MB | 500 | 1.000 | 1.000.000 |
-| **Professional** | \$149 USD (ref.) | 30 | 5.000 | 10 GB | 50 MB | 5.000 | 10.000 | 10.000.000 |
-| **Business** | \$399 USD (ref.) | 100 | 25.000 | 50 GB | 100 MB | 25.000 | 50.000 | 50.000.000 |
-| **Enterprise** | Contrato | Custom | Custom | Custom | 100 MB+ | Custom | Custom | Custom |
+| Plan | Mensual USD (Ref. CLP \$950) | Usuarios | Docs activos | Almacenamiento | Págs/mes | Consultas/mes | Tokens IA/mes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Free / Trial** | \$0 | 5 | 50 | 100 MB | 20 | 200 | 100.000 |
+| **Starter** | \$49 USD (~\$46.550 CLP) | 10 | 500 | 1 GB | 500 | 1.000 | 1.000.000 |
+| **Professional** | \$149 USD (~\$141.550 CLP) | 30 | 5.000 | 10 GB | 5.000 | 10.000 | 10.000.000 |
+| **Business** | \$399 USD (~\$379.050 CLP) | 100 | 25.000 | 50 GB | 25.000 | 50.000 | 50.000.000 |
+| **Enterprise** | Contrato a medida | Custom | Custom | Custom | Custom | Custom | Custom |
 
-### Medición, Alertas y Pasarela de Pago
-- **Medición por periodo (`YYYY-MM`):** páginas reservadas/procesadas, documentos activos, bytes almacenados, consultas `/ask`, tokens IA y costo estimado.
-- **Alertas y bloqueos:** aviso automático al superar el umbral configurable (`alert_threshold_pct`, 80% por defecto) y bloqueo controlado `402 QUOTA_EXCEEDED` al alcanzar el 100%.
-- **Arquitectura lista para pagos:** `OrganizationSubscription` almacena únicamente identificadores externos (`payment_provider`, `external_customer_id`, `external_subscription_id`) y nunca datos bancarios ni tarjetas. Los cobros reales están desactivados hasta configurar un proveedor autorizado.
+---
 
-## 4. Diferenciación de Madurez por Capacidad
+## 3. Modelo de Unidad Económica y Costo Variable Estimado por Organización
 
-### Disponible en código y probado automáticamente (local/CI)
-- Ingesta segura multi-formato: PDF (digital, escaneado y mixto), DOCX, TXT, MD, CSV, XLSX, PPTX e imágenes (PNG, JPG, WEBP, TIFF).
-- Enmascarado PII antes de indexar (incluye RUT chileno) + sanitizado de contenido activo y anti-exfiltración en RAG.
-- Recuperación híbrida (Qdrant + BM25 + RRF), reranking ONNX opcional, verificación por afirmación, conversaciones cifradas AES-GCM, citas verificables y evaluación RAG reproducible.
-- Inteligencia documental: plantillas de esquemas, clasificación y etiquetado, extracción de entidades, resúmenes con citas, comparación de documentos y exportación JSON/CSV/XLSX.
-- Multi-tenancy (roles, proyectos, API keys con scopes, RLS Fases 1–3) y modelo de planes/cuotas SaaS.
+La plataforma mide consumo en tiempo real por organización, usuario, conversación, documento, páginas, tokens y segundos de audio (`usage_records` + `ai_usage_events` + `GET /api/v1/assistant/usage` y `GET /api/v1/dashboard/summary`).
 
-### Experimental / Pendiente de validación con entorno o credenciales externas
-- Extracción y generación con LLM real de pago (Vertex AI / OpenAI) sobre documentos reales de clientes (`OWNER_SETUP.md`).
-- Calibración de `RETRIEVAL_MODE=hybrid` y `RERANK_MODEL` sobre corpus reales anonimizados.
-- Despliegue en staging con TLS, S3/KMS, ClamAV daemon, SMTP real, RLS activado (`RLS_ENFORCED=true`) y Alertmanager conectado.
+**Supuestos técnicos base de costo variable (referencia de mercado a verificar en staging):**
+- **Compute + DB + Redis + Qdrant compartido:** prorrateo aproximado \$1,50 – \$8,00 USD/org activa según plan (embeddings ONNX locales y Tesseract sin costo por llamada).
+- **Almacenamiento S3 + KMS:** ~\$0,023 USD/GB-mes + tráfico egreso.
+- **LLM generativo (modelo flash/mini ~\$0,15 / \$0,60 por 1M tokens):** costo directo al 50% de utilización de cuota entre \$0,05 y \$12,00 USD/mes.
+- **Voz (Whisper STT ~\$0,006/min + TTS):** opcional por opt-in; acotado por `AUDIO_MAX_DURATION_SECONDS` y `AI_MONTHLY_BUDGET_USD`.
 
-### Trabajo Futuro (No incluido hoy)
-- Integración en producción con pasarela de pagos (Stripe / MercadoPago webhook handlers).
-- Verificador NLI neuronal (`DebertaNLI`) si las mediciones con LLM real demuestran rechazo excesivo de paráfrasis.
-- SSO empresarial (SAML / OIDC).
+| Plan | Ingreso ref. mensual | Infra + OCR + S3 prorrateado | Costo IA + Voz est. (uso típico 50% cuota) | Soporte y pasarela (~3,5%) | Costo variable total est. | Margen de contribución bruto est. |
+|---|---:|---:|---:|---:|---:|---:|
+| **Free / Trial** | \$0,00 | \$0,60 | \$0,05 (modo extractivo \$0) | \$0,00 | ~\$0,65 USD | -\$0,65 USD (CAC / prueba) |
+| **Starter** | \$49,00 | \$2,50 | \$0,45 – \$1,50 | \$2,70 | ~\$5,65 – \$6,70 USD | **~86% – 88%** |
+| **Professional** | \$149,00 | \$6,00 | \$3,50 – \$7,50 | \$8,20 | ~\$17,70 – \$21,70 USD | **~85% – 88%** |
+| **Business** | \$399,00 | \$15,00 | \$12,00 – \$28,00 | \$19,00 | ~\$46,00 – \$62,00 USD | **~84% – 88%** |
+| **Enterprise** | Contrato | Dedicado / VPC | BYOK / Vertex dedicado | Acuerdo SLA | Cotizado | Objetivo ≥ 75% |
 
-## 5. Requisitos de Infraestructura y Costos Operacionales Estimados
+> **Regla anti-desborde:** si una organización activa uso intensivo de modelos pesados (`gpt-4o` / `claude-3-5-sonnet`) o audio continuo, el presupuesto mensual `AI_MONTHLY_BUDGET_USD` bloquea con `402 AI_BUDGET_EXCEEDED` antes de erosionar el margen.
 
-| Componente | Perfil Piloto / PyME (Docker Compose) | Perfil Producción Media (Managed) | Costo mensual estimado (ref.) |
-|---|---|---|---|
-| **Compute (API + Worker + Web + Scheduler)** | 1 VM 4 vCPU, 8 GB RAM | 2 nodos 4 vCPU, 16 GB RAM | \$40 – \$180 USD/mes |
-| **PostgreSQL 17** | Contenedor local c/ backup | Managed Postgres (2 vCPU, 4 GB, backups) | \$25 – \$90 USD/mes |
-| **Redis 7** | Contenedor local | Managed Redis (TLS, 1 GB) | \$15 – \$40 USD/mes |
-| **Qdrant** | Contenedor local (v1.20) | Qdrant Cloud / nodo dedicado (4 GB RAM) | \$25 – \$95 USD/mes |
-| **Almacenamiento S3 + KMS** | Volumen local (solo dev) | Bucket privado S3/R2/GCS + KMS | \$5 – \$25 USD/mes |
-| **LLM (Vertex AI / OpenAI)** | Modo extractivo local (\$0) | Variable según volumen de extracción y `/ask` generativo | \$0 – \$150+ USD/mes |
+---
 
-## 6. Requisitos de Soporte y Operación
+## 4. Política de Activación Comercial
 
-- **Monitoreo:** `/health`, `/ready`, `/metrics` (Prometheus + 12 reglas en `deploy/prometheus/alerts.yml`), logs JSON con `X-Request-Id` y OpenTelemetry opcional.
-- **Copias y recuperación:** backup diario `pg_dump` verificado (`deploy/backup/pg_backup.sh`), reconstrucción de índices Qdrant sin costo LLM vía `scripts/reindex_vectors.py`, y reconciliación de almacenamiento vía Celery beat.
-- **Seguridad operativa:** rotación periódica de `JWT_SECRET` y claves API, custodia separada de `CONVERSATION_ENCRYPTION_KEY`, y revisión jurídica pendiente sobre texto final de licencia comercial (`docs/LICENSING.md`).
+1. Mantener `BILLING_PROVIDER=sandbox` y `BILLING_LIVE_ENABLED=false` hasta aprobar cuentas Stripe / Mercado Pago / Transbank y precios finales en CLP/UF/USD.
+2. Ejecutar primero 3 pilotos controlados ([PILOT.md](PILOT.md)) sin construir integraciones ERP hasta validar flujos reales de clientes.
