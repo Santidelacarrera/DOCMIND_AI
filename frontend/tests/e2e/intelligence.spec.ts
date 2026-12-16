@@ -86,5 +86,6 @@ test("user can compare processed documents and generate a project summary on /in
   await expect(page.getByRole("heading", { name: /Resultado de comparación \(2 documentos\)/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Resumir proyecto" }).click();
-  await expect(page.getByText("From 2 document(s):")).toBeVisible();
+  await expect(page.getByText(/Basado en 2 documento\(s\)/)).toBeVisible();
+  await expect(page.getByText(/Monthly rent is USD 1500/)).toBeVisible();
 });

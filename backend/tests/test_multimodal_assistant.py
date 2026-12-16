@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import struct
 import wave
 
+import pytest
 from pydantic import SecretStr
+from starlette.websockets import WebSocketDisconnect
 
 from app.core import settings
 
@@ -158,6 +161,97 @@ def test_chat_attachment_uses_security_pipeline_and_openai_fail_closed(client, r
     )
     assert no_key.status_code == 503
     assert no_key.json()["detail"] == "AUDIO_PROVIDER_UNAVAILABLE"
+
+
+def test_realtime_voice_websocket_flag_interrupt_concurrency_and_grounding(
+    client, register, monkeypatch
+):
+    from qdrant_client import QdrantClient
+
+    from app import vector_index
+    from app.ingestion.embeddings import HashingEmbedder
+    from app.ingestion.pipeline import IngestionPipeline
+    from app.ingestion.vectorstore import QdrantStore
+    from app.multimodal import audio
+
+    acc = register("ws-org")
+    outsider = register("ws-outsider")
+
+    # 1. Closed when feature flag is off
+    monkeypatch.setattr(settings(), "feature_realtime_voice_enabled", False)
+    with pytest.raises(WebSocketDisconnect) as exc_off, client.websocket_connect(
+        f"/api/v1/assistant/voice/realtime?organization_id={acc.org}",
+        headers=acc.headers,
+    ):
+        pass
+    assert exc_off.value.code == 4403
+
+    # 2. Cross-tenant caller rejected when enabled
+    monkeypatch.setattr(settings(), "feature_realtime_voice_enabled", True)
+    with pytest.raises(WebSocketDisconnect) as exc_cross, client.websocket_connect(
+        f"/api/v1/assistant/voice/realtime?organization_id={acc.org}",
+        headers=outsider.headers,
+    ):
+        pass
+    assert exc_cross.value.code == 4403
+
+    # 3. Full bidirectional turn with audio_chunk -> commit -> grounded transcript + answer + audio + metrics
+    q_client = QdrantClient(":memory:")
+    store = QdrantStore(q_client, "ws_test")
+    pipeline = IngestionPipeline(store, HashingEmbedder(256))
+    monkeypatch.setattr(settings(), "qdrant_url", "http://in-memory")
+    monkeypatch.setattr(vector_index, "get_store", lambda: store)
+    monkeypatch.setattr(vector_index, "get_pipeline", lambda: pipeline)
+    monkeypatch.setattr(settings(), "voice_realtime_max_concurrent_sessions", 1)
+
+    wav = _make_wav_bytes(1)
+    monkeypatch.setattr(
+        audio.MockAudioAdapter,
+        "transcribe",
+        lambda self, audio_bytes, *, filename, language: audio.TranscriptResult(
+            transcript="Pregunta sin documento alguno?",
+            language=language,
+            duration_seconds=1,
+            provider="mock",
+            model="mock-stt-v1",
+        ),
+    )
+
+    with client.websocket_connect(
+        f"/api/v1/assistant/voice/realtime?organization_id={acc.org}",
+        headers=acc.headers,
+    ) as ws:
+        ready = ws.receive_json()
+        assert ready["type"] == "ready"
+        assert ready["audio_retention_enabled"] is False
+
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json()["type"] == "pong"
+
+        # Exceeding max concurrent sessions (1) is rejected with 4429
+        with pytest.raises(WebSocketDisconnect) as exc_cap, client.websocket_connect(
+            f"/api/v1/assistant/voice/realtime?organization_id={acc.org}",
+            headers=acc.headers,
+        ):
+            pass
+        assert exc_cap.value.code == 4429
+
+        # Interrupt clears buffer
+        ws.send_json({"type": "audio_chunk", "data_b64": base64.b64encode(wav).decode("ascii")})
+        ws.send_json({"type": "interrupt"})
+        assert ws.receive_json()["type"] == "interrupted"
+
+        # Commit valid chunk emits transcript, grounded abstention answer, TTS audio and latency metrics
+        ws.send_json({"type": "audio_chunk", "data_b64": base64.b64encode(wav).decode("ascii")})
+        ws.send_json({"type": "commit", "content_type": "audio/wav", "synthesize": True})
+        ev1 = ws.receive_json()
+        ev2 = ws.receive_json()
+        ev3 = ws.receive_json()
+        ev4 = ws.receive_json()
+        assert ev1["type"] == "transcript" and ev1["audio_retained"] is False
+        assert ev2["type"] == "answer" and ev2["abstained"] is True
+        assert ev3["type"] == "audio" and ev3["media_type"] == "audio/wav"
+        assert ev4["type"] == "metrics" and ev4["first_response_ms"] >= 0
 
 
 def test_audio_fixture_sanity():

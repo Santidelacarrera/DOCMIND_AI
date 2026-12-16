@@ -220,6 +220,7 @@ class Settings(BaseSettings):
     feature_agent_enabled: bool = True
     feature_voice_enabled: bool = True
     feature_realtime_voice_enabled: bool = False
+    voice_realtime_max_concurrent_sessions: int = Field(default=3, ge=1, le=50)
     agent_max_steps: int = Field(default=4, ge=1, le=10)
     agent_timeout_seconds: int = Field(default=30, ge=5, le=120)
     audio_provider: Literal["mock", "openai"] = "mock"
@@ -227,6 +228,14 @@ class Settings(BaseSettings):
     audio_max_duration_seconds: int = Field(default=120, ge=10, le=600)
     ai_monthly_budget_usd: float = Field(default=0.0, ge=0.0)
     ai_pricing_json: str | None = None
+
+    # ---- Enterprise OIDC SSO (feature-flagged) ------------------------------
+    feature_sso_oidc_enabled: bool = False
+    oidc_issuer_url: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: SecretStr | None = None
+    oidc_redirect_uri: str | None = None
+    oidc_allowed_domains: str = ""
 
     # ---- Observability --------------------------------------------------------
     log_level: str = "INFO"

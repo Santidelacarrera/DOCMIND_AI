@@ -202,6 +202,18 @@ export default function DashboardPage() {
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
+      {!loading && docs.length === 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <AlertBanner tone="ok">
+            Aún no hay documentos en esta organización. Completa la{" "}
+            <Link href="/onboarding" style={{ textDecoration: "underline", fontWeight: 600 }}>
+              puesta en marcha guiada
+            </Link>{" "}
+            para crear tu proyecto, activar un esquema y subir el primer archivo.
+          </AlertBanner>
+        </div>
+      )}
+
       {usage?.alerts && usage.alerts.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           <AlertBanner tone="warn">

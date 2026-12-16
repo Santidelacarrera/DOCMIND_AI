@@ -27,6 +27,7 @@ PUBLIC_OR_USER_LEVEL = {
     "/api/v1/auth/sessions/revoke-all", "/api/v1/auth/password-reset/request",
     "/api/v1/auth/password-reset/confirm", "/api/v1/auth/change-password",
     "/api/v1/auth/mfa/setup", "/api/v1/auth/mfa/enable", "/api/v1/auth/mfa/disable",
+    "/api/v1/auth/sso/providers", "/api/v1/auth/sso/oidc/start", "/api/v1/auth/sso/oidc/callback",
     "/api/v1/organizations", "/api/v1/invitations/accept",
 }
 # Minimal valid bodies so request validation (422) cannot mask a missing authorization check.

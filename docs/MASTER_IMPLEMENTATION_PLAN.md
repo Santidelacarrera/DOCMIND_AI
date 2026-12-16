@@ -55,7 +55,7 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 | **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | **COMPLETADA** | `a63c826` | 2026-12-16 |
 | **F** | Mejoras de módulos existentes y analítica real | **COMPLETADA** | `91e9667` | 2026-12-16 |
 | **G** | Operación empresarial, staging y rendimiento | **COMPLETADA** | `8a1d227` | 2026-12-16 |
-| **H** | Comercialización, cumplimiento Chile y entrega | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **H** | Comercialización, cumplimiento Chile y entrega | **COMPLETADA** | `176048c` (audit/docs) + cierre en vivo Compose/RLS/OCR/E2E | 2026-12-16 |
 
 ---
 
@@ -287,3 +287,13 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - Validación en entorno **staging** y **producción** real con `TEST_RLS_ENFORCED=1`, `docker-compose.prod.yml`, backups cifrados, Alertmanager y los 3 pilotos autorizados.
 8. **Evidencia verificable:**
    - Salidas directas de verificación ejecutadas tras las últimas ediciones de código y dependencias sobre la rama `feat/docmind-1.0-enterprise`.
+
+### Cierre Adicional — Endurecimiento Final en Vivo (Docker Compose, Playwright E2E, RLS PostgreSQL 17, Tesseract 5.5.0, OIDC SSO y Voz WebSocket)
+1. **Archivos modificados / creados:**
+   - Backend: `backend/app/multimodal/realtime.py`, `backend/app/routers/multimodal.py` (`WS /api/v1/assistant/voice/realtime` bajo `FEATURE_REALTIME_VOICE_ENABLED`), `backend/app/sso.py`, `backend/app/routers/auth.py` (OIDC SSO con PKCE S256 bajo `FEATURE_SSO_OIDC_ENABLED`), `backend/app/limits.py` (`upload_limit` para adjuntos, voz y versiones), `backend/app/security.py`, `backend/app/core.py`, `.env.example` (`147` settings, `0` faltantes), `backend/scripts/authorization_matrix.py` (`APIWebSocketRoute`), `docs/AUTHORIZATION_MATRIX.md` (`111` rutas), `backend/tests/test_tenant_isolation.py`, `backend/tests/test_enterprise_security.py`, `backend/tests/test_multimodal_assistant.py`.
+   - Frontend: `frontend/app/onboarding/page.tsx`, `frontend/app/dashboard/page.tsx`, `frontend/app/login/page.tsx`, `frontend/lib/api.ts` (fix `FormData` multipart boundary), `frontend/app/documents/[id]/page.tsx` (polling `jobStatus`, versión `unchanged`, payload `saveField`, badges `field.trust`), `frontend/app/intelligence/page.tsx` (objeto `summary` React 19 y prefijo de documentos), `frontend/app/ask/page.tsx` (guard `orgId`), `frontend/app/privacy/page.tsx`, `frontend/tests/e2e/intelligence.spec.ts`.
+2. **Pruebas y resultados observados en esta ronda:**
+   - Docker Compose live (`7` servicios): `staging_smoke.py --acceptance` **35/35**, `load_smoke.py --profile 10` **20/20** (`p95=0,669 s`), `ask_load_smoke.py --profile 10` **100/100** (`p95=387 ms`, `0` errores), Playwright E2E **14/14 passed** (1,1 min).
+   - PostgreSQL 17.11 real: `test_rls_policies.py` **57/57**, `TEST_RLS_ENFORCED=1` (`docmind_app`) **66 passed, 2 skipped, 0 failed**; backup/restauración `pg_dump` (`268.323 bytes`, SHA-256 `0f337104...`) + `pg_restore` con conteos idénticos (`93/93/81/320/547/2`).
+   - Servicios reales en contenedor Linux: Qdrant vivo **1/1**, `redis-server` + Tesseract 5.5.0 + Poppler **14/14**, evaluación de extracción `app.evaluation --min-f1 0.89` **93,0 % micro F1** (`22/22`, `100 %` captura errores, `0` errores silenciosos), `promtool check/test rules` (**13/13** reglas OK).
+   - Suite final tras congelación de código: `ruff check . tests`, `mypy app` (`93` archivos), `bandit`, `pip-audit`, `authorization_matrix.py` (`111` rutas), RAG base/extendido, `pytest --ignore=tests/test_docker_integration.py --cov=app --cov-fail-under=75` (**740 passed, 82 skipped, 0 failed**, cobertura **85,20 %**), frontend `eslint`/`tsc`/`next build` (**23/23** rutas) y `npm audit --omit=dev` (**0 vulnerabilidades**).

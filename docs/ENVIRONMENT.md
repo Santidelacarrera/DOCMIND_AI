@@ -59,8 +59,9 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `BILLING_PROVIDER`, `BILLING_LIVE_ENABLED`, `BILLING_WEBHOOK_SECRET` | Pasarela comercial (`sandbox`, `stripe`, `mercadopago`, `transbank`), interruptor de cobros reales (`false` por defecto) y secreto HMAC de webhooks ([BILLING_INTEGRATION.md](BILLING_INTEGRATION.md)) |
 | `REQUIRE_EXPLICIT_DELETE_SCOPE`, `PROJECT_CREATOR_AUTO_GRANT` | Exigir `documents:delete` en claves API para borrar documentos (`false` por defecto) y auto-conceder escritura al miembro creador de un proyecto (`true` por defecto; [GRANULAR_PERMISSIONS.md](GRANULAR_PERMISSIONS.md)) |
 | `PASSWORD_RESET_EXPIRY_MINUTES` | Minutos de validez de los tokens de recuperación de contraseña (30 por defecto) |
+| `FEATURE_SSO_OIDC_ENABLED`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_ALLOWED_DOMAINS` | SSO empresarial OIDC con PKCE S256 (desactivado `false` por defecto); el secreto queda solo en servidor ([SECURITY.md](SECURITY.md)) |
 | `FEATURE_AGENT_ENABLED`, `AGENT_MAX_STEPS`, `AGENT_TIMEOUT_SECONDS` | Controla **DocMind Assistant**, límite de pasos por turno y timeout interno ([AI_AGENT_ARCHITECTURE.md](AI_AGENT_ARCHITECTURE.md)) |
-| `FEATURE_VOICE_ENABLED`, `FEATURE_REALTIME_VOICE_ENABLED`, `AUDIO_PROVIDER`, `AUDIO_MAX_*` | Voz por turnos (`mock` / `openai`), límites de archivo y flag de voz en tiempo real (`false` por defecto; [MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md)) |
+| `FEATURE_VOICE_ENABLED`, `FEATURE_REALTIME_VOICE_ENABLED`, `VOICE_REALTIME_MAX_CONCURRENT_SESSIONS`, `AUDIO_PROVIDER`, `AUDIO_MAX_*` | Voz por turnos (`mock` / `openai`), límites de archivo, pasarela WebSocket `WS /api/v1/assistant/voice/realtime` (`false` por defecto) y tope de sesiones concurrentes (`3`) ([MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md)) |
 | `AI_MONTHLY_BUDGET_USD`, `AI_PRICING_JSON` | Tope mensual de gasto IA por organización (`0.0` = sin tope) y tabla JSON de tarifas por proveedor/modelo |
 
 ## Retención, almacenamiento y sincronización

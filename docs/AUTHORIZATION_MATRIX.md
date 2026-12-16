@@ -20,6 +20,7 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | GET | `/api/v1/assistant/realtime/config` | membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/assistant/tools` | membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/assistant/usage` | membership(org_id, user, db, Role.admin, scope="usage:read") |
+| WS | `/api/v1/assistant/voice/realtime` | authenticate_realtime_websocket(websocket, org_id, db) |
 | POST | `/api/v1/assistant/voice/synthesize` | membership(org_id, user, db, scope="documents:read") |
 | POST | `/api/v1/assistant/voice/transcribe` | membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/audit-logs` | membership(org_id, user, db, Role.admin) |
@@ -34,6 +35,9 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | POST | `/api/v1/auth/password-reset/request` | **ninguna** |
 | POST | `/api/v1/auth/register` | **ninguna** |
 | POST | `/api/v1/auth/sessions/revoke-all` | **ninguna** |
+| GET | `/api/v1/auth/sso/oidc/callback` | **ninguna** |
+| GET | `/api/v1/auth/sso/oidc/start` | **ninguna** |
+| GET | `/api/v1/auth/sso/providers` | **ninguna** |
 | POST | `/api/v1/billing/checkout` | membership(org_id, user, db, Role.owner) |
 | POST | `/api/v1/billing/checkout-preview` | membership(org_id, user, db, Role.owner) |
 | GET | `/api/v1/billing/plans` | membership(org_id, user, db, scope="usage:read") |

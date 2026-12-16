@@ -232,3 +232,84 @@ def test_alembic_0015_upgrade_and_downgrade_roundtrip(tmp_path: Path, monkeypatc
     finally:
         monkeypatch.undo()
         settings.cache_clear()
+
+
+def test_enterprise_oidc_sso_disabled_guards_and_pkce_login(client: Any, monkeypatch: Any) -> None:
+    import httpx
+    from pydantic import SecretStr
+
+    from app.core import settings
+
+    # 1. Disabled by default
+    prov_off = client.get("/api/v1/auth/sso/providers")
+    assert prov_off.status_code == 200
+    assert prov_off.json()["oidc_enabled"] is False
+    start_off = client.get("/api/v1/auth/sso/oidc/start", follow_redirects=False)
+    assert start_off.status_code == 503
+
+    # 2. Configure mock OIDC IdP
+    monkeypatch.setattr(settings(), "feature_sso_oidc_enabled", True)
+    monkeypatch.setattr(settings(), "oidc_issuer_url", "https://idp.empresa.example")
+    monkeypatch.setattr(settings(), "oidc_client_id", "docmind-client")
+    monkeypatch.setattr(settings(), "oidc_client_secret", SecretStr("idp-secret-123"))
+    monkeypatch.setattr(settings(), "oidc_allowed_domains", "empresa.cl")
+
+    discovery_doc = {
+        "authorization_endpoint": "https://idp.empresa.example/authorize",
+        "token_endpoint": "https://idp.empresa.example/token",
+        "userinfo_endpoint": "https://idp.empresa.example/userinfo",
+    }
+    captured_token_post: dict[str, Any] = {}
+    userinfo_state: dict[str, Any] = {"email": "ana@empresa.cl", "email_verified": True}
+
+    class _MockResp:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return self._payload
+
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: _MockResp(discovery_doc if "openid-configuration" in url else userinfo_state))
+
+    def _mock_post(url: str, **kw: Any) -> _MockResp:
+        captured_token_post.update(kw.get("data") or {})
+        return _MockResp({"access_token": "idp-access-tok"})
+
+    monkeypatch.setattr(httpx, "post", _mock_post)
+
+    assert client.get("/api/v1/auth/sso/providers").json()["oidc_enabled"] is True
+
+    start = client.get("/api/v1/auth/sso/oidc/start", follow_redirects=False)
+    assert start.status_code == 302
+    loc = start.headers["location"]
+    assert "code_challenge_method=S256" in loc
+    state = loc.split("state=", 1)[1].split("&", 1)[0]
+
+    # Tampered state fails with 400
+    bad_state = client.get(
+        f"/api/v1/auth/sso/oidc/callback?code=c1&state={state}-tampered",
+        follow_redirects=False,
+    )
+    assert bad_state.status_code == 400
+
+    # Disallowed domain rejected with 403
+    userinfo_state = {"email": "ana@gmail.com", "email_verified": True}
+    bad_dom = client.get(
+        f"/api/v1/auth/sso/oidc/callback?code=c1&state={state}",
+        follow_redirects=False,
+    )
+    assert bad_dom.status_code == 403
+
+    # Allowed verified domain succeeds, provisions user + sets cookies
+    userinfo_state = {"email": "ana@empresa.cl", "email_verified": True}
+    ok_cb = client.get(
+        f"/api/v1/auth/sso/oidc/callback?code=c2&state={state}",
+        follow_redirects=False,
+    )
+    assert ok_cb.status_code == 302
+    assert ok_cb.headers["location"].endswith("/dashboard")
+    assert "code_verifier" in captured_token_post
+    assert client.get("/api/v1/auth/me").json()["email"] == "ana@empresa.cl"

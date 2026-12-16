@@ -93,7 +93,7 @@ export default function PrivacyPage() {
               <span>DocMind AI</span>
             </Link>
             <Link href="/login" className="btn">
-              Iniciar sesión para gestionar derechos de privacidad
+              Iniciar sesión
             </Link>
           </div>
         </header>

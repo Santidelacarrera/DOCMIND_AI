@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, Suspense, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import { AlertBanner } from "../../components/ui";
-import { api } from "../../lib/api";
+import { API_URL, api } from "../../lib/api";
 import { setStoredOrgId } from "../../lib/workspace";
 
 function LoginForm() {
@@ -14,8 +14,20 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [oidcEnabled, setOidcEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void api("/api/v1/auth/sso/providers")
+      .then(async (res) => {
+        if (res.ok) {
+          const data = (await res.json()) as { oidc_enabled?: boolean };
+          setOidcEnabled(Boolean(data.oidc_enabled));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -118,6 +130,16 @@ function LoginForm() {
             {busy ? "Verificando..." : "Entrar al panel"}
           </button>
         </form>
+
+        {oidcEnabled && (
+          <a
+            href={`${API_URL}/api/v1/auth/sso/oidc/start`}
+            className="btn btn-secondary"
+            style={{ width: "100%", textAlign: "center" }}
+          >
+            Continuar con SSO corporativo (OIDC)
+          </a>
+        )}
 
         <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 13 }}>
           <Link href="/forgot-password" style={{ color: "var(--accent)", fontWeight: 500 }}>

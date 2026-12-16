@@ -76,19 +76,13 @@ def create_access_token(user: User) -> str:
     )
 
 
-def current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    access_token: str | None = Cookie(default=None),
-    db: Session = Depends(get_db),
-) -> User | ApiPrincipal:
-    token = credentials.credentials if credentials else access_token
+def resolve_principal_from_token(token: str | None, db: Session) -> User | ApiPrincipal | None:
+    """Resolve an active User or ApiPrincipal from a Bearer JWT or API key without raising."""
     if not token or len(token) > 4096:
-        raise HTTPException(401, "AUTH_REQUIRED")
+        return None
     if token.startswith((API_KEY_PREFIX, LEGACY_API_KEY_PREFIX)):
         key = lookup_api_key(token, db)
-        if not key:
-            raise HTTPException(401, "AUTH_REQUIRED")
-        return ApiPrincipal(key)
+        return ApiPrincipal(key) if key else None
     try:
         claims = jwt.decode(
             token,
@@ -98,12 +92,24 @@ def current_user(
         )
         user_id = uuid.UUID(str(claims["sub"]))
     except (jwt.PyJWTError, ValueError):
-        raise HTTPException(401, "AUTH_REQUIRED") from None
+        return None
     user = db.get(User, user_id)
     if not user or not user.is_active or claims.get("sv") != user.session_version:
-        raise HTTPException(401, "AUTH_REQUIRED")
+        return None
     rls.set_user(db, user.id)
     return user
+
+
+def current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    access_token: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+) -> User | ApiPrincipal:
+    token = credentials.credentials if credentials else access_token
+    principal = resolve_principal_from_token(token, db)
+    if principal is None:
+        raise HTTPException(401, "AUTH_REQUIRED")
+    return principal
 
 
 def require_user(principal: User | ApiPrincipal = Depends(current_user)) -> User:

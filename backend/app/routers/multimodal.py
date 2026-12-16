@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import time
 import uuid
 from typing import Any
 
@@ -14,6 +16,8 @@ from fastapi import (
     Request,
     Response,
     UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
     status,
 )
 from fastapi.responses import JSONResponse
@@ -22,11 +26,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import api_support, conversations, plans
-from app.agent import cost
+from app.agent import cost, orchestrator
 from app.api_support import audit
 from app.core import settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import Conversation, ConversationMessage, Role, User
+from app.multimodal import realtime
 from app.multimodal.audio import get_audio_adapter, validate_audio_upload
 from app.rag.safety import redact_leaked_secrets
 from app.rate_limit import enforce
@@ -224,9 +229,265 @@ def realtime_voice_config(
     return {
         "enabled": bool(cfg.feature_realtime_voice_enabled),
         "turn_based_voice_enabled": bool(cfg.feature_voice_enabled),
-        "transport": "webrtc-or-websocket",
+        "transport": "websocket",
+        "ws_path": "/api/v1/assistant/voice/realtime",
+        "max_concurrent_sessions": cfg.voice_realtime_max_concurrent_sessions,
         "provider": cfg.audio_provider,
         "max_session_seconds": cfg.audio_max_duration_seconds,
         "barge_in_supported": True,
         "audio_retention_enabled": False,
     }
+
+
+def _ws_execute_grounded_turn(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    user: User | ApiPrincipal,
+    question: str,
+    conversation_id: uuid.UUID | None,
+    project_id: uuid.UUID | None,
+    document_ids: list[uuid.UUID] | None,
+    synthesize: bool,
+    voice: str,
+    interrupted: bool,
+    stt_ms: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Run grounded assistant turn + optional TTS over WebSocket; returns ordered event payloads."""
+    events: list[dict[str, Any]] = []
+    t_rag_start = time.perf_counter()
+    res = orchestrator.run_assistant_turn(
+        db,
+        org_id,
+        user,
+        question=question,
+        conversation_id=conversation_id,
+        project_id=project_id,
+        document_ids=document_ids,
+    )
+    rag_ms = round((time.perf_counter() - t_rag_start) * 1000.0, 2)
+    events.append(
+        {
+            "type": "answer",
+            "conversation_id": res.conversation_id,
+            "seq": res.seq,
+            "answer": res.answer,
+            "abstained": res.abstained,
+            "citations": res.citations,
+            "conflicts": res.conflicts,
+            "tables": res.tables,
+        }
+    )
+    tts_ms = 0.0
+    if synthesize and not interrupted and res.answer:
+        t_tts_start = time.perf_counter()
+        spoken = redact_leaked_secrets(res.answer)
+        synth = get_audio_adapter().synthesize(spoken, voice=voice[:32])
+        tts_ms = round((time.perf_counter() - t_tts_start) * 1000.0, 2)
+        cost.record_ai_usage(
+            db,
+            org_id=org_id,
+            user_id=user.id if isinstance(user, User) else None,
+            conversation_id=uuid.UUID(res.conversation_id) if res.conversation_id else None,
+            provider=synth.provider,
+            model=synth.model,
+            operation="tts",
+            audio_seconds=synth.duration_seconds,
+        )
+        db.commit()
+        events.append(
+            {
+                "type": "audio",
+                "media_type": synth.media_type,
+                "duration_seconds": synth.duration_seconds,
+                "audio_b64": base64.b64encode(synth.audio_bytes).decode("ascii"),
+            }
+        )
+    first_ms = round(stt_ms + rag_ms, 2)
+    total_ms = round(first_ms + tts_ms, 2)
+    events.append(
+        {
+            "type": "metrics",
+            "stt_ms": stt_ms,
+            "rag_ms": rag_ms,
+            "tts_ms": tts_ms,
+            "first_response_ms": first_ms,
+            "total_ms": total_ms,
+        }
+    )
+    return events
+
+
+@router.websocket("/api/v1/assistant/voice/realtime")
+async def realtime_voice_ws(websocket: WebSocket) -> None:
+    """Bidirectional WebSocket voice session with barge-in interrupt, isolation and budget control."""
+    cfg = settings()
+    if not cfg.feature_realtime_voice_enabled:
+        await websocket.close(code=4403, reason="REALTIME_VOICE_DISABLED")
+        return
+
+    raw_org = websocket.query_params.get("organization_id", "")
+    try:
+        org_id = api_support.organization_id(raw_org)
+    except HTTPException:
+        await websocket.close(code=4400, reason="INVALID_ORGANIZATION_ID")
+        return
+
+    db = SessionLocal()
+    slot_key: str | None = None
+    try:
+        auth = realtime.authenticate_realtime_websocket(websocket, org_id, db)
+        if auth is None:
+            await websocket.close(code=4403, reason="AUTH_OR_TENANT_FORBIDDEN")
+            return
+        user, slot_key = auth
+
+        try:
+            plans.check_query_quota(db, org_id)
+            cost.enforce_ai_budget(db, org_id)
+        except HTTPException as exc:
+            await websocket.close(code=4402, reason=str(exc.detail or "QUOTA_OR_BUDGET"))
+            return
+
+        if not realtime.session_registry.acquire(slot_key, cfg.voice_realtime_max_concurrent_sessions):
+            slot_key = None
+            await websocket.close(code=4429, reason="CONCURRENCY_LIMIT_EXCEEDED")
+            return
+
+        await websocket.accept()
+        await websocket.send_json(
+            {
+                "type": "ready",
+                "audio_retention_enabled": False,
+                "max_duration_seconds": cfg.audio_max_duration_seconds,
+                "max_bytes": cfg.audio_max_upload_bytes,
+            }
+        )
+
+        audio_buffer = bytearray()
+        interrupted = False
+
+        while True:
+            msg = await websocket.receive_json()
+            msg_type = str(msg.get("type") or "").strip().lower()
+
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong"})
+            elif msg_type == "interrupt":
+                audio_buffer.clear()
+                interrupted = True
+                await websocket.send_json({"type": "interrupted"})
+            elif msg_type == "audio_chunk":
+                interrupted = False
+                raw_b64 = str(msg.get("data_b64") or "")
+                try:
+                    chunk = base64.b64decode(raw_b64.encode("ascii"), validate=True)
+                except Exception:
+                    await websocket.send_json({"type": "error", "detail": "INVALID_AUDIO_CHUNK"})
+                    continue
+                if len(audio_buffer) + len(chunk) > cfg.audio_max_upload_bytes:
+                    audio_buffer.clear()
+                    await websocket.send_json({"type": "error", "detail": "AUDIO_TOO_LARGE"})
+                    continue
+                audio_buffer.extend(chunk)
+            elif msg_type in {"commit", "text_turn"}:
+                interrupted = False
+                conv_id: uuid.UUID | None = None
+                proj_id: uuid.UUID | None = None
+                doc_uuids: list[uuid.UUID] | None = None
+                try:
+                    if msg.get("conversation_id"):
+                        conv_id = uuid.UUID(str(msg["conversation_id"]))
+                    if msg.get("project_id"):
+                        proj_id = uuid.UUID(str(msg["project_id"]))
+                    if isinstance(msg.get("document_ids"), list):
+                        doc_uuids = [uuid.UUID(str(d)) for d in msg["document_ids"][:25]]
+                except ValueError:
+                    await websocket.send_json({"type": "error", "detail": "INVALID_UUID_SCOPE"})
+                    continue
+
+                try:
+                    plans.check_query_quota(db, org_id)
+                    cost.enforce_ai_budget(db, org_id)
+                except HTTPException as exc:
+                    await websocket.send_json({"type": "error", "detail": str(exc.detail)})
+                    continue
+
+                stt_ms = 0.0
+                if msg_type == "commit":
+                    raw_audio = bytes(audio_buffer)
+                    audio_buffer.clear()  # zero raw audio retention
+                    try:
+                        _, duration = validate_audio_upload(
+                            raw_audio,
+                            content_type=str(msg.get("content_type") or "audio/wav"),
+                            declared_duration_seconds=msg.get("duration_seconds"),
+                        )
+                        t_stt = time.perf_counter()
+                        tr = get_audio_adapter().transcribe(
+                            raw_audio,
+                            filename="realtime.wav",
+                            language=str(msg.get("language") or "es-CL")[:16],
+                        )
+                        stt_ms = round((time.perf_counter() - t_stt) * 1000.0, 2)
+                    except HTTPException as exc:
+                        await websocket.send_json({"type": "error", "detail": str(exc.detail)})
+                        continue
+
+                    question = redact_leaked_secrets(tr.transcript)
+                    cost.record_ai_usage(
+                        db,
+                        org_id=org_id,
+                        user_id=user.id if isinstance(user, User) else None,
+                        conversation_id=conv_id,
+                        provider=tr.provider,
+                        model=tr.model,
+                        operation="stt",
+                        audio_seconds=tr.duration_seconds or duration,
+                    )
+                    db.commit()
+                    await websocket.send_json(
+                        {
+                            "type": "transcript",
+                            "transcript": question,
+                            "language": tr.language,
+                            "audio_retained": False,
+                        }
+                    )
+                else:
+                    question = str(msg.get("question") or "").strip()
+                    if len(question) < 2:
+                        await websocket.send_json({"type": "error", "detail": "QUESTION_TOO_SHORT"})
+                        continue
+
+                try:
+                    out_events = _ws_execute_grounded_turn(
+                        db,
+                        org_id=org_id,
+                        user=user,
+                        question=question,
+                        conversation_id=conv_id,
+                        project_id=proj_id,
+                        document_ids=doc_uuids,
+                        synthesize=bool(msg.get("synthesize", False)),
+                        voice=str(msg.get("voice") or "alloy"),
+                        interrupted=interrupted,
+                        stt_ms=stt_ms,
+                    )
+                    audit(db, "assistant.voice.realtime", "organization", str(org_id), user, org_id)
+                    db.commit()
+                    for ev in out_events:
+                        await websocket.send_json(ev)
+                except HTTPException as exc:
+                    await websocket.send_json({"type": "error", "detail": str(exc.detail)})
+            elif msg_type == "close":
+                await websocket.close(code=1000)
+                return
+            else:
+                await websocket.send_json({"type": "error", "detail": "UNKNOWN_WS_MESSAGE"})
+    except WebSocketDisconnect:
+        return
+    finally:
+        if slot_key is not None:
+            realtime.session_registry.release(slot_key)
+        db.close()

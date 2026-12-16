@@ -88,6 +88,7 @@ function DocumentViewerInner() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [doc, setDoc] = useState<DocDetail | null>(null);
+  const [jobStatus, setJobStatus] = useState<string | null>(null);
   const [pages, setPages] = useState<PreviewPage[]>([]);
   const [extraction, setExtraction] = useState<ExtractionPayload | null>(null);
   const [entities, setEntities] = useState<EntitiesPayload | null>(null);
@@ -118,8 +119,9 @@ function DocumentViewerInner() {
   const loadAll = useCallback(async () => {
     if (!orgId || !docId) return;
     setError(null);
-    const [dRes, pRes, eRes, entRes, vRes] = await Promise.all([
+    const [dRes, stRes, pRes, eRes, entRes, vRes] = await Promise.all([
       api(`/api/v1/documents/${docId}?organization_id=${orgId}`),
+      api(`/api/v1/documents/${docId}/status?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/preview?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/extraction?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/entities?organization_id=${orgId}`),
@@ -135,6 +137,11 @@ function DocumentViewerInner() {
     setDoc(dData);
     setMetaCategory(dData.category ?? "");
     setMetaTags((dData.tags ?? []).join(", "));
+
+    if (stRes.ok) {
+      const stData = (await stRes.json()) as { status?: string };
+      setJobStatus(stData.status ?? null);
+    }
 
     if (pRes.ok) {
       const pData = (await pRes.json()) as { pages: PreviewPage[] };
@@ -162,6 +169,16 @@ function DocumentViewerInner() {
     void Promise.resolve().then(loadAll);
   }, [loadAll]);
 
+  useEffect(() => {
+    if (!jobStatus) return;
+    const upper = jobStatus.toUpperCase();
+    if (upper === "COMPLETED" || upper === "FAILED") return;
+    const timer = window.setInterval(() => {
+      void loadAll();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [jobStatus, loadAll]);
+
   async function uploadNewVersion(file: File | undefined) {
     if (!file || !orgId || !docId) return;
     setError(null);
@@ -172,14 +189,13 @@ function DocumentViewerInner() {
       method: "POST",
       body: fd,
     });
-    if (res.status === 200) {
-      const body = (await res.json().catch(() => ({}))) as { duplicate?: boolean };
-      if (body.duplicate) {
+    if (res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { duplicate?: boolean; status?: string };
+      if (body.duplicate || body.status === "unchanged") {
         setNotice("Este archivo ya corresponde a la versión actual.");
         return;
       }
-    }
-    if (!res.ok) {
+    } else {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
       setError(body.detail || "No se pudo subir la nueva versión.");
       return;
@@ -205,7 +221,7 @@ function DocumentViewerInner() {
 
     const res = await api(`/api/v1/extraction-fields/${field.id}?${q.toString()}`, {
       method: "PATCH",
-      body: JSON.stringify({ value: raw }),
+      body: JSON.stringify(raw),
     });
     if (!res.ok) {
       setError(`No se pudo guardar el campo "${field.name}".`);
@@ -528,7 +544,9 @@ function DocumentViewerInner() {
                       <div className="toolbar">
                         <Badge
                           tone={
-                            field.trust === "verified" || field.manually_verified
+                            field.trust === "human_reviewed" ||
+                            field.trust === "automatic_evidenced" ||
+                            field.manually_verified
                               ? "ok"
                               : field.needs_review
                                 ? "warn"
@@ -561,11 +579,14 @@ function DocumentViewerInner() {
                         </span>
                       </div>
                     )}
-                    {field.trust === "unverified" && !field.manually_verified && (
-                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                        No verificado automáticamente
-                      </span>
-                    )}
+                    {(field.trust === "automatic_unverified" ||
+                      field.trust === "unverified" ||
+                      field.trust === "review_required") &&
+                      !field.manually_verified && (
+                        <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
+                          No verificado automáticamente
+                        </span>
+                      )}
 
                     <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 12 }}>
                       <span style={{ color: "var(--ink-tertiary)" }}>

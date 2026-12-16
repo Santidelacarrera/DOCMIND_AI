@@ -107,7 +107,7 @@ export default function AskPage() {
               />
             </label>
             <div className="toolbar">
-              <button type="submit" disabled={busy || !question.trim()}>
+              <button type="submit" disabled={busy || !orgId || !question.trim()}>
                 {busy ? "Consultando..." : "Consultar documentos"}
               </button>
             </div>

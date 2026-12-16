@@ -10,11 +10,32 @@ import { useWorkspace } from "../../lib/workspace";
 type DocRow = { id: string; filename: string; category: string | null; status: string | null };
 type Project = { id: string; name: string };
 
+type ConflictSource = { document?: string; page?: number; text?: string };
+type ConflictItem = {
+  kind?: string;
+  topic?: string;
+  description?: string;
+  sources?: ConflictSource[];
+};
+type FieldComparison = {
+  field: string;
+  status?: string;
+  values: unknown;
+};
+
 type CompareResult = {
-  divergences?: Array<{ field: string; values: Record<string, unknown> }>;
-  contradictions?: Array<{ topic: string; description: string }>;
-  entity_deltas?: Record<string, unknown>;
-  summary?: string;
+  field_comparisons?: FieldComparison[];
+  divergences?: FieldComparison[];
+  conflicts?: ConflictItem[];
+  contradictions?: ConflictItem[];
+  summary?:
+    | string
+    | {
+        documents_compared?: number;
+        fields_compared?: number;
+        differences_found?: number;
+        conflicts_found?: number;
+      };
 };
 
 export default function IntelligencePage() {
@@ -99,8 +120,12 @@ export default function IntelligencePage() {
       setError("No se pudo generar el resumen del proyecto.");
       return;
     }
-    const data = (await res.json()) as { summary?: string };
-    setProjectSummary(data.summary || "Sin contenido procesado suficiente.");
+    const data = (await res.json()) as { summary?: string; documents_included?: number };
+    const prefix =
+      typeof data.documents_included === "number"
+        ? `Basado en ${data.documents_included} documento(s):\n`
+        : "";
+    setProjectSummary(data.summary ? `${prefix}${data.summary}` : "Sin contenido procesado suficiente.");
   }
 
   if (ready && !authenticated) {
@@ -188,50 +213,81 @@ export default function IntelligencePage() {
                 {result.summary && (
                   <div className="page-card">
                     <strong>Síntesis comparativa</strong>
-                    <pre>{result.summary}</pre>
+                    {typeof result.summary === "string" ? (
+                      <pre>{result.summary}</pre>
+                    ) : (
+                      <p style={{ marginTop: 6, fontSize: 13 }}>
+                        Documentos comparados: {result.summary.documents_compared ?? 0} · Campos comparados:{" "}
+                        {result.summary.fields_compared ?? 0} · Diferencias: {result.summary.differences_found ?? 0} ·
+                        Conflictos: {result.summary.conflicts_found ?? 0}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 <div>
                   <h3 style={{ fontSize: 14, marginBottom: 8 }}>Contradicciones detectadas</h3>
-                  {(result.contradictions ?? []).length === 0 ? (
-                    <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                      No se detectaron contradicciones textuales o numéricas directas.
-                    </p>
-                  ) : (
-                    <ul className="clean-list">
-                      {(result.contradictions ?? []).map((c, idx) => (
-                        <li key={idx}>
-                          <span>
-                            <strong>{c.topic}</strong>: {c.description}
-                          </span>
-                          <Badge tone="warn">Contradicción</Badge>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {(() => {
+                    const conflictList = result.conflicts ?? result.contradictions ?? [];
+                    if (conflictList.length === 0) {
+                      return (
+                        <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                          No se detectaron contradicciones textuales o numéricas directas.
+                        </p>
+                      );
+                    }
+                    return (
+                      <ul className="clean-list">
+                        {conflictList.map((c, idx) => (
+                          <li key={idx}>
+                            <span>
+                              <strong>{c.topic || c.kind || "Discrepancia"}</strong>:{" "}
+                              {c.description ||
+                                (c.sources && c.sources.length >= 2
+                                  ? `${c.sources[0].document ?? "Doc 1"} (p.${c.sources[0].page ?? 1}) vs ${c.sources[1].document ?? "Doc 2"} (p.${c.sources[1].page ?? 1})`
+                                  : JSON.stringify(c.sources ?? []))}
+                            </span>
+                            <Badge tone="warn">Contradicción</Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    );
+                  })()}
                 </div>
 
                 <div>
                   <h3 style={{ fontSize: 14, marginBottom: 8 }}>Diferencias por campo extraído</h3>
-                  {(result.divergences ?? []).length === 0 ? (
-                    <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                      Sin divergencias entre campos extraídos comparables.
-                    </p>
-                  ) : (
-                    <ul className="clean-list">
-                      {(result.divergences ?? []).map((div, idx) => (
-                        <li key={idx}>
-                          <div>
-                            <strong>{div.field}</strong>
-                            <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                              {JSON.stringify(div.values)}
+                  {(() => {
+                    const compList = result.field_comparisons ?? result.divergences ?? [];
+                    if (compList.length === 0) {
+                      return (
+                        <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                          Sin divergencias entre campos extraídos comparables.
+                        </p>
+                      );
+                    }
+                    return (
+                      <ul className="clean-list">
+                        {compList.map((div, idx) => (
+                          <li key={idx}>
+                            <div>
+                              <strong>{div.field}</strong>{" "}
+                              {div.status && <Badge>{div.status}</Badge>}
+                              <div style={{ fontSize: 12, color: "var(--ink-tertiary)", marginTop: 2 }}>
+                                {Array.isArray(div.values)
+                                  ? div.values
+                                      .map((v: { filename?: string; value?: unknown }) =>
+                                        `${v.filename ?? "doc"}: ${v.value ?? "—"}`,
+                                      )
+                                      .join(" · ")
+                                  : JSON.stringify(div.values)}
+                              </div>
                             </div>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                          </li>
+                        ))}
+                      </ul>
+                    );
+                  })()}
                 </div>
               </div>
             )}

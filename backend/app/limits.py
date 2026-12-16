@@ -25,7 +25,12 @@ class MaxBodySizeMiddleware:
         if scope["type"] != "http" or scope["method"] in {"GET", "HEAD", "OPTIONS", "DELETE"}:
             await self.app(scope, receive, send)
             return
-        is_upload = scope["method"] == "POST" and scope["path"] == self.upload_path
+        path = scope["path"]
+        is_upload = scope["method"] == "POST" and (
+            path == self.upload_path
+            or path in {"/api/v1/assistant/attachments", "/api/v1/assistant/voice/transcribe"}
+            or (path.startswith("/api/v1/documents/") and path.endswith("/versions"))
+        )
         limit = self.upload_limit if is_upload else JSON_BODY_LIMIT
         headers = {k.lower(): v for k, v in scope["headers"]}
         declared = headers.get(b"content-length")

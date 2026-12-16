@@ -1,14 +1,14 @@
 # DocMind AI — Roadmap (1.0 y 1.1)
 
 ## DOCMIND AI 1.0 (Completado en rama `feat/docmind-1.0-enterprise`)
-- Seguridad Zero Trust: MFA TOTP, recuperación de contraseña, revocación de sesiones, RLS hasta migración `0015`.
-- Experiencia visual *Archival Precision* en español de Chile (`es-CL`), visor partido con búsqueda/resaltado, analítica real y papelera recuperable.
-- **DocMind Assistant** multimodal: 10 herramientas ORM, streaming SSE, citas por afirmación, abstención, detección de contradicciones, confirmaciones humanas, control de costos IA y voz STT/TTS con retención cero.
+- Seguridad Zero Trust: MFA TOTP, recuperación de contraseña, revocación de sesiones, SSO OIDC con PKCE S256 tras `FEATURE_SSO_OIDC_ENABLED=false` y RLS hasta migración `0015`.
+- Experiencia visual *Archival Precision* en español de Chile (`es-CL`), onboarding guiado `/onboarding`, visor partido con búsqueda/resaltado, analítica real y papelera recuperable.
+- **DocMind Assistant** multimodal: 10 herramientas ORM, streaming SSE, citas por afirmación, abstención, detección de contradicciones, confirmaciones humanas, control de costos IA, voz STT/TTS con retención cero y pasarela WebSocket `WS /api/v1/assistant/voice/realtime` tras `FEATURE_REALTIME_VOICE_ENABLED=false`.
 - Cumplimiento normativo chileno actualizado (Ley N° 19.628 / Ley N° 21.719 modificada por **Ley N° 21.855** -> **15 de octubre de 2027**).
 
 ## Siguiente versión — DOCMIND AI 1.1 (Tras 3 pilotos comerciales)
-1. **Voz bidireccional en tiempo real (WebRTC / WebSocket):** activar `FEATURE_REALTIME_VOICE_ENABLED` cuando se valide demanda y latencia de pasarela de audio en vivo.
-2. **SSO empresarial (OIDC / SAML):** integración con Google Workspace y Microsoft Entra ID para clientes Business/Enterprise.
+1. **Activación en producción de voz bidireccional en tiempo real (`FEATURE_REALTIME_VOICE_ENABLED=true`):** validar en staging con `AUDIO_PROVIDER=openai` o pasarela WebRTC de baja latencia sobre `WS /api/v1/assistant/voice/realtime` según feedback de pilotos.
+2. **Habilitación en producción de SSO OIDC y evaluación SAML 2.0:** activar `FEATURE_SSO_OIDC_ENABLED=true` con IdPs reales (Google Workspace / Microsoft Entra ID) y agregar SAML 2.0 si clientes Enterprise lo requieren.
 3. **Conectores contables y ERP prioritarios en Chile:** validación tras pilotos (p. ej. SII DTE XML directo, Bsale, Defontana o Nubox según feedback real).
 4. **Evaluación neuronal NLI (`DebertaNLI`) y calibración de confianza:** tras reunir corpus anonimizado con autorización en pilotos.
 5. **Activación controlada de pasarela comercial en vivo:** habilitar `BILLING_LIVE_ENABLED=true` con Stripe / Mercado Pago / Transbank previa aprobación comercial y legal.

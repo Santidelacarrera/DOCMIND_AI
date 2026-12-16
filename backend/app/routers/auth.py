@@ -13,12 +13,13 @@ from fastapi import (
     Request,
     Response,
 )
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import mfa, rls
+from app import mfa, rls, sso
 from app.api_support import Name, audit
 from app.core import settings
 from app.db import get_db
@@ -427,3 +428,87 @@ def organizations(
             .where(OrganizationMember.user_id == user.id)
         ).all()
     ]
+
+
+@router.get("/api/v1/auth/sso/providers")
+def sso_providers() -> dict[str, object]:
+    """Report whether enterprise OIDC SSO is enabled for login UI discovery."""
+    enabled = sso.oidc_configured()
+    return {
+        "oidc_enabled": enabled,
+        "oidc_login_url": "/api/v1/auth/sso/oidc/start" if enabled else None,
+    }
+
+
+@router.get("/api/v1/auth/sso/oidc/start")
+def oidc_start(request: Request) -> RedirectResponse:
+    """Start Authorization Code + PKCE OIDC flow with signed HttpOnly state cookie."""
+    enforce(request, "login", settings().rate_limit_login)
+    if not sso.oidc_configured():
+        raise HTTPException(503, "SSO_OIDC_DISABLED")
+    cfg = settings()
+    discovery = sso.fetch_oidc_discovery()
+    state = token_urlsafe(24)
+    verifier, challenge = sso.generate_pkce_pair()
+    auth_url = sso.build_authorization_url(discovery, state=state, challenge=challenge)
+    sealed = sso.seal_oidc_state(state, verifier, cfg.effective_jwt_secret)
+    resp = RedirectResponse(url=auth_url, status_code=302)
+    resp.set_cookie(
+        sso.OIDC_STATE_COOKIE,
+        sealed,
+        httponly=True,
+        secure=cfg.effective_cookie_secure,
+        samesite="lax",
+        max_age=600,
+        path="/",
+    )
+    return resp
+
+
+@router.get("/api/v1/auth/sso/oidc/callback")
+def oidc_callback(
+    code: str,
+    state: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Complete OIDC PKCE callback, enforce verified email/domain, and issue session cookies."""
+    enforce(request, "login", settings().rate_limit_login)
+    if not sso.oidc_configured():
+        raise HTTPException(503, "SSO_OIDC_DISABLED")
+    cfg = settings()
+    verifier = sso.open_oidc_state(
+        request.cookies.get(sso.OIDC_STATE_COOKIE),
+        state,
+        cfg.effective_jwt_secret,
+    )
+    discovery = sso.fetch_oidc_discovery()
+    email = sso.exchange_code_and_get_email(discovery, code=code, verifier=verifier)
+
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            password_hash=hash_password(token_urlsafe(32)),
+        )
+        org = Organization(id=uuid.uuid4(), name=email.split("@", 1)[1])
+        rls.set_context(db, org.id)
+        rls.set_user(db, user.id)
+        db.add_all([user, org])
+        db.flush()
+        db.add(OrganizationMember(organization_id=org.id, user_id=user.id, role=Role.owner))
+    else:
+        if not user.is_active:
+            raise HTTPException(403, "ACCOUNT_INACTIVE")
+        rls.set_user(db, user.id)
+
+    audit(db, "auth.sso.oidc_login", "user", str(user.id), user)
+    db.commit()
+
+    token = create_access_token(user)
+    target = f"{cfg.frontend_base_url.rstrip('/')}/dashboard"
+    resp = RedirectResponse(url=target, status_code=302)
+    set_session_cookies(resp, token)
+    resp.delete_cookie(sso.OIDC_STATE_COOKIE, path="/")
+    return resp
