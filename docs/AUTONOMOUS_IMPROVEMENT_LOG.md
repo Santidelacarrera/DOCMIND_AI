@@ -1,0 +1,27 @@
+# Registro de Mejora Autónoma (Bucle de 10 Iteraciones — DOCMIND AI 1.1)
+
+Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d3`).
+
+| Iteración | Objetivo | Estado | Commit |
+|---|---|---|---|
+| 1 | Auditoría CI de `main`, consolidación segura de Dependabot (`#90`–`#99`), `alembic.ini` y fix flake `test_readiness_security.py` | Completada | Inmediato |
+| 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Pendiente | — |
+| 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Pendiente | — |
+| 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Pendiente | — |
+| 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Pendiente | — |
+| 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Pendiente | — |
+| 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Pendiente | — |
+| 8 | Verificación en vivo Docker (ClamAV EICAR, Mailpit SMTP, MinIO S3, resiliencia worker/Redis, RLS Postgres 17 y E2E) | Pendiente | — |
+| 9 | Auto-auditoría de regresiones y batería completa de verificación tras cierre | Pendiente | — |
+| 10 | Consolidación documental, merge fast-forward a `main`, verificación CI remota y Obsidian | Pendiente | — |
+
+---
+
+## Iteración 1 — Auditoría CI de `main`, consolidación de dependencias, `alembic.ini` y fix flake CI
+- **Hallazgos:** Dependabot tenía 10 PRs abiertos (`#90`–`#99`) y 0 alertas abiertas tras el push a `main` (`7d442d3`); `alembic.ini` emitía `DeprecationWarning` por falta de `path_separator`. Además, en el job `backend-postgres-rls` de CI (`49918256434`, donde `frontend`, `backend` y `backend-postgres` pasaron en verde), falló `tests/test_readiness_security.py::test_answers_from_a_case_the_user_lost_access_to_are_withdrawn` por un flake microsegundo en `str(t)` (el campo `created_at` coincidió con subcadena `"1200"` aunque `turns[1]["withdrawn"]` era `True` y `text`/`citations`/`conflicts` estaban purgados).
+- **Cambios:**
+  - `backend/pyproject.toml`: pisos compatibles actualizados (`fastapi>=0.165.0,<1`, `openai>=3.58.0,<4`, `pillow>=13.0.0,<14`, `python-multipart>=0.0.34,<1`, `setuptools>=84.2.1`), manteniendo `pypdf>=6.21.2,<7`.
+  - `backend/alembic.ini`: añadido `path_separator = os`.
+  - `backend/tests/test_readiness_security.py`: exclusión de `created_at` al verificar ausencia de `"1200"` en `turns` (manteniendo validación estricta sobre todos los campos de contenido, citas y conflictos).
+  - `frontend/package.json` y `frontend/package-lock.json`: actualizados `next` (`16.5.1`), `eslint-config-next` (`16.5.1`), `@types/react` (`19.3.3`), `@types/node` (`26.6.11`), `eslint` (`10.16.0`).
+- **Verificación:** `ruff check . tests`, `mypy app` (`93` archivos), `bandit -r app -ll -q`, `pip-audit --skip-editable` (`0` vulns), `pytest tests/test_env_example.py tests/test_evaluation.py tests/test_enterprise_security.py tests/test_readiness_security.py -q`, frontend `npm run lint`, `npm run typecheck`, `npm run build` (**23/23** rutas en Next.js 16.5.1) y `npm audit` (**0** vulns).
