@@ -7,7 +7,7 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
 | 1 | Auditoría CI de `main`, consolidación segura de Dependabot (`#90`–`#99`), `alembic.ini` y fix flake `test_readiness_security.py` | Completada | Inmediato |
 | 2 | Levenshtein exacto rápido (`metrics.py`) e índices SQL compuestos (`0016`) | Completada | Inmediato |
 | 3 | Ingesta nativa XML DTE del SII Chile (`dte_xml.py`) | Completada | Inmediato |
-| 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Pendiente | — |
+| 4 | Exportación Markdown/JSON de conversaciones y cobertura profunda de `agent/tools.py` | Completada | Inmediato |
 | 5 | API y visor UI de diff entre versiones documentales (`v1` vs `v2`) | Pendiente | — |
 | 6 | Paleta de comandos global (`Ctrl+K` / `Cmd+K`) en `AppShell` | Pendiente | — |
 | 7 | Nuevas specs Playwright E2E y auditoría automática WCAG con `@axe-core/playwright` | Pendiente | — |
@@ -41,3 +41,12 @@ Rama de desarrollo: `feat/docmind-1.1-autonomous` (partiendo de `main` @ `7d442d
   - `backend/app/ingestion/formats.py`, `pipeline.py`, `intelligence.py` y `frontend/app/documents/page.tsx`: detección y extracción `.xml`, auto-etiquetado `invoice` + `sii-dte` + `chile-rut`.
   - `backend/tests/test_dte_xml_ingestion.py` (nuevo): pruebas unitarias de Factura 33, Boleta 39, EnvioDTE, RUT inválido, XXE/tags activos y flujo completo API -> worker -> DocMind Assistant.
 - **Verificación:** `ruff check . tests`, `mypy app` (`94` archivos), `pytest tests/test_dte_xml_ingestion.py tests/test_multiformat_ingestion.py -q` (**9 passed**), frontend `npm run lint` y `npm run typecheck`.
+
+## Iteración 4 — Exportación auditada de conversaciones y cobertura de `agent/tools.py`
+- **Hallazgos:** La exportación de conversaciones en `/assistant` era puramente en memoria del navegador (sin auditoría en servidor ni redacción garantizada para fuentes retiradas), y `backend/app/agent/tools.py` tenía solo `55 %` de cobertura.
+- **Cambios:**
+  - `backend/app/routers/conversations.py`: nuevo endpoint `GET /api/v1/conversations/{conversation_id}/export` (`format=md|json`) que aplica `_turns()` para redactar fuentes retiradas/sin permiso, incluye citas `[n]` con versión y registra evento de auditoría `conversation.export`.
+  - `frontend/app/assistant/page.tsx`: `exportMarkdown()` consume el endpoint auditado con fallback local para turnos no persistidos.
+  - `docs/AUTHORIZATION_MATRIX.md` regenerada (`112` rutas).
+  - `backend/tests/test_agent_tools_coverage.py` (nuevo): cobertura completa de las 10 herramientas de `tools.py` y exportación MD/JSON con verificación de redacción post-borrado y aislamiento cross-tenant (`403`).
+- **Verificación:** `ruff check . tests`, `mypy app` (`94` archivos), `pytest --cov=app.agent.tools tests/test_agent_tools_coverage.py tests/test_docmind_assistant.py tests/test_tenant_isolation.py -q` (**22 passed**, cobertura en `tools.py`: **55 % -> 87 %**), frontend `npm run lint` y `npm run typecheck`.

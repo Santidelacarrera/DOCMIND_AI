@@ -9,11 +9,12 @@
   documents. Deleting a conversation deletes its turns (erasure); retention purges old ones.
 """
 
+import json
 import logging
 import uuid
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -237,6 +238,54 @@ def ask_in_conversation(
         db.rollback()  # another request appended first: the client retries on the new version
         raise HTTPException(409, "CONVERSATION_CONFLICT") from None
     return {**body, "seq": seq + 1}
+
+
+@router.get("/api/v1/conversations/{conversation_id}/export")
+def export_conversation(
+    conversation_id: str,
+    organization_id: str,
+    format: Literal["md", "json"] = "md",
+    principal: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    user = _user(principal)
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db)
+    conv = _owned(db, org_id, user, conversation_id)
+    _require_enabled()
+    turns = _turns(db, conv, user)
+    audit(db, "conversation.export", "conversation", str(conv.id), user, org_id)
+    db.commit()
+    safe_id = str(conv.id)
+    if format == "json":
+        payload = json.dumps({**_summary(conv, len(turns)), "turns": turns}, ensure_ascii=False, indent=2)
+        return Response(
+            content=payload,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="docmind-conversacion-{safe_id}.json"'},
+        )
+    sections: list[str] = [f"# Conversación DocMind AI ({safe_id})", ""]
+    for t in turns:
+        role_title = "Usuario" if t.get("role") == "user" else "DocMind Assistant"
+        sections.append(f"### {role_title} ({t.get('created_at', '')})")
+        sections.append("")
+        sections.append(str(t.get("text") or ""))
+        cites = t.get("citations") or []
+        if cites:
+            sections.append("")
+            sections.append("Fuentes:")
+            for idx, c in enumerate(cites, start=1):
+                ver = f", v{c['document_version']}" if c.get("document_version") is not None else ""
+                sections.append(
+                    f"- [{idx}] **{c.get('document', 'documento')}** (p. {c.get('page', 1)}{ver}): {c.get('excerpt', '')}"
+                )
+        sections.append("")
+    md_body = "\n".join(sections)
+    return Response(
+        content=md_body,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="docmind-conversacion-{safe_id}.md"'},
+    )
 
 
 @router.delete("/api/v1/conversations/{conversation_id}", status_code=204)

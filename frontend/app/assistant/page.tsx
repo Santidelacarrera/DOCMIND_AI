@@ -412,7 +412,27 @@ export default function AssistantPage() {
     setNotice(approved ? "Acción sensible confirmada y ejecutada." : "Acción sensible rechazada.");
   }
 
-  function exportMarkdown() {
+  async function exportMarkdown() {
+    if (selectedConvId && orgId) {
+      try {
+        const res = await api(
+          `/api/v1/conversations/${selectedConvId}/export?organization_id=${orgId}&format=md`,
+        );
+        if (res.ok) {
+          const text = await res.text();
+          const blob = new Blob([text], { type: "text/markdown; charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `docmind-conversacion-${selectedConvId}.md`;
+          a.click();
+          URL.revokeObjectURL(url);
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+    }
     const md = turns
       .map((t) => {
         const head = t.role === "user" ? "### Usuario" : "### DocMind Assistant";
@@ -422,7 +442,7 @@ export default function AssistantPage() {
         return `${head}\n\n${t.text}${cites ? `\n\nFuentes:\n${cites}` : ""}`;
       })
       .join("\n\n---\n\n");
-    const blob = new Blob([md], { type: "text/markdown" });
+    const blob = new Blob([md], { type: "text/markdown; charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
