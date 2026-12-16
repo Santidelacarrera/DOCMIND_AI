@@ -20,7 +20,15 @@ type Turn = {
   role: "user" | "assistant";
   text: string;
   abstained?: boolean;
-  citations?: Array<{ document_id: string; filename: string; page_number: number; snippet: string }>;
+  citations?: Array<{
+    document_id: string;
+    document?: string;
+    filename?: string;
+    page?: number;
+    page_number?: number;
+    excerpt?: string;
+    snippet?: string;
+  }>;
 };
 
 export default function ConversationsPage() {
@@ -211,19 +219,24 @@ export default function ConversationsPage() {
                   <div className="turn-body">{t.text}</div>
                   {t.citations && t.citations.length > 0 && (
                     <div className="stack" style={{ gap: 6, marginTop: 4 }}>
-                      {t.citations.map((c, idx) => (
-                        <blockquote key={idx} className="citation-quote">
-                          <strong>
-                            <Link
-                              href={`/documents/${c.document_id}?page=${c.page_number}`}
-                              style={{ color: "var(--accent)" }}
-                            >
-                              {c.filename}, p.{c.page_number}
-                            </Link>
-                          </strong>
-                          : {c.snippet}
-                        </blockquote>
-                      ))}
+                      {t.citations.map((c, idx) => {
+                        const docName = c.document || c.filename || "Documento";
+                        const pageNum = c.page ?? c.page_number ?? 1;
+                        const quoteText = c.excerpt || c.snippet || "";
+                        return (
+                          <blockquote key={idx} className="citation-quote">
+                            <strong>
+                              <Link
+                                href={`/documents/${c.document_id}?page=${pageNum}`}
+                                style={{ color: "var(--accent)" }}
+                              >
+                                {docName}, p.{pageNum}
+                              </Link>
+                            </strong>
+                            : {quoteText}
+                          </blockquote>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

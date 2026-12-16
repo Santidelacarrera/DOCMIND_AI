@@ -9,9 +9,12 @@ import { useWorkspace } from "../../lib/workspace";
 
 type Citation = {
   document_id: string;
-  filename: string;
-  page_number: number;
-  snippet: string;
+  document?: string;
+  filename?: string;
+  page?: number;
+  page_number?: number;
+  excerpt?: string;
+  snippet?: string;
 };
 
 type AskResponse = {
@@ -124,20 +127,25 @@ export default function AskPage() {
             {result.citations.length > 0 && (
               <div className="stack">
                 <h3 style={{ fontSize: 13.5 }}>Fuentes citadas</h3>
-                {result.citations.map((c, idx) => (
-                  <blockquote key={`${c.document_id}-${idx}`} className="citation-quote">
-                    <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                      <Link
-                        href={`/documents/${c.document_id}?page=${c.page_number}`}
-                        style={{ color: "var(--accent)", fontWeight: 600 }}
-                      >
-                        {c.filename}, p.{c.page_number}
-                      </Link>
-                      <span>fragmento {idx + 1}</span>
-                    </div>
-                    <div>{c.snippet}</div>
-                  </blockquote>
-                ))}
+                {result.citations.map((c, idx) => {
+                  const docName = c.document || c.filename || "Documento";
+                  const pageNum = c.page ?? c.page_number ?? 1;
+                  const quoteText = c.excerpt || c.snippet || "";
+                  return (
+                    <blockquote key={`${c.document_id}-${idx}`} className="citation-quote">
+                      <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                        <Link
+                          href={`/documents/${c.document_id}?page=${pageNum}`}
+                          style={{ color: "var(--accent)", fontWeight: 600 }}
+                        >
+                          {docName}, p.{pageNum}
+                        </Link>
+                        <span>fragmento {idx + 1}</span>
+                      </div>
+                      <div>{quoteText}</div>
+                    </blockquote>
+                  );
+                })}
               </div>
             )}
           </section>

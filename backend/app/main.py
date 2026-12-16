@@ -169,6 +169,7 @@ from app.api_support import (  # noqa: F401  (re-exported: tests and scripts use
 from app.routers import (
     admin,
     ask,
+    assistant,
     auth,
     billing,
     conversations,
@@ -198,6 +199,7 @@ for _router in (
     documents.router,
     ask.router,
     conversations.router,
+    assistant.router,
     intelligence.router,
     billing.router,
     privacy.router,

@@ -50,9 +50,9 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
 |---|---|---|---|---|
 | **A** | Auditoría, rama y línea base reproducible | **COMPLETADA** | `49b023c` | 2026-12-16 |
 | **B** | Seguridad empresarial y Zero Trust | **COMPLETADA** | `7d9c54b`, `a8b40c3` | 2026-12-16 |
-| **C** | Rediseño completo UX/UI (`es-CL`) | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
-| **D** | DocMind Assistant (agente verificable + costos) | En progreso | — | — |
-| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | Pendiente | — | — |
+| **C** | Rediseño completo UX/UI (`es-CL`) | **COMPLETADA** | `eee33df` | 2026-12-16 |
+| **D** | DocMind Assistant (agente verificable + costos) | **COMPLETADA** | Pendiente commit inmediato | 2026-12-16 |
+| **E** | Multimodalidad (voz STT/TTS, adjuntos, tiempo real) | En progreso | — | — |
 | **F** | Mejoras de módulos existentes y analítica real | Pendiente | — | — |
 | **G** | Operación empresarial, staging y rendimiento | Pendiente | — | — |
 | **H** | Comercialización, cumplimiento Chile y entrega | Pendiente | — | — |
@@ -146,3 +146,29 @@ Al inspeccionar el repositorio completo (`backend/`, `frontend/`, `alembic/`, `d
    - La suite Playwright E2E completa (`frontend/tests/e2e/*.spec.ts`) requiere levantar backend + worker + PostgreSQL/Qdrant (validación en CI o con Compose).
 8. **Evidencia verificable:**
    - Compilación, linting y typecheck verificados localmente tras el último cambio en `frontend/`.
+
+### Cierre Fase D — DocMind Assistant Verificable y Control de Costos IA
+1. **Archivos modificados / creados:**
+   - `backend/pyproject.toml` (`app.agent`), `backend/app/agent/__init__.py`, `backend/app/agent/cost.py`, `backend/app/agent/tools.py`, `backend/app/agent/orchestrator.py`.
+   - `backend/app/routers/assistant.py`, `backend/app/main.py`, `frontend/app/assistant/page.tsx`.
+   - `docs/AI_AGENT_ARCHITECTURE.md`, `backend/tests/test_docmind_assistant.py`, `backend/tests/test_tenant_isolation.py`, `docs/AUTHORIZATION_MATRIX.md` (101 rutas).
+2. **Funcionalidades implementadas:**
+   - 10 herramientas ejecutadas exclusivamente en backend ORM con aislamiento previo por `organization_id` y `project_id`: búsqueda documental, búsqueda híbrida de fragmentos, campos extraídos, comparación, agregación determinista de montos/IVA, extracción de fechas/plazos, entidades, resúmenes, estado de procesamiento y propuestas de acciones sensibles con `AgentPendingAction`.
+   - Orquestador antialucinaciones con verificación de citas contra IDs reales del backend, abstención natural en español (*"No encuentro información suficiente..."*), detección de contradicciones, mitigación de *prompt injection*, redacción de secretos y persistencia cifrada AES-GCM por turno.
+   - Streaming SSE (`POST /api/v1/assistant/chat/stream`), confirmación humana (`POST /api/v1/assistant/confirm/{action_id}`) y contabilidad de costos por modelo/operación (`GET /api/v1/assistant/usage`) con límite mensual `AI_MONTHLY_BUDGET_USD` (`402 AI_BUDGET_EXCEEDED`).
+3. **Problemas encontrados:**
+   - `authorization_matrix.py` exigió llamadas `membership(...)` explícitas en cada endpoint de `routers/assistant.py`.
+   - `worker._enqueue_index` y `dispatch_webhooks.delay` intentaban conectar a Redis durante la prueba local; se inyectó indexación síncrona en memoria en el fixture `qdrant_env`.
+   - Columnas reales de `ExtractionField` son `page_number` y `source_text`, y `retrieve()` devuelve directamente `list[dict]`.
+4. **Pruebas ejecutadas:**
+   - `python backend/scripts/authorization_matrix.py`, `ruff check .`, `mypy app`, `bandit -r app -ll -q`, `pytest tests/test_docmind_assistant.py tests/test_tenant_isolation.py -q`, `frontend` `lint`/`typecheck`/`build`.
+5. **Resultados observados:**
+   - `authorization_matrix`: 101 rutas verificadas.
+   - `ruff`, `mypy` (88 archivos), `bandit`: 0 errores/hallazgos.
+   - `pytest`: **18 passed, 0 failed** (incluyendo streaming SSE, confirmación humana, abstención, agregación de montos, presupuesto IA y aislamiento entre tenants).
+6. **Errores corregidos:**
+   - Añadido `membership(...)` directo en `assistant_chat` y `assistant_chat_stream`; tipado de `ExtractionField`, `ClaimVerdict.supported`, `redact_leaked_secrets` y `vector_index.get_store().delete_document`.
+7. **Riesgos pendientes:**
+   - Proveedores LLM externos reales (OpenAI/Anthropic/Gemini/Vertex) y Redis/Qdrant distribuidos quedan validados en pruebas locales con adaptadores `mock` y `QdrantClient(":memory:")`.
+8. **Evidencia verificable:**
+   - Todas las comprobaciones ejecutadas después del último cambio en `backend/` y `frontend/`.

@@ -45,6 +45,9 @@ BODIES: dict[tuple[str, str], Any] = {
         "topic": "audit",
     },
     ("POST", "/api/v1/ask"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/assistant/chat"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/assistant/confirm/{action_id}"): {"approved": True},
     ("POST", "/api/v1/conversations"): {"project_id": None},
     ("POST", "/api/v1/conversations/{conversation_id}/ask"): {"question": "outsider attempt to read"},
     ("PATCH", "/api/v1/billing/subscription"): {"plan": "STARTER"},
@@ -110,6 +113,7 @@ class World:
             # Same for conversations: membership, then ownership, are checked before anything else.
             "conversation_id": str(uuid.uuid4()),
             "memory_id": str(uuid.uuid4()),
+            "action_id": str(uuid.uuid4()),
         }
         self.secrets = [
             self.document, "victim-secret-contract", self.schema, "victim-schema", self.webhook,
