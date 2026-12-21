@@ -2,3 +2,6 @@ node_modules/
 .next/
 tsconfig.tsbuildinfo
 npm-debug.log*
+# Local secrets: never in the build context. Public build-time values go in as build args.
+.env
+.env.*

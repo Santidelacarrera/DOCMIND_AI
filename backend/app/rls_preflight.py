@@ -6,10 +6,11 @@ Usage, from backend/ with the two connection strings the API and worker will use
     DATABASE_SYSTEM_URL=postgresql+psycopg://docmind_system:...@host/db \\
     python -m app.rls_preflight
 
-It changes nothing: it only reads catalogs and counts rows. Exit code 0 when every check passes.
+It changes nothing: it only reads catalogs and checks whether rows exist. Exit code 0 when every check passes.
 """
 
 import os
+import re
 import sys
 from dataclasses import dataclass
 
@@ -39,22 +40,37 @@ class Check:
     warning: bool = False
 
 
-_CONTEXT_MARKERS = ("app.org_id", "app.user_id")
+# A column compared with the organization or user the request set, as rls.py writes it and as
+# pg_policies prints it back: "organization_id = (NULLIF(current_setting('app.org_id'::text, true), ...".
+_FILTERS_BY_CONTEXT = re.compile(
+    r"\b(organization_id|user_id|actor_id|id)\s*=\s*\(*\s*nullif\s*\(\s*current_setting\s*\(\s*'app\.(org_id|user_id)'"
+)
+# "... OR true", "... OR (1 = 1)": any branch that is always true opens the whole table.
+_ALWAYS_TRUE_BRANCH = re.compile(r"\bor\s*\(*\s*(true|1\s*=\s*1)\s*\)*\s*(\)|$)")
 
 
 def _policy_problem(table: str, expression: str | None) -> str | None:
-    """Why one policy expression would not restrict rows to the context's organization (None if fine)."""
+    """Why one policy expression would not restrict rows to the context's organization (None if fine).
+
+    A heuristic over the text PostgreSQL prints for the policy, not a proof: it fails a policy that is
+    always true, has an always-true OR branch, or never compares a column with app.org_id/app.user_id
+    (or, for a child table, never goes through its parent). A policy that compares correctly but adds
+    another loose OR branch still needs a reviewer's eye.
+    """
     if expression is None:
         return None
-    compact = expression.replace(" ", "").strip("()").lower()
-    if compact in ("true", "1=1"):
-        return f"{table}: permissive policy ({expression})"
-    if any(marker in expression for marker in _CONTEXT_MARKERS):
+    lowered = expression.lower()
+    compact = lowered.replace(" ", "").strip("()")
+    if compact in ("true", "1=1") or _ALWAYS_TRUE_BRANCH.search(lowered):
+        return f"{table}: permissive policy ({expression[:120]})"
+    if _FILTERS_BY_CONTEXT.search(lowered):
         return None
-    parent = rls.CHILD_TABLES.get(table, (None, None))[1]
-    if parent and f"from {parent} " in expression.lower():
+    fk, parent = rls.CHILD_TABLES.get(table, (None, None))
+    if parent and re.search(
+        rf"exists\s*\(\s*select\s+1\s+from\s+{parent}\s+p\s+where\s+\(*\s*p\.id\s*=\s*{table}\.{fk}\b", lowered
+    ):
         return None  # child tables are visible only through their (filtered) parent
-    return f"{table}: policy does not use the organization context ({expression[:120]})"
+    return f"{table}: policy does not compare a column with the organization context ({expression[:120]})"
 
 
 def _app_checks(session: Session) -> list[Check]:
@@ -92,20 +108,20 @@ def _app_checks(session: Session) -> list[Check]:
     return out
 
 
-def _row_counts(session: Session) -> dict[str, int]:
-    # Table names come from the constants above, never from input.
+def _rows_present(session: Session) -> dict[str, bool]:
+    # EXISTS stops at the first row instead of counting the table. Names come from the constants above.
     return {
-        table: int(session.scalar(text(f"SELECT count(*) FROM {table}")) or 0)  # nosec B608
+        table: bool(session.scalar(text(f"SELECT EXISTS (SELECT 1 FROM {table})")))  # nosec B608
         for table in PROTECTED_TABLES
     }
 
 
-def _visibility_check(app_counts: dict[str, int], system_counts: dict[str, int] | None) -> Check:
+def _visibility_check(app_rows: dict[str, bool], system_rows: dict[str, bool] | None) -> Check:
     """Without an organization in context the application must see no tenant row at all."""
-    leaking = sorted(f"{t} ({n})" for t, n in app_counts.items() if n)
+    leaking = sorted(t for t, present in app_rows.items() if present)
     if leaking:
         return Check("no_rows_visible_without_context", False, "visible: " + ", ".join(leaking))
-    if system_counts is not None and not any(system_counts.values()):
+    if system_rows is not None and not any(system_rows.values()):
         return Check("no_rows_visible_without_context", True,
                      "no data to verify: the tables are empty for the system role too", warning=True)
     return Check("no_rows_visible_without_context", True)
@@ -123,31 +139,31 @@ def _system_checks(session: Session) -> list[Check]:
 def run_checks(app_url: str, system_url: str | None) -> list[Check]:
     """Read-only checks for the application and maintenance connections."""
     results: list[Check] = []
-    app_counts: dict[str, int] | None = None
+    app_rows: dict[str, bool] | None = None
     engine = create_engine(app_url)
     try:
         with Session(engine) as session:
             results += _app_checks(session)
             if results[0].ok:
-                app_counts = _row_counts(session)
+                app_rows = _rows_present(session)
             session.rollback()
     finally:
         engine.dispose()
     if not system_url:
         results.append(Check("system_url_is_set", False, "DATABASE_SYSTEM_URL is required with RLS_ENFORCED"))
         return results
-    system_counts: dict[str, int] | None = None
+    system_rows: dict[str, bool] | None = None
     system = create_engine(system_url)
     try:
         with Session(system) as session:
             results += _system_checks(session)
             if results[-1].ok:
-                system_counts = _row_counts(session)
+                system_rows = _rows_present(session)
             session.rollback()
     finally:
         system.dispose()
-    if app_counts is not None:
-        results.append(_visibility_check(app_counts, system_counts))
+    if app_rows is not None:
+        results.append(_visibility_check(app_rows, system_rows))
     return results
 
 

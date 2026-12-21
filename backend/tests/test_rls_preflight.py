@@ -39,12 +39,32 @@ def test_a_permissive_or_context_free_policy_is_reported() -> None:
     assert rls_preflight._policy_problem("document_pages", None) is None
 
 
+ORG = "(NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid"
+USER = "(NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid"
+
+
+def test_a_policy_must_compare_a_column_with_the_context_not_just_mention_it() -> None:
+    assert rls_preflight._policy_problem("documents", "(current_setting('app.org_id'::text, true) IS NOT NULL)")
+    assert rls_preflight._policy_problem("documents", f"((organization_id = {ORG}) OR true)")
+    assert rls_preflight._policy_problem("documents", f"((organization_id = {ORG}) OR (1 = 1))")
+    # The policies rls.py actually writes, as pg_policies prints them back.
+    audit_check = f"((organization_id = {ORG}) OR ((organization_id IS NULL) AND (actor_id = {USER})))"
+    assert rls_preflight._policy_problem("audit_logs", audit_check) is None
+    assert rls_preflight._policy_problem("organization_members", f"(user_id = {USER})") is None
+    assert rls_preflight._policy_problem("organizations", f"(id = {ORG})") is None
+    # PostgreSQL prints subqueries over several lines.
+    printed = "(EXISTS ( SELECT 1\n   FROM documents p\n  WHERE (p.id = document_pages.document_id)))"
+    assert rls_preflight._policy_problem("document_pages", printed) is None
+    wrong_parent = "(EXISTS ( SELECT 1 FROM projects p WHERE (p.id = document_pages.document_id)))"
+    assert rls_preflight._policy_problem("document_pages", wrong_parent)
+
+
 def test_rows_visible_without_context_fail_and_empty_tables_only_warn() -> None:
-    leak = rls_preflight._visibility_check({"documents": 3, "projects": 0}, {"documents": 3, "projects": 1})
-    assert not leak.ok and "documents (3)" in leak.detail
-    empty = rls_preflight._visibility_check({"documents": 0}, {"documents": 0})
+    leak = rls_preflight._visibility_check({"documents": True, "projects": False}, {"documents": True, "projects": True})
+    assert not leak.ok and leak.detail == "visible: documents"
+    empty = rls_preflight._visibility_check({"documents": False}, {"documents": False})
     assert empty.ok and empty.warning
-    proven = rls_preflight._visibility_check({"documents": 0}, {"documents": 5})
+    proven = rls_preflight._visibility_check({"documents": False}, {"documents": True})
     assert proven.ok and not proven.warning
 
 
