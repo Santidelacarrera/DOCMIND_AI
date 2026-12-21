@@ -167,6 +167,53 @@ def test_windowed_extraction_reports_its_number_of_calls() -> None:
     assert result["usage"]["llm_calls"] == provider.calls >= 2
 
 
+def test_windowed_extraction_can_be_limited_to_some_pages() -> None:
+    pages = ["a" * 600, "b" * 600, "c" * 600, "d" * 600]
+    every = Scripted((VALID, 10, 1))
+    processing.extract_pages_windowed(every, pages, {}, max_chars=700)
+    only_last = Scripted((VALID, 10, 1))
+    result = processing.extract_pages_windowed(only_last, pages, {}, max_chars=700, only_pages={4})
+    assert only_last.calls == result["usage"]["llm_calls"] < every.calls
+    nowhere = Scripted((VALID, 10, 1))
+    processing.extract_pages_windowed(nowhere, pages, {}, max_chars=700, only_pages={99})
+    assert nowhere.calls == every.calls  # no window holds that page: read them all
+
+
+def test_repair_pages_point_at_the_values_to_fix_or_at_the_whole_document() -> None:
+    pages = ["Invoice Number: INV-1", "Total Due: 100", "RUT: 11.111.111-K"]
+    issue = {"rule": "cl_rut", "field": "rut", "message": "bad"}
+    assert worker._repair_pages([issue], {"rut": "11.111.111-K"}, pages) == {3}
+    assert worker._repair_pages([issue], {"rut": None}, pages) is None  # missing: could be anywhere
+    assert worker._repair_pages([issue], {"rut": "not in the text"}, pages) is None
+    assert worker._repair_pages([{"rule": "schema", "message": "object"}], {}, pages) is None
+
+
+def test_a_repair_on_a_long_document_only_re_reads_the_page_of_the_bad_value(client, register, paid, monkeypatch) -> None:
+    acct = register()
+    client.post(
+        f"/api/v1/schemas?organization_id={acct.org}&name=invoice",
+        json={"type": "object", "properties": {"invoice_number": {"type": "string", "pattern": "^X"}}},
+        headers=acct.headers,
+    )
+    monkeypatch.setattr(settings(), "openai_max_input_chars", 120)
+    pages = [["Filler text for page one", "y" * 80], ["Filler text for page two", "z" * 80],
+             ["Invoice Number: INV-1", "Total Due: $100.00", "w" * 60]]
+    upload = acct.upload(acct.project(), digital_pdf(pages)).json()
+    asked: list[str] = []
+
+    class Recording(Scripted):
+        def extract(self, text: str, schema: dict[str, Any], prompt_instructions: str | None = None) -> dict[str, Any]:
+            asked.append("repair" if prompt_instructions and "failed validation" in prompt_instructions else "first")
+            return super().extract(text, schema, prompt_instructions)
+
+    provider = Recording((VALID, 10, 1))
+    monkeypatch.setattr(worker, "llm", lambda: provider)
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    assert _run(upload["document_id"]).requires_review
+    # The first pass reads every window; the repair only the window(s) holding page 3.
+    assert asked.count("first") >= 3 and 1 <= asked.count("repair") < asked.count("first")
+
+
 class FailsAfter:
     """Answers the first ``answered`` calls, then the provider fails with ``code``."""
 
