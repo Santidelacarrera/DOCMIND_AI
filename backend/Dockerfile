@@ -7,11 +7,10 @@ COPY --chown=appuser:appuser . .
 # qdrant: the vector index behind POST /api/v1/ask (inert unless QDRANT_URL is set).
 # embeddings: fastembed (ONNX) for EMBEDDING_PROVIDER=local, the staging/production default, and RERANK_MODEL.
 # Model files are not baked in: provision them once into EMBEDDING_CACHE_DIR (scripts/fetch_models.py,
-# docs/DEPLOYMENT.md). pip itself is upgraded first: the base image's pip has published advisories.
-# requirements-lock.txt pins every version and its hashes (the same ones CI tests); pip refuses any
-# file that does not match. The app itself goes in last, without pulling anything else.
-RUN pip install --no-cache-dir --upgrade "pip>=26.2" \
-    && pip install --no-cache-dir --require-hashes -r requirements-lock.txt \
+# docs/DEPLOYMENT.md). requirements-lock.txt pins every version and its hashes (the same ones CI
+# tests), pip itself included: the base image's pip has published advisories, so the lock replaces
+# it, and pip refuses any file that does not match. The app goes in last, without pulling anything.
+RUN pip install --no-cache-dir --require-hashes -r requirements-lock.txt \
     && pip install --no-cache-dir --no-deps --no-build-isolation .
 ENV EMBEDDING_CACHE_DIR=/opt/models
 RUN mkdir -p /opt/models && chown appuser:appuser /opt/models

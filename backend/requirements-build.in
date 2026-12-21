@@ -1,3 +1,5 @@
-# Build backend for "pip install --no-build-isolation .", pinned and hashed with the rest.
-# Keep in step with [build-system] requires in pyproject.toml.
+# Build tools pinned and hashed with the rest: pip itself (the base image's pip has published
+# advisories) and the setuptools backend for "pip install --no-build-isolation .".
+# Keep setuptools in step with [build-system] requires in pyproject.toml.
+pip>=26.2
 setuptools>=84.2.1

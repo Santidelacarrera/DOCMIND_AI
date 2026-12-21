@@ -20,10 +20,12 @@ ruff check . && mypy app && pytest --cov=app
 
 Two lock files pin every backend dependency, with the hashes pip checks before installing anything:
 
-- `requirements-lock.txt`: what the image installs (the `qdrant`, `vertex` and `embeddings` extras plus the `setuptools` build backend from `requirements-build.in`).
+- `requirements-lock.txt`: what the image installs (the `qdrant`, `vertex` and `embeddings` extras plus `pip` and the `setuptools` build backend from `requirements-build.in`).
 - `requirements-dev-lock.txt`: the same versions plus the `dev` extra, for CI and local work. CI installs both files at once, so pip fails if they ever disagree on a version.
 
-After changing `pyproject.toml` or `requirements-build.in`, regenerate both with the commands at the top of each file (`uv pip compile …`), the image lock first because the dev lock is constrained by it, and commit them together. Dependabot updates them weekly.
+Both are compiled with `--universal`: packages that only exist on some systems (`uvloop` on Linux and macOS, `colorama` on Windows) carry a platform marker, so the same commands work on Windows, macOS and Linux.
+
+After changing `pyproject.toml` or `requirements-build.in`, regenerate both with the commands at the top of each file (`uv pip compile …`), the image lock first because the dev lock is constrained by it, and commit them together. Dependabot updates them weekly but may not regenerate them in that order; if its PR leaves the two files with different versions, CI fails on the install step and the fix is to regenerate both by hand.
 
 The suite is hermetic (SQLite, in-memory Redis double, temporary local storage, no broker). Windows application-control policies can block the PostgreSQL driver; this does not affect the suite, and the Docker integration tests cover PostgreSQL.
 
