@@ -39,7 +39,9 @@ def test_no_metric_label_can_carry_tenant_document_or_user_identifiers() -> None
             labels.update(sample.labels.keys())
     labels.discard("le")  # histogram bucket boundary, not an identifier
     assert not (labels & FORBIDDEN_LABELS), labels & FORBIDDEN_LABELS
-    assert labels <= {"method", "route", "status", "outcome", "kind", "success"}, labels
+    # provider: the configured LLM provider name (docmind_llm_estimated_cost_total), a handful of
+    # fixed values. It only shows up once a test has recorded a paid run before this one.
+    assert labels <= {"method", "route", "status", "outcome", "kind", "success", "provider"}, labels
 
 
 def test_metrics_endpoint_is_open_when_no_token_is_configured(monkeypatch) -> None:
