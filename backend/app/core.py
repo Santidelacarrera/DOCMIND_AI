@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     schema_violation_policy: Literal["review", "reject"] = "review"
     # Extra LLM calls allowed when an answer is rejected as invalid (0 = fail immediately).
     llm_invalid_output_retries: int = 1
+    # Most a single document may spend on LLM calls, in USD (0 = no cap). Checked before each call
+    # with a projection from the text length and OPENAI_MAX_OUTPUT_TOKENS: the first extraction that
+    # would pass it fails with COST_BUDGET_EXCEEDED; a later re-ask that would pass it is skipped and
+    # the document goes to human review. Only applies when the provider's prices are configured.
+    max_cost_per_document_usd: float = Field(default=0.0, ge=0.0)
     # Approximate USD price per 1M tokens, used for the cost estimate stored on each run.
     # Pricing changes: set these from your provider's current price list.
     openai_input_price_per_1m: float = 0.15

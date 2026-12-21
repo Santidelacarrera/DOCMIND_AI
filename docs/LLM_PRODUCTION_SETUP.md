@@ -40,4 +40,6 @@ export GEMINI_OUTPUT_PRICE_PER_1M=0.60
 cd backend
 python scripts/vertex_check.py --yes
 ```
+Con Vertex los precios deben configurarse: si quedan en 0 el worker lo avisa en el log y registra cada documento con coste 0. Para limitar el gasto por documento, `MAX_COST_PER_DOCUMENT_USD` (0 = sin tope): una primera extracción que lo superaría falla con `COST_BUDGET_EXCEEDED` y una repetición que lo superaría se omite y el documento queda en revisión humana. Los tokens de todas las llamadas pagadas (incluidas respuestas rechazadas y reparaciones) se suman al run, también en los runs fallidos.
+
 El comando realiza exactamente dos llamadas pequeñas sobre textos ficticios (una de generación verificada con citas y una de extracción JSON sobre factura sintética), informando latencia en ms, tokens de prompt/completion, coste estimado en USD y número de afirmaciones verificadas.
