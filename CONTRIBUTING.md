@@ -13,7 +13,7 @@ Thanks for helping improve DocMind AI.
 
 ```bash
 # backend (from backend/)
-pip install -e '.[dev]'
+pip install -c requirements-lock.txt -e '.[dev]'   # same versions as CI
 ruff check . && mypy app && pytest --cov=app
 
 # frontend (from frontend/)
