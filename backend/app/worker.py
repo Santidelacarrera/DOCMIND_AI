@@ -474,11 +474,13 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     extraction_chars = len(format_pages_for_extraction(pages_text) or text)
     if not _within_budget(usage, extraction_chars):
         logger.warning("document over cost budget", extra={"job_id": str(claim.job_id)})
-        raise ProcessingError("COST_BUDGET_EXCEEDED", usage=usage)
+        raise ProcessingError("COST_BUDGET_EXCEEDED", usage={"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0})
     for attempt in range(1 + max(0, settings().llm_invalid_output_retries)):
         if attempt and not _within_budget(usage, extraction_chars):
+            # The previous answer was unusable and asking again would pass the cap: there is
+            # nothing to send to review, so the job fails with the budget as its reason.
             logger.warning("llm re-ask skipped: cost budget", extra={"job_id": str(claim.job_id)})
-            break
+            raise ProcessingError("COST_BUDGET_EXCEEDED", usage=_with_token_estimate(usage, text, result))
         result = extract_pages_windowed(llm(), pages_text, envelope, prompt_instructions=instructions)
         add_usage(usage, result.pop("usage", None) if isinstance(result, dict) else None)
         problems = check_envelope(result)
