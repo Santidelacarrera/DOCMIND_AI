@@ -19,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -36,9 +36,35 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
       # All dependencies, dev tools included; reads package-lock.json without installing anything.
+      # npm reports every severity but only fails from "high" up, the same bar as CI: frontend
+      # dev tools often carry low/moderate advisories with no fix yet. Read the full output.
+      # pip-audit has no severity data (OSV), so any known Python advisory fails the run.
       - run: npm audit --audit-level=high --package-lock-only
+
+  report:
+    # A failed scheduled run only emails whoever last edited this file, so keep one open issue
+    # with every failure instead. Only this job may write issues.
+    needs: [python, node]
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Auditoría semanal de dependencias: hay vulnerabilidades"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          body="La auditoría de dependencias falló en $RUN_URL. Revisa la salida de los jobs python y node."
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
