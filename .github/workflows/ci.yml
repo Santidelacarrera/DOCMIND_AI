@@ -30,6 +30,7 @@ jobs:
           cache-dependency-path: |
             backend/pyproject.toml
             backend/requirements-lock.txt
+            backend/requirements-dev-lock.txt
       - name: OCR and queue test dependencies
         # Tesseract/Poppler: scanned documents in the evaluation corpus. redis-server: the
         # real-broker job-queue tests (tests/test_celery_redis.py skip without it).
@@ -37,8 +38,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils redis-server
           sudo systemctl stop redis-server || true
-      # Exact versions from the lock file, so a new upstream release cannot turn CI red on its own.
-      - run: pip install -c requirements-lock.txt '.[dev]'
+      # Exact versions and hashes from the lock files, so a new upstream release cannot turn CI red
+      # on its own. Both files together: pip fails if the image's lock and the dev lock disagree.
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
       - run: ruff check .
       - run: mypy app
       - run: pytest --cov=app --cov-report=term-missing --cov-fail-under=75
@@ -90,13 +92,15 @@ jobs:
           cache-dependency-path: |
             backend/pyproject.toml
             backend/requirements-lock.txt
+            backend/requirements-dev-lock.txt
       - name: OCR and queue test dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils redis-server
           sudo systemctl stop redis-server || true
-      # Exact versions from the lock file, so a new upstream release cannot turn CI red on its own.
-      - run: pip install -c requirements-lock.txt '.[dev]'
+      # Exact versions and hashes from the lock files, so a new upstream release cannot turn CI red
+      # on its own. Both files together: pip fails if the image's lock and the dev lock disagree.
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
       - run: pytest -q --ignore=tests/test_docker_integration.py
 
   backend-postgres-rls:
@@ -126,13 +130,15 @@ jobs:
           cache-dependency-path: |
             backend/pyproject.toml
             backend/requirements-lock.txt
+            backend/requirements-dev-lock.txt
       - name: OCR and queue test dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils redis-server
           sudo systemctl stop redis-server || true
-      # Exact versions from the lock file, so a new upstream release cannot turn CI red on its own.
-      - run: pip install -c requirements-lock.txt '.[dev]'
+      # Exact versions and hashes from the lock files, so a new upstream release cannot turn CI red
+      # on its own. Both files together: pip fails if the image's lock and the dev lock disagree.
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
       - run: pytest -q --ignore=tests/test_docker_integration.py
 
   frontend:
