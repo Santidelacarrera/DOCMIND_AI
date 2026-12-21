@@ -59,13 +59,19 @@ Debe imprimir `[OK]` (o `[WARN]`) en todas las líneas y salir con código 0. `[
 |---|---|
 | `app_role_is_subject_to_policies` | `docmind_app` no es superusuario, no tiene `BYPASSRLS` y no es dueño de tablas |
 | `every_tenant_table_has_rls_and_a_policy` | Cada tabla con datos de clientes tiene RLS activado y su política |
-| `every_policy_filters_by_the_organization` | Ninguna política es permisiva (`USING (true)`): todas filtran por la organización o el usuario del contexto, o por la fila padre |
+| `every_policy_filters_by_the_organization` | Cada política compara una columna con la organización o el usuario del contexto (o pasa por la fila padre) y ninguna tiene una rama `OR true` / `OR 1 = 1`. Es una revisión del texto de la política, no una prueba: ver el párrafo de abajo |
 | `no_table_forces_rls` | Ninguna tabla usa `FORCE ROW LEVEL SECURITY` (ver abajo) |
 | `lookup_functions_exist` | Existen las funciones `docmind_api_key_org`, `docmind_invitation_org` y `docmind_job_org` |
 | `no_rows_visible_without_context` | Sin organización en contexto, `docmind_app` no ve ninguna fila de ninguna tabla protegida, mientras `docmind_system` sí ve datos |
 | `system_role_has_bypassrls_not_superuser` | `docmind_system` puede hacer tareas entre organizaciones sin ser superusuario |
 
 Si algo falla, no sigas: el texto después de `FAIL` dice qué falta.
+
+**Revisa las políticas a mano también.** El chequeo de políticas lee el texto que guarda PostgreSQL y no reconoce todas las formas de dejar una tabla abierta: una rama como `OR organization_id IS NOT NULL` u `OR 2 = 2` pasaría. Antes de activar, mira la salida de esta consulta (solo lectura) y confirma que cada fila compara `organization_id`, `user_id`, `actor_id` o `id` con `current_setting('app.org_id' …)` o `current_setting('app.user_id' …)`, o que pasa por su tabla padre con `EXISTS (SELECT 1 FROM <padre> p WHERE p.id = …)`, sin ninguna otra rama `OR`. Solo dos políticas tienen una rama `OR` a propósito: `organizations` en `USING` (las organizaciones de las que el usuario es miembro) y `audit_logs` en `WITH CHECK` (eventos sin organización del propio usuario); ambas comparan con `app.user_id`:
+
+```sql
+SELECT tablename, policyname, qual, with_check FROM pg_policies WHERE schemaname = 'public' ORDER BY tablename;
+```
 
 ## 4. Cambiar las variables en Railway
 
