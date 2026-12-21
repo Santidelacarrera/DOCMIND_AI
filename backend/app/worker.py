@@ -58,7 +58,7 @@ from app.processing import (
     price_configured,
     projected_cost,
 )
-from app.provenance import Evidence, evidence_for, evidence_issues, ocr_word_issues
+from app.provenance import Evidence, evidence_for, evidence_issues, locate, ocr_word_issues
 from app.storage import StorageAccessError, owned_key, storage
 from app.telemetry import configure_worker_tracing
 from app.validation import (
@@ -383,6 +383,24 @@ def merge_repair(
     return fields, confidence, issues, accepted
 
 
+def _repair_pages(issues: list[dict[str, Any]], fields: dict[str, Any], pages_text: list[str]) -> set[int] | None:
+    """Pages that hold the values a repair has to fix, or None to re-read the whole document.
+
+    A field that is missing, empty or not found in the text (or an issue about the whole object)
+    may be anywhere, so it needs every window.
+    """
+    pages: set[int] = set()
+    for issue in issues:
+        name = issue.get("field")
+        if not isinstance(name, str) or name not in fields:
+            return None
+        page = locate(fields[name], pages_text).page
+        if page is None:
+            return None
+        pages.add(page)
+    return pages or None
+
+
 def _within_budget(usage: dict[str, Any], text_chars: int) -> bool:
     """Would one more extraction of ``text_chars`` keep this document within its cost cap?"""
     budget = settings().max_cost_per_document_usd
@@ -548,7 +566,12 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
         ) + f"Previous extraction failed validation ({error_summary}). Fix only those issues from the document text; use null if absent."
         try:
             # Same windows as the first pass, so a long document's later pages are seen too.
-            repaired = extract_pages_windowed(llm(), pages_text, envelope, prompt_instructions=repair_note)
+            # Only the windows holding the values to fix, when they can be located: the rest of a
+            # long document was already read and would be paid for again for nothing.
+            repaired = extract_pages_windowed(
+                llm(), pages_text, envelope, prompt_instructions=repair_note,
+                only_pages=_repair_pages(repairable, fields, pages_text),
+            )
         except ProcessingError as exc:
             # The first pass is already paid for and usable: keep it for human review instead of
             # failing the job and paying for the whole document again on retry.

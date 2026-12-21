@@ -504,12 +504,15 @@ def extract_pages_windowed(
     prompt_instructions: str | None = None,
     *,
     max_chars: int | None = None,
+    only_pages: set[int] | None = None,
 ) -> dict[str, Any]:
     """Extract structured fields across all pages without silently truncating the tail of long docs.
 
     If the annotated document fits in ``max_chars``, performs a single LLM call. Otherwise splits
     pages into overlapping windows (1-page overlap) and merges fields preferring non-null values
-    with the highest confidence.
+    with the highest confidence. ``only_pages`` (1-based) limits a windowed run to the windows that
+    contain at least one of those pages, so a targeted re-ask does not pay for the whole document;
+    if no window contains them, every window is used.
     """
     budget = max_chars if max_chars is not None else settings().openai_max_input_chars
     raw_joined = "\n".join(pages_text)
@@ -538,6 +541,10 @@ def extract_pages_windowed(
         windows.append((start + 1, window_pages))
         if idx < len(pages_text) and len(window_pages) > 1:
             idx -= 1  # 1-page overlap so boundary tables/clauses aren't split
+    if only_pages:
+        chosen = [(start, w_pages) for start, w_pages in windows
+                  if any(start <= page < start + len(w_pages) for page in only_pages)]
+        windows = chosen or windows
 
     merged_fields: dict[str, Any] = {}
     merged_conf: dict[str, float] = {}
