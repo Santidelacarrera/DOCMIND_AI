@@ -1,8 +1,8 @@
 version: 2
 updates:
   # One weekly PR per ecosystem instead of one per package: they no longer race each other to
-  # main, and requirements-lock.txt moves together with pyproject.toml. Security fixes still
-  # arrive on their own as soon as they are published.
+  # main, and the two hashed lock files move together with pyproject.toml (CI fails if they
+  # disagree). Security fixes still arrive on their own as soon as they are published.
   - package-ecosystem: pip
     directory: /backend
     schedule: { interval: weekly }

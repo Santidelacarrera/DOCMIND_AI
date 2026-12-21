@@ -13,11 +13,17 @@ The API and worker mount `./backend` and reload on change. `NEXT_PUBLIC_API_URL`
 
 ```bash
 cd backend
-pip install -c requirements-lock.txt -e '.[dev]'   # same versions as CI
+pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt   # same versions and hashes as CI
+pip install --no-deps --no-build-isolation -e .
 ruff check . && mypy app && pytest --cov=app
 ```
 
-`requirements-lock.txt` pins every backend dependency to the versions CI and the image install. After changing `pyproject.toml`, regenerate it with the command at the top of the file (`uv pip compile …`) and commit both together; Dependabot updates it weekly.
+Two lock files pin every backend dependency, with the hashes pip checks before installing anything:
+
+- `requirements-lock.txt`: what the image installs (the `qdrant`, `vertex` and `embeddings` extras plus the `setuptools` build backend from `requirements-build.in`).
+- `requirements-dev-lock.txt`: the same versions plus the `dev` extra, for CI and local work. CI installs both files at once, so pip fails if they ever disagree on a version.
+
+After changing `pyproject.toml` or `requirements-build.in`, regenerate both with the commands at the top of each file (`uv pip compile …`), the image lock first because the dev lock is constrained by it, and commit them together. Dependabot updates them weekly.
 
 The suite is hermetic (SQLite, in-memory Redis double, temporary local storage, no broker). Windows application-control policies can block the PostgreSQL driver; this does not affect the suite, and the Docker integration tests cover PostgreSQL.
 
