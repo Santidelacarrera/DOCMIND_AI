@@ -228,6 +228,10 @@ class ProcessingJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # LLM usage already paid for by earlier attempts of this job (llm_calls, prompt_tokens,
+    # completion_tokens, estimated). A retry starts from it, so the per-document cost cap and the
+    # final run's tokens and cost include what the failed attempts were billed.
+    spent_usage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class ProcessingStep(Base):
