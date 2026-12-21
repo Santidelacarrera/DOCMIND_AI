@@ -125,3 +125,20 @@ def test_the_repair_reads_every_page_window(client, register, paid, monkeypatch)
     assert any("[Page 2]" in text for text in repair_texts)
     _, values = _run(upload["document_id"])
     assert values["invoice_number"] == "INV-1"
+
+
+def test_a_repair_failing_partway_still_counts_the_windows_it_paid_for(client, register, paid, monkeypatch) -> None:
+    acct = register()
+    _schema(client, acct)
+    monkeypatch.setattr(settings(), "openai_max_input_chars", 60)
+    first = {"fields": {"invoice_number": "X-1"}, "confidence": {"invoice_number": 0.9}}
+    # Two windows for the first pass, then the repair's first window answers and its second fails.
+    provider = Scripted(first, first, first, ProcessingError("LLM_UNAVAILABLE", retryable=True))
+    monkeypatch.setattr(worker, "llm", lambda: provider)
+    pages = [["Invoice Number: INV-1 on the first page of the file"], ["Totals and notes on the second page"]]
+    upload = acct.upload(acct.project(), digital_pdf(pages)).json()
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    run, values = _run(upload["document_id"])
+    assert len(provider.texts) == 4 and run.error is None and run.requires_review
+    assert (run.prompt_tokens, run.completion_tokens) == (30, 6)  # three answered calls of 10 + 2
+    assert values["invoice_number"] == "X-1"

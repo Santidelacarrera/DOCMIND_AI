@@ -553,6 +553,8 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
             # The first pass is already paid for and usable: keep it for human review instead of
             # failing the job and paying for the whole document again on retry.
             logger.warning("llm repair failed; keeping the first pass", extra={"job_id": str(claim.job_id), "code": exc.code})
+            if exc.usage:
+                add_usage(usage, exc.usage)  # windows answered before the failure were paid for
             repaired = None
         if isinstance(repaired, dict):
             # The re-ask is paid whether or not its answer is usable.

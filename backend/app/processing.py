@@ -544,9 +544,19 @@ def extract_pages_windowed(
     total_prompt = 0
     total_completion = 0
     any_estimated = False
+    calls = 0
     for start_page, w_pages in windows:
         w_text = format_pages_for_extraction(w_pages, start_page=start_page)
-        res = provider.extract(w_text, schema, prompt_instructions=prompt_instructions)
+        try:
+            res = provider.extract(w_text, schema, prompt_instructions=prompt_instructions)
+        except ProcessingError as exc:
+            # Windows already answered were billed: hand their usage to the caller with the error.
+            if calls:
+                paid = {"prompt_tokens": total_prompt, "completion_tokens": total_completion,
+                        "estimated": any_estimated, "llm_calls": calls}
+                exc.usage = add_usage(paid, exc.usage) if exc.usage else paid
+            raise
+        calls += 1
         usage = res.get("usage") or {}
         total_prompt += int(usage.get("prompt_tokens") or 0)
         total_completion += int(usage.get("completion_tokens") or 0)
