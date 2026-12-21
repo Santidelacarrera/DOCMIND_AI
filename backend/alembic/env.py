@@ -1,4 +1,3 @@
-import os
 from logging.config import fileConfig
 
 import app.models  # noqa: F401 -- registers metadata
@@ -10,9 +9,10 @@ config = context.config
 if config.config_file_name and config.get_section("formatters"):
     fileConfig(config.config_file_name)
 # Migrations run as the table owner. With RLS_ENFORCED, DATABASE_URL is docmind_app, which may not
-# change the schema: set MIGRATION_DATABASE_URL to the owner's connection for the release step.
+# change the schema: set MIGRATION_DATABASE_URL (environment or .env) to the owner's connection for
+# the release step only.
 config.set_main_option(
-    "sqlalchemy.url", os.environ.get("MIGRATION_DATABASE_URL") or settings().effective_database_url
+    "sqlalchemy.url", settings().migration_database_url or settings().effective_database_url
 )
 target_metadata = Base.metadata
 
