@@ -9,8 +9,10 @@ updates:
     open-pull-requests-limit: 5
     # Versions another dependency still rules out; each PR would only fail CI. Remove a rule once
     # the named package accepts the new version (check its requirements, then regenerate the locks).
+    # These rules also stop Dependabot's security PRs for these packages: their advisories are
+    # caught by pip-audit / npm audit in CI and the weekly security-audit workflow, and fixed by hand.
     ignore:
-      - dependency-name: python-dateutil  # celery 5.7 requires ==2.9.0.post0
+      - dependency-name: python-dateutil  # celery 5.7 pins ==2.9.0.post0, so 3.x is out too
         versions: [">=3"]
       - dependency-name: tokenizers  # fastembed 0.10 requires <1.0
         versions: [">=1.0"]
@@ -26,7 +28,7 @@ updates:
     open-pull-requests-limit: 5
     ignore:
       # typescript-eslint (through eslint-config-next) does not support TypeScript 7 yet; remove
-      # once it does.
+      # once it does. Security advisories: see the note on the pip rules above.
       - dependency-name: typescript
         versions: [">=7"]
     groups:
