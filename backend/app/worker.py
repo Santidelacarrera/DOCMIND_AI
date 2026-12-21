@@ -521,24 +521,35 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
         json_schema = schema_version.json_schema if schema_version else None
         instructions = schema_version.prompt_instructions if schema_version else None
         schema_version_id = schema_version.id if schema_version else None
+        # Earlier attempts of this job that failed after paying for LLM calls.
+        spent_before = dict(job.spent_usage or {})
 
     log.start("llm_extraction")
     result: dict[str, Any] = {}
     problems: list[str] = ["no attempt made"]
     envelope = extraction_envelope(json_schema)
-    # Every paid call is counted here, including answers that are rejected and re-asked.
-    usage: dict[str, Any] = {}
+    # Every paid call is counted here, including answers that are rejected and re-asked and the
+    # calls of earlier attempts of this job that failed on the way (spent_before).
+    usage: dict[str, Any] = spent_before
     extraction_chars = len(format_pages_for_extraction(pages_text) or text)
     if not _within_budget(usage, extraction_chars):
         logger.warning("document over cost budget", extra={"job_id": str(claim.job_id)})
-        raise ProcessingError("COST_BUDGET_EXCEEDED", usage={"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0})
+        raise ProcessingError(
+            "COST_BUDGET_EXCEEDED", usage={"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0, **usage}
+        )
     for attempt in range(1 + max(0, settings().llm_invalid_output_retries)):
         if attempt and not _within_budget(usage, extraction_chars):
             # The previous answer was unusable and asking again would pass the cap: there is
             # nothing to send to review, so the job fails with the budget as its reason.
             logger.warning("llm re-ask skipped: cost budget", extra={"job_id": str(claim.job_id)})
             raise ProcessingError("COST_BUDGET_EXCEEDED", usage=_with_token_estimate(usage, text, result))
-        result = extract_pages_windowed(llm(), pages_text, envelope, prompt_instructions=instructions)
+        try:
+            result = extract_pages_windowed(llm(), pages_text, envelope, prompt_instructions=instructions)
+        except ProcessingError as exc:
+            # The provider failed part-way: keep what this job has paid so far on the error, so a
+            # retry starts from it and a final failure records it.
+            exc.usage = add_usage(dict(usage), exc.usage) if exc.usage else (dict(usage) or None)
+            raise
         add_usage(usage, result.pop("usage", None) if isinstance(result, dict) else None)
         problems = check_envelope(result)
         if not problems:
@@ -735,6 +746,10 @@ def _commit_failure(claim: _Claim, error: ProcessingError, log: _StepLog) -> str
         assert job is not None
         retry = error.retryable and job.retry_count < MAX_RETRIES
         _persist_steps(db, job.id, log, error.code)
+        if error.usage:
+            # Cumulative for this job (the attempt started from spent_usage), never reset by a
+            # failure that happened before any LLM call.
+            job.spent_usage = dict(error.usage)
         if retry:
             job.status = JobStatus.queued
             job.retry_count += 1
@@ -746,10 +761,11 @@ def _commit_failure(claim: _Claim, error: ProcessingError, log: _StepLog) -> str
         job.failure_code = error.code
         job.failure_message = _failure_message(error.code)
         job.completed_at = utcnow()
-        if error.code in ("LLM_SCHEMA_INVALID", "COST_BUDGET_EXCEEDED"):
-            # The tokens of a rejected answer were still paid for: keep them on the failed run.
+        spent = job.spent_usage or {}
+        if error.code in ("LLM_SCHEMA_INVALID", "COST_BUDGET_EXCEEDED") or int(spent.get("llm_calls") or 0) > 0:
+            # Tokens of rejected answers, of windows answered before the provider failed, and of
+            # earlier attempts were all paid for: keep them on the failed run.
             provider = settings().llm_provider
-            spent = error.usage or {}
             prompt_tokens = spent.get("prompt_tokens")
             completion_tokens = spent.get("completion_tokens")
             cost = (

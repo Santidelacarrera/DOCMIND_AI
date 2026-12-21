@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 import pytest
+from celery.exceptions import Retry
 from sqlalchemy import select
 
 from app import processing, worker
@@ -15,7 +16,13 @@ from app.core import settings
 from app.db import SessionLocal
 from app.evaluation.pdfgen import digital_pdf
 from app.models import ExtractionRun, ProcessingJob
-from app.processing import add_usage, estimate_cost, price_configured, projected_cost
+from app.processing import (
+    ProcessingError,
+    add_usage,
+    estimate_cost,
+    price_configured,
+    projected_cost,
+)
 
 INVALID = {"fields": None, "confidence": None}
 VALID = {"fields": {"invoice_number": "INV-1"}, "confidence": {"invoice_number": 0.95}}
@@ -205,3 +212,83 @@ def test_a_repair_on_a_long_document_only_re_reads_the_page_of_the_bad_value(cli
     assert _run(upload["document_id"]).requires_review
     # The first pass reads every window; the repair only the window(s) holding page 3.
     assert asked.count("first") >= 3 and 1 <= asked.count("repair") < asked.count("first")
+
+
+class FailsAfter:
+    """Answers the first ``answered`` calls, then the provider fails with ``code``."""
+
+    def __init__(self, answered: int, code: str, retryable: bool) -> None:
+        self.answered, self.code, self.retryable, self.calls = answered, code, retryable, 0
+
+    def extract(self, text: str, schema: dict[str, Any], prompt_instructions: str | None = None) -> dict[str, Any]:
+        self.calls += 1
+        if self.calls > self.answered:
+            raise ProcessingError(self.code, retryable=self.retryable)
+        return {**VALID, "usage": {"prompt_tokens": 100, "completion_tokens": 10, "estimated": False}}
+
+
+def _upload_long(acct: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    # Three pages and a small window: the document is extracted in several paid calls.
+    monkeypatch.setattr(settings(), "openai_max_input_chars", 120)
+    pages = [[f"Invoice Number: INV-1 page {n}", "Total Due: $100.00", "x" * 60] for n in range(3)]
+    return acct.upload(acct.project(), digital_pdf(pages)).json()
+
+
+def _job(job_id: str) -> ProcessingJob:
+    with SessionLocal() as db:
+        job = db.get(ProcessingJob, uuid.UUID(job_id))
+        assert job is not None
+        db.expunge(job)
+        return job
+
+
+def test_windows_paid_before_a_provider_failure_carry_into_the_retry(client, register, paid, monkeypatch) -> None:
+    upload = _upload_long(register(), monkeypatch)
+    monkeypatch.setattr(worker, "llm", lambda: FailsAfter(1, "LLM_UNAVAILABLE", retryable=True))
+    with pytest.raises((Retry, ProcessingError)):
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    spent = _job(upload["job_id"]).spent_usage
+    assert spent is not None and spent["llm_calls"] == 1 and spent["prompt_tokens"] == 100
+    provider = Scripted((VALID, 50, 5))
+    monkeypatch.setattr(worker, "llm", lambda: provider)
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    run = _run(upload["document_id"])
+    # The retry's own calls plus the window the failed attempt already paid for.
+    assert run.prompt_tokens == 100 + 50 * provider.calls
+    assert run.completion_tokens == 10 + 5 * provider.calls
+
+
+def test_a_provider_failure_mid_document_records_what_was_paid(client, register, paid, monkeypatch) -> None:
+    upload = _upload_long(register(), monkeypatch)
+    monkeypatch.setattr(worker, "llm", lambda: FailsAfter(1, "LLM_REQUEST_FAILED", retryable=False))
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    run = _run(upload["document_id"])
+    assert run.error == "LLM_REQUEST_FAILED"
+    assert (run.prompt_tokens, run.completion_tokens) == (100, 10)
+    assert run.estimated_cost == pytest.approx(estimate_cost(100, 10))
+
+
+def test_the_cap_counts_what_earlier_attempts_paid(client, register, paid, monkeypatch) -> None:
+    upload = _upload_long(register(), monkeypatch)
+    monkeypatch.setattr(worker, "llm", lambda: FailsAfter(1, "LLM_UNAVAILABLE", retryable=True))
+    with pytest.raises((Retry, ProcessingError)):
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    # A cap the retry alone would fit in, but not together with what was already paid.
+    already = estimate_cost(100, 10) or 0.0
+    monkeypatch.setattr(worker, "projected_cost", lambda chars: 0.001)
+    monkeypatch.setattr(settings(), "max_cost_per_document_usd", 0.001 + already / 2)
+    provider = Scripted((VALID, 50, 5))
+    monkeypatch.setattr(worker, "llm", lambda: provider)
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    run = _run(upload["document_id"])
+    assert provider.calls == 0 and run.error == "COST_BUDGET_EXCEEDED"
+    assert (run.prompt_tokens, run.completion_tokens) == (100, 10)
+
+
+def test_a_failure_before_any_call_records_no_run(client, register, paid, monkeypatch) -> None:
+    upload = _upload_long(register(), monkeypatch)
+    monkeypatch.setattr(worker, "llm", lambda: FailsAfter(0, "LLM_REQUEST_FAILED", retryable=False))
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    with SessionLocal() as db:
+        assert db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == uuid.UUID(upload["document_id"]))) is None
+    assert _job(upload["job_id"]).spent_usage is None

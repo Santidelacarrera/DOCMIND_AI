@@ -1,0 +1,44 @@
+name: Security audit
+
+# CI audits dependencies only when code changes. This run catches advisories published in between,
+# including for versions dependabot.yml tells Dependabot to ignore, and covers frontend dev tools
+# (TypeScript, eslint) that CI's npm audit leaves out with --omit=dev.
+on:
+  schedule:
+    - cron: "0 9 * * 1"  # Mondays 09:00 UTC
+  workflow_dispatch:
+  # Also when this file changes, so a pull request shows that the audit itself works.
+  pull_request:
+    paths: [.github/workflows/security-audit.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-lock.txt
+            backend/requirements-dev-lock.txt
+      # Same hashed install as CI, which also brings the pinned pip-audit.
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt
+      # Audit the lock files themselves, so packages only installed on other platforms count too.
+      - run: pip-audit --require-hashes --disable-pip -r requirements-lock.txt -r requirements-dev-lock.txt
+
+  node:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      # All dependencies, dev tools included; reads package-lock.json without installing anything.
+      - run: npm audit --audit-level=high --package-lock-only
