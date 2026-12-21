@@ -58,6 +58,7 @@ from app.processing import (
     price_configured,
     projected_cost,
 )
+from app.processing import extraction_chars as chars_to_send
 from app.provenance import Evidence, evidence_for, evidence_issues, locate, ocr_word_issues
 from app.storage import StorageAccessError, owned_key, storage
 from app.telemetry import configure_worker_tracing
@@ -568,7 +569,10 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     known = {name: score for name, score in confidence_by_field.items() if score is not None}
     issues = validate_fields(json_schema, fields, known)
     repairable = [i for i in issues if i["rule"] in ("schema", "cl_rut")]
-    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, extraction_chars):
+    repair_pages = _repair_pages(repairable, fields, pages_text) if repairable else None
+    # Project the repair on the windows it will really send, not on the whole document.
+    repair_chars = chars_to_send(pages_text, repair_pages)
+    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, repair_chars):
         logger.warning("llm repair skipped: cost budget", extra={"job_id": str(claim.job_id)})
     elif repairable and settings().llm_provider != "mock":
         error_summary = "; ".join(f"{i.get('field') or 'object'}: {i['message']}" for i in repairable[:6])
@@ -581,7 +585,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
             # long document was already read and would be paid for again for nothing.
             repaired = extract_pages_windowed(
                 llm(), pages_text, envelope, prompt_instructions=repair_note,
-                only_pages=_repair_pages(repairable, fields, pages_text),
+                only_pages=repair_pages,
             )
         except ProcessingError as exc:
             # The first pass is already paid for and usable: keep it for human review instead of

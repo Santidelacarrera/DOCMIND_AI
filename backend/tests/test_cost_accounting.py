@@ -292,3 +292,33 @@ def test_a_failure_before_any_call_records_no_run(client, register, paid, monkey
     with SessionLocal() as db:
         assert db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == uuid.UUID(upload["document_id"]))) is None
     assert _job(upload["job_id"]).spent_usage is None
+
+
+def test_the_chars_a_targeted_re_ask_sends_are_fewer_than_the_whole_document() -> None:
+    pages = ["a" * 600, "b" * 600, "c" * 600, "d" * 600]
+    whole = processing.extraction_chars(pages, max_chars=700)
+    last = processing.extraction_chars(pages, {4}, max_chars=700)
+    assert 0 < last < whole
+    assert processing.extraction_chars(pages, {99}, max_chars=700) == whole  # nothing matches: all
+    one_page = len(processing.format_pages_for_extraction(["short"]))
+    assert processing.extraction_chars(["short"], {1}) == one_page  # one call, nothing to cut
+
+
+def test_the_cap_projects_a_targeted_repair_on_its_own_windows(client, register, paid, monkeypatch) -> None:
+    acct = register()
+    client.post(
+        f"/api/v1/schemas?organization_id={acct.org}&name=invoice",
+        json={"type": "object", "properties": {"invoice_number": {"type": "string", "pattern": "^X"}}},
+        headers=acct.headers,
+    )
+    monkeypatch.setattr(settings(), "openai_max_input_chars", 120)
+    pages = [["Filler text for page one", "y" * 80], ["Filler text for page two", "z" * 80],
+             ["Invoice Number: INV-1", "Total Due: $100.00", "w" * 60]]
+    upload = acct.upload(acct.project(), digital_pdf(pages)).json()
+    projected: list[int] = []
+    monkeypatch.setattr(worker, "projected_cost", lambda chars: projected.append(chars) or 0.0)
+    monkeypatch.setattr(settings(), "max_cost_per_document_usd", 1.0)
+    monkeypatch.setattr(worker, "llm", lambda: Scripted((VALID, 10, 1)))
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    # First the whole document, then only the repair's window (page 3).
+    assert len(projected) >= 2 and projected[-1] < projected[0]

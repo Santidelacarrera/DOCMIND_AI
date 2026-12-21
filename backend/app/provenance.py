@@ -281,7 +281,11 @@ def _flatten_scalars(value: Any, *, limit: int = 25) -> list[Any]:
 
 
 def locate(value: Any, pages: list[str]) -> Evidence:
-    """Find ``value`` in the extracted page texts (1-based page numbers)."""
+    """Find ``value`` in the extracted page texts (1-based page numbers).
+
+    Only the first occurrence is returned (pages in order). A value printed on several pages, such
+    as a total repeated in a summary, points at the first page that shows it.
+    """
     if value is None or isinstance(value, bool):
         return Evidence(NOT_APPLICABLE)
     if isinstance(value, (list, dict)):
