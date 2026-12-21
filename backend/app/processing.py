@@ -24,10 +24,12 @@ class ProcessingError(Exception):
     else is permanent and moves the job straight to FAILED.
     """
 
-    def __init__(self, code: str, *, retryable: bool = False) -> None:
+    def __init__(self, code: str, *, retryable: bool = False, usage: dict[str, Any] | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.retryable = retryable
+        # Tokens already paid for before the failure, so a failed run still records its cost.
+        self.usage = usage
 
 
 def fence_document(text: str) -> str:
@@ -81,14 +83,48 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
+def _prices() -> tuple[float, float]:
+    cfg = settings()
+    if cfg.llm_provider in ("gemini", "vertex"):
+        return cfg.gemini_input_price_per_1m, cfg.gemini_output_price_per_1m
+    return cfg.openai_input_price_per_1m, cfg.openai_output_price_per_1m
+
+
+def price_configured() -> bool:
+    """True when the active real provider has a non-zero price, so a cost of 0 would be a real 0."""
+    if settings().llm_provider not in ("openai", "gemini", "vertex"):
+        return False
+    return any(price > 0 for price in _prices())
+
+
+def add_usage(total: dict[str, Any], part: dict[str, Any] | None) -> dict[str, Any]:
+    """Add one more paid LLM answer's usage to ``total`` (in place) and return it.
+
+    Every call counts, including answers that are later discarded (an invalid envelope, a re-ask
+    that did not help): the provider bills them all. ``llm_calls`` counts provider requests; a
+    windowed extraction reports its own number of calls. Token keys are only set once a provider
+    reported (or estimated) them, so a provider without usage still falls back to an estimate.
+    """
+    part = part or {}
+    total["llm_calls"] = int(total.get("llm_calls") or 0) + int(part.get("llm_calls") or 1)
+    if "prompt_tokens" in part or "completion_tokens" in part:
+        total["prompt_tokens"] = int(total.get("prompt_tokens") or 0) + int(part.get("prompt_tokens") or 0)
+        total["completion_tokens"] = int(total.get("completion_tokens") or 0) + int(part.get("completion_tokens") or 0)
+        total["estimated"] = bool(total.get("estimated")) or bool(part.get("estimated"))
+    return total
+
+
+def projected_cost(text_chars: int) -> float:
+    """Upper-bound USD cost of extracting ``text_chars`` of text: every window answers in full."""
+    windows = max(1, -(-text_chars // max(1, settings().openai_max_input_chars)))
+    prompt = max(1, text_chars // 4) + 1_000 * windows  # instructions and schema per call
+    return estimate_cost(prompt, settings().openai_max_output_tokens * windows) or 0.0
+
+
 def estimate_cost(prompt_tokens: int | None, completion_tokens: int | None) -> float | None:
     if prompt_tokens is None or completion_tokens is None:
         return None
-    cfg = settings()
-    if cfg.llm_provider in ("gemini", "vertex"):
-        input_price, output_price = cfg.gemini_input_price_per_1m, cfg.gemini_output_price_per_1m
-    else:
-        input_price, output_price = cfg.openai_input_price_per_1m, cfg.openai_output_price_per_1m
+    input_price, output_price = _prices()
     return round(
         prompt_tokens / 1_000_000 * input_price + completion_tokens / 1_000_000 * output_price,
         6,
@@ -377,8 +413,17 @@ def is_strict_compatible(schema: Any) -> bool:
     return all(is_strict_compatible(value) for value in schema.values())
 
 
+_price_warning_logged = False
+
+
 def llm() -> LLMProvider:
+    global _price_warning_logged
     provider = settings().llm_provider
+    if provider == "vertex" and not price_configured() and not _price_warning_logged:
+        # Vertex AI is always billed: a zero price would record every document as free.
+        logger.warning("GEMINI_INPUT_PRICE_PER_1M/GEMINI_OUTPUT_PRICE_PER_1M are 0 with LLM_PROVIDER=vertex; "
+                       "extraction costs will be recorded as 0")
+        _price_warning_logged = True
     if provider == "openai":
         return OpenAIProvider()
     if provider == "gemini":
@@ -534,5 +579,6 @@ def extract_pages_windowed(
             "prompt_tokens": total_prompt,
             "completion_tokens": total_completion,
             "estimated": any_estimated,
+            "llm_calls": len(windows),
         },
     }
