@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # role used only by the cross-organization maintenance tasks. Unset: one connection, as before.
     database_system_url: str | None = None
     rls_enforced: bool = False
+    # Connection used by Alembic only (the table owner). Set it on the release step that migrates,
+    # never on api/worker/scheduler: it bypasses every policy (docs/rls/ACTIVATION_RAILWAY.md).
+    migration_database_url: str | None = None
     redis_url: str | None = None
     local_storage_path: Path = Path("./uploads")
     storage_provider: str = "local"

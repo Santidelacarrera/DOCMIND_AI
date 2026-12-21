@@ -21,32 +21,48 @@ SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('docmind_
 
 ## 2. Migraciones al día (como dueño)
 
-Las migraciones siempre corren con la conexión del dueño. Si el paso de release de Railway ejecuta `alembic upgrade head`, agrega la variable `MIGRATION_DATABASE_URL` con la conexión de migraciones a ese servicio: Alembic la usa en lugar de `DATABASE_URL`, que pasará a ser `docmind_app` y no puede cambiar el esquema.
+Las migraciones siempre corren con la conexión del dueño, que se salta todas las políticas. Por eso **esa conexión no debe quedar en `api`, `worker` ni `scheduler`**, que atienden tráfico. Dos formas de correrlas:
+
+- **Desde tu máquina** (recomendado para staging), con la conexión del dueño solo en esa terminal.
+- **Con un servicio aparte en Railway** (por ejemplo `migrate`): misma imagen del backend, comando de inicio `alembic upgrade head`, y solo ahí la variable `MIGRATION_DATABASE_URL`. Se ejecuta en cada release y termina; ningún servicio con tráfico la tiene.
+
+Si hoy el servicio `api` corre `alembic upgrade head` al arrancar o como paso previo al despliegue, mueve ese paso al servicio `migrate` antes de seguir: con RLS, `api` conecta como `docmind_app` y no puede cambiar el esquema.
+
+Alembic lee `MIGRATION_DATABASE_URL` desde el entorno o desde `backend/.env`, igual que el resto de la configuración, y la prefiere a `DATABASE_URL`. Para no dejar la contraseña en el historial de la terminal:
 
 ```bash
 cd backend
-MIGRATION_DATABASE_URL='<conexión del dueño>' alembic upgrade head
+read -rs -p "Conexión del dueño: " MIGRATION_DATABASE_URL && export MIGRATION_DATABASE_URL && echo
+alembic upgrade head
+unset MIGRATION_DATABASE_URL
 ```
+
+**Si la migración falla a mitad:** Alembic corre todas las migraciones pendientes en una sola transacción y PostgreSQL deshace los cambios de esquema si algo falla, así que lo normal es que la base quede como estaba; vuelve a correr `alembic upgrade head` una vez corregida la causa. Si la base quedó inconsistente, restaura la copia del inicio: en Railway, PostgreSQL → Backups → Restore sobre la copia que tomaste; si usaste `pg_dump -Fc`, `pg_restore --clean --if-exists --no-owner -d "<conexión del dueño>" copia.dump`. Después repite este paso.
 
 ## 3. Chequeo previo (solo lectura)
 
-Desde una máquina con acceso a la base, con las dos conexiones nuevas:
+Desde una máquina con acceso a la base, con las dos conexiones nuevas. Las contraseñas se leen sin que queden en la pantalla ni en el historial:
 
 ```bash
 cd backend
-DATABASE_URL='postgresql+psycopg://docmind_app:<clave>@<host>:<puerto>/<base>' \
-DATABASE_SYSTEM_URL='postgresql+psycopg://docmind_system:<clave>@<host>:<puerto>/<base>' \
+read -rs -p "Conexión de docmind_app: " DATABASE_URL && export DATABASE_URL && echo
+read -rs -p "Conexión de docmind_system: " DATABASE_SYSTEM_URL && export DATABASE_SYSTEM_URL && echo
 python -m app.rls_preflight
+unset DATABASE_URL DATABASE_SYSTEM_URL
 ```
 
-Debe imprimir `[OK]` en todas las líneas y salir con código 0:
+Cada conexión tiene la forma `postgresql+psycopg://<rol>:<clave>@<host>:<puerto>/<base>`. El chequeo no imprime las conexiones.
+
+Debe imprimir `[OK]` (o `[WARN]`) en todas las líneas y salir con código 0. `[WARN]` en `no_rows_visible_without_context` significa que las tablas están vacías y el chequeo no pudo probar nada: carga un documento de prueba y vuelve a correrlo.
 
 | Chequeo | Qué comprueba |
 |---|---|
 | `app_role_is_subject_to_policies` | `docmind_app` no es superusuario, no tiene `BYPASSRLS` y no es dueño de tablas |
 | `every_tenant_table_has_rls_and_a_policy` | Cada tabla con datos de clientes tiene RLS activado y su política |
+| `every_policy_filters_by_the_organization` | Ninguna política es permisiva (`USING (true)`): todas filtran por la organización o el usuario del contexto, o por la fila padre |
+| `no_table_forces_rls` | Ninguna tabla usa `FORCE ROW LEVEL SECURITY` (ver abajo) |
 | `lookup_functions_exist` | Existen las funciones `docmind_api_key_org`, `docmind_invitation_org` y `docmind_job_org` |
-| `no_rows_visible_without_context` | Sin organización en contexto, `docmind_app` no ve ningún documento |
+| `no_rows_visible_without_context` | Sin organización en contexto, `docmind_app` no ve ninguna fila de ninguna tabla protegida, mientras `docmind_system` sí ve datos |
 | `system_role_has_bypassrls_not_superuser` | `docmind_system` puede hacer tareas entre organizaciones sin ser superusuario |
 
 Si algo falla, no sigas: el texto después de `FAIL` dice qué falta.
@@ -60,9 +76,12 @@ En el entorno de staging, para los servicios `api`, `worker` y `scheduler` (no `
 | `DATABASE_URL` | conexión de `docmind_app` |
 | `DATABASE_SYSTEM_URL` | conexión de `docmind_system` |
 | `RLS_ENFORCED` | `true` |
-| `MIGRATION_DATABASE_URL` | conexión del dueño (solo en el servicio que corre las migraciones) |
 
-Railway vuelve a desplegar cada servicio al guardar.
+`MIGRATION_DATABASE_URL` no va en ninguno de estos tres servicios (paso 2). Railway vuelve a desplegar cada servicio al guardar.
+
+### Por qué no `FORCE ROW LEVEL SECURITY`
+
+Con `FORCE`, las políticas también se aplicarían al dueño de las tablas. Las funciones de búsqueda (`docmind_api_key_org`, `docmind_invitation_org`, `docmind_job_org`) son `SECURITY DEFINER` del dueño y se usan justo antes de conocer la organización: con `FORCE` devolverían vacío y fallarían la autenticación con clave API, las invitaciones y el reclamo de trabajos (ADR-004). La aplicación ya conecta como `docmind_app`, al que sí se le aplican todas las políticas, y el dueño queda solo para migraciones fuera del tráfico. Ninguna migración usa `FORCE`, y el chequeo previo falla si alguna tabla lo tiene.
 
 ## 5. Verificar
 
