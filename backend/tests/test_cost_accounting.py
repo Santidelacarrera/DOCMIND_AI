@@ -108,6 +108,21 @@ def test_a_document_over_the_cost_cap_fails_before_any_call(client, register, pa
         assert job is not None and job.failure_code == "COST_BUDGET_EXCEEDED"
     run = _run(upload["document_id"])
     assert run.error == "COST_BUDGET_EXCEEDED" and run.requires_review
+    assert (run.prompt_tokens, run.completion_tokens, run.estimated_cost) == (0, 0, 0.0)
+
+
+def test_re_asking_an_unusable_answer_over_the_cap_fails_with_the_budget(client, register, paid, monkeypatch) -> None:
+    # The first call fits the cap; what it actually cost leaves no room to ask again.
+    monkeypatch.setattr(settings(), "max_cost_per_document_usd", 0.05)
+    monkeypatch.setattr(settings(), "llm_invalid_output_retries", 1)
+    provider = Scripted((INVALID, 1_000_000, 10))
+    upload = _process(register(), provider, monkeypatch)
+    assert provider.calls == 1
+    with SessionLocal() as db:
+        job = db.get(ProcessingJob, uuid.UUID(upload["job_id"]))
+        assert job is not None and job.failure_code == "COST_BUDGET_EXCEEDED"
+    run = _run(upload["document_id"])
+    assert run.error == "COST_BUDGET_EXCEEDED" and run.prompt_tokens == 1_000_000
 
 
 def test_the_cap_skips_a_repair_that_would_pass_it(client, register, paid, monkeypatch) -> None:
