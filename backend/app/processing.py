@@ -497,6 +497,47 @@ def format_pages_for_extraction(pages_text: list[str], *, start_page: int = 1) -
     )
 
 
+def _extraction_windows(
+    pages_text: list[str], budget: int, only_pages: set[int] | None = None
+) -> list[tuple[int, list[str]]]:
+    """Overlapping page windows (first page number, pages) that each fit in ``budget`` chars."""
+    windows: list[tuple[int, list[str]]] = []
+    idx = 0
+    while idx < len(pages_text):
+        window_pages: list[str] = []
+        cur_len = 0
+        start = idx
+        while idx < len(pages_text):
+            page_block = f"[Page {idx + 1}]\n{pages_text[idx]}"
+            if window_pages and cur_len + len(page_block) + 2 > budget:
+                break
+            window_pages.append(pages_text[idx])
+            cur_len += len(page_block) + 2
+            idx += 1
+        windows.append((start + 1, window_pages))
+        if idx < len(pages_text) and len(window_pages) > 1:
+            idx -= 1  # 1-page overlap so boundary tables/clauses aren't split
+    if only_pages:
+        chosen = [(start, w_pages) for start, w_pages in windows
+                  if any(start <= page < start + len(w_pages) for page in only_pages)]
+        windows = chosen or windows
+    return windows
+
+
+def extraction_chars(
+    pages_text: list[str], only_pages: set[int] | None = None, *, max_chars: int | None = None
+) -> int:
+    """Characters ``extract_pages_windowed`` would send, for projecting its cost before calling."""
+    budget = max_chars if max_chars is not None else settings().openai_max_input_chars
+    full_text = format_pages_for_extraction(pages_text) or "\n".join(pages_text)
+    if len(full_text) <= budget or len(pages_text) <= 1:
+        return len(full_text)
+    return sum(
+        len(format_pages_for_extraction(w_pages, start_page=start))
+        for start, w_pages in _extraction_windows(pages_text, budget, only_pages)
+    )
+
+
 def extract_pages_windowed(
     provider: LLMProvider,
     pages_text: list[str],
@@ -525,26 +566,7 @@ def extract_pages_windowed(
             prompt_instructions=prompt_instructions,
         )
 
-    windows: list[tuple[int, list[str]]] = []
-    idx = 0
-    while idx < len(pages_text):
-        window_pages: list[str] = []
-        cur_len = 0
-        start = idx
-        while idx < len(pages_text):
-            page_block = f"[Page {idx + 1}]\n{pages_text[idx]}"
-            if window_pages and cur_len + len(page_block) + 2 > budget:
-                break
-            window_pages.append(pages_text[idx])
-            cur_len += len(page_block) + 2
-            idx += 1
-        windows.append((start + 1, window_pages))
-        if idx < len(pages_text) and len(window_pages) > 1:
-            idx -= 1  # 1-page overlap so boundary tables/clauses aren't split
-    if only_pages:
-        chosen = [(start, w_pages) for start, w_pages in windows
-                  if any(start <= page < start + len(w_pages) for page in only_pages)]
-        windows = chosen or windows
+    windows = _extraction_windows(pages_text, budget, only_pages)
 
     merged_fields: dict[str, Any] = {}
     merged_conf: dict[str, float] = {}
