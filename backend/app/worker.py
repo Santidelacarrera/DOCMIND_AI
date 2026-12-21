@@ -344,6 +344,45 @@ class _Computed:
     format_name: str = "pdf"
 
 
+REPAIRABLE_RULES = ("schema", "cl_rut")
+
+
+def merge_repair(
+    json_schema: dict[str, Any] | None,
+    fields: dict[str, Any],
+    confidence: dict[str, float | None],
+    issues: list[dict[str, Any]],
+    repaired_fields: dict[str, Any],
+    repaired_confidence: dict[str, float | None],
+) -> tuple[dict[str, Any], dict[str, float | None], list[dict[str, Any]], list[str]]:
+    """Take a repaired value field by field, only where it removes a repairable issue and adds none.
+
+    Comparing whole answers by their number of issues let two serious problems replace two minor
+    ones, and let a repair answer quietly drop or change fields that were already fine.
+    """
+
+    def known(conf: dict[str, float | None]) -> dict[str, float]:
+        return {name: score for name, score in conf.items() if score is not None}
+
+    def repairable(found: list[dict[str, Any]]) -> int:
+        return sum(1 for issue in found if issue["rule"] in REPAIRABLE_RULES)
+
+    def keys(found: list[dict[str, Any]]) -> set[tuple[Any, str]]:
+        return {(issue.get("field"), issue["rule"]) for issue in found}
+
+    accepted: list[str] = []
+    for name, value in repaired_fields.items():
+        if name in fields and fields[name] == value:
+            continue
+        trial_fields = {**fields, name: value}
+        trial_conf = {**confidence, name: repaired_confidence.get(name)}
+        trial_issues = validate_fields(json_schema, trial_fields, known(trial_conf))
+        if repairable(trial_issues) < repairable(issues) and not keys(trial_issues) - keys(issues):
+            fields, confidence, issues = trial_fields, trial_conf, trial_issues
+            accepted.append(name)
+    return fields, confidence, issues, accepted
+
+
 def _within_budget(usage: dict[str, Any], text_chars: int) -> bool:
     """Would one more extraction of ``text_chars`` keep this document within its cost cap?"""
     budget = settings().max_cost_per_document_usd
@@ -498,26 +537,32 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     known = {name: score for name, score in confidence_by_field.items() if score is not None}
     issues = validate_fields(json_schema, fields, known)
     repairable = [i for i in issues if i["rule"] in ("schema", "cl_rut")]
-    repair_text = format_pages_for_extraction(pages_text)[: settings().openai_max_input_chars]
-    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, len(repair_text)):
+    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, extraction_chars):
         logger.warning("llm repair skipped: cost budget", extra={"job_id": str(claim.job_id)})
     elif repairable and settings().llm_provider != "mock":
         error_summary = "; ".join(f"{i.get('field') or 'object'}: {i['message']}" for i in repairable[:6])
         repair_note = (
             f"{instructions}\n\n" if instructions else ""
         ) + f"Previous extraction failed validation ({error_summary}). Fix only those issues from the document text; use null if absent."
-        repaired = llm().extract(repair_text, envelope, prompt_instructions=repair_note)
-        # The re-ask is paid whether or not its answer is usable.
-        add_usage(usage, repaired.pop("usage", None) if isinstance(repaired, dict) else None)
-        if not check_envelope(repaired):
-            r_fields = repaired["fields"]
+        try:
+            # Same windows as the first pass, so a long document's later pages are seen too.
+            repaired = extract_pages_windowed(llm(), pages_text, envelope, prompt_instructions=repair_note)
+        except ProcessingError as exc:
+            # The first pass is already paid for and usable: keep it for human review instead of
+            # failing the job and paying for the whole document again on retry.
+            logger.warning("llm repair failed; keeping the first pass", extra={"job_id": str(claim.job_id), "code": exc.code})
+            repaired = None
+        if isinstance(repaired, dict):
+            # The re-ask is paid whether or not its answer is usable.
+            add_usage(usage, repaired.pop("usage", None))
+        if isinstance(repaired, dict) and not check_envelope(repaired):
             r_conf: dict[str, float | None] = {
                 str(name): clamp_confidence(value) for name, value in (repaired.get("confidence") or {}).items()
             }
-            r_known = {name: score for name, score in r_conf.items() if score is not None}
-            r_issues = validate_fields(json_schema, r_fields, r_known)
-            if len(r_issues) <= len(issues):
-                fields, confidence_by_field, known, issues = r_fields, r_conf, r_known, r_issues
+            fields, confidence_by_field, issues, accepted = merge_repair(
+                json_schema, fields, confidence_by_field, issues, repaired["fields"], r_conf
+            )
+            logger.info("llm repair merged", extra={"job_id": str(claim.job_id), "accepted_fields": accepted})
     if ocr_used and ocr_confidences:
         issues.extend(ocr_issues(ocr_confidences))
     # Evidence: only text the pipeline really extracted can support a value (never generated).
