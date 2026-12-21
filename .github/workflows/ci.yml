@@ -9,9 +9,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Cancel superseded runs only on pull requests. On main every merge must be tested on its own;
-  # cancelling there left merged commits that were never checked.
+  # Pull requests share one group per branch, so a new push cancels the superseded run. Each push
+  # to main gets its own group (its run id): GitHub keeps only one pending run per group and would
+  # otherwise drop an intermediate merge, leaving that commit untested.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
