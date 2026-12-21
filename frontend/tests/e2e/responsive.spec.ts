@@ -13,16 +13,28 @@ test("main pages fit a phone screen without horizontal scrolling", async ({ page
   });
   expect(registered.status()).toBe(201);
   await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Correo electrónico").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  for (const path of ["/dashboard", "/documents", "/ask", "/conversations", "/intelligence", "/members", "/schemas", "/billing"]) {
+  for (const path of [
+    "/dashboard",
+    "/documents",
+    "/assistant",
+    "/review",
+    "/projects",
+    "/intelligence",
+    "/members",
+    "/schemas",
+    "/billing",
+    "/audit",
+    "/webhooks",
+    "/privacy",
+    "/settings",
+  ]) {
     await page.goto(path);
-    await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
-    // Lists load after the first paint (and some pages poll, so the network never goes idle): give the
-    // data a moment to render before measuring the final layout.
-    await page.waitForTimeout(1500);
+    await expect(page.getByRole("navigation", { name: "Navegación principal" })).toBeVisible();
+    await page.waitForTimeout(1000);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, `${path} overflows horizontally by ${overflow}px`).toBeLessThanOrEqual(1);
   }

@@ -98,3 +98,11 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Estimated LLM spend over 20 in the last 24 hours"
+      - alert: DocMindProcessingLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(docmind_document_processing_duration_seconds_bucket[15m]))) > 120
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "p95 end-to-end document processing duration exceeds 120 seconds"
+          runbook: "Check Celery worker saturation, Tesseract OCR backlog and S3/Qdrant latencies."

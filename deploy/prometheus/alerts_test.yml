@@ -73,3 +73,12 @@ tests:
             exp_annotations:
               summary: "Cross-encoder reranking is failing; answers use the first-stage order"
               runbook: "Answers still work, ranked without the reranker. Check RERANK_MODEL files in EMBEDDING_CACHE_DIR, CPU load and RERANK_TIMEOUT_SECONDS."
+
+  - interval: 1m
+    input_series:
+      - series: 'docmind_llm_estimated_cost_total{provider="openai"}'
+        values: '0+0.1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DocMindLlmSpendHigh
+        exp_alerts: []

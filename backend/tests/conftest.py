@@ -215,6 +215,20 @@ def _environment(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
         lambda organization_id, event, payload: webhook_calls.append((organization_id, event, payload)),
     )
     worker.dispatched_webhooks = webhook_calls  # type: ignore[attr-defined]
+    index_calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        worker.index_document,
+        "delay",
+        lambda organization_id, document_id: index_calls.append((organization_id, document_id)),
+    )
+    worker.queued_index_jobs = index_calls  # type: ignore[attr-defined]
+    vector_deletion_calls: list[bool] = []
+    monkeypatch.setattr(
+        worker.process_vector_deletions,
+        "delay",
+        lambda: vector_deletion_calls.append(True),
+    )
+    worker.queued_vector_deletions = vector_deletion_calls  # type: ignore[attr-defined]
     from app.notifications import ConsoleEmailProvider
 
     ConsoleEmailProvider.sent = []

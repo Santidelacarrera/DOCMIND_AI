@@ -19,6 +19,9 @@
 | 11 | Secret exposure | Env-only secrets, staging/production validation, hashed API keys, no secret logging, sanitized failure messages | Operator mistakes |
 | 12 | Supply chain | Lockfiles, Dependabot, CodeQL, pip-audit, npm audit, bandit | Compromised upstream between scans |
 | 13 | Data loss / orphaned objects | Storage write rolled back on DB failure, DB uniqueness constraints, backups (operator) | Objects without rows after crashes — reconcile periodically |
+| 14 | Account takeover / stale sessions | Optional TOTP MFA (AES-GCM sealed secrets), single-use hashed password reset tokens, `session_version` revocation on reset/change/revoke-all | Users without MFA enabled |
+| 15 | Agent tool abuse / indirect prompt injection | Tenant & project RLS + pre-retrieval filtering, no raw SQL tools, `AgentPendingAction` human confirmation gate, `has_active_content` & `redact_leaked_secrets` | Misleading synthesis on ambiguous docs (mitigated by claim verification) |
+| 16 | Multimodal audio / attachment abuse & cost spikes | Audio magic-byte/MIME/size/duration validation, zero audio retention by default, `AiUsageEvent` ledger + `AI_MONTHLY_BUDGET_USD` hard cap | Misconfigured external provider quotas |
 
 Production deployments additionally need TLS, managed data stores, encrypted object storage, centralized logging with alerts, backups and restore drills (see [OPERATIONS](../OPERATIONS.md)).
 

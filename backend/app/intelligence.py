@@ -199,6 +199,8 @@ def classify_document(
     tags: list[str] = [category]
     if format_name and format_name not in tags:
         tags.append(format_name)
+    if format_name == "xml" and ("sii" in lowered or "tipodte" in lowered or "dte xml" in lowered):
+        tags.append("sii-dte")
     if ocr_used:
         tags.append("ocr")
     if tables_detected > 0:

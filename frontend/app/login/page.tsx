@@ -1,81 +1,163 @@
 "use client";
-import Link from "next/link";
-import { FormEvent, Suspense, useState } from "react";
-import { api } from "../../lib/api";
-import { useRouter, useSearchParams } from "next/navigation";
 
-export default function Login() {
-  return (
-    <Suspense fallback={null}>
-      <LoginForm />
-    </Suspense>
-  );
-}
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, Suspense, useEffect, useState } from "react";
+import { AlertBanner } from "../../components/ui";
+import { API_URL, api } from "../../lib/api";
+import { setStoredOrgId } from "../../lib/workspace";
 
 function LoginForm() {
+  const router = useRouter();
+  const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const router = useRouter();
-  const next = useSearchParams().get("next");
+  const [totpCode, setTotpCode] = useState("");
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [oidcEnabled, setOidcEnabled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void api("/api/v1/auth/sso/providers")
+      .then(async (res) => {
+        if (res.ok) {
+          const data = (await res.json()) as { oidc_enabled?: boolean };
+          setOidcEnabled(Boolean(data.oidc_enabled));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
-    setLoading(true);
-    setError("");
-    const response = await api("/api/v1/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    });
-    setLoading(false);
-    if (response.ok) router.replace(next && next.startsWith("/") ? next : "/dashboard");
-    else
-      setError(
-        response.status === 401
-          ? "Email or password is incorrect."
-          : "Unable to sign in.",
-      );
+    setError(null);
+    setBusy(true);
+    try {
+      const payload: Record<string, string> = { email: email.trim(), password };
+      if (mfaRequired || totpCode.trim()) {
+        payload.totp_code = totpCode.trim();
+      }
+      const res = await api("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        if (body.detail === "MFA_REQUIRED") {
+          setMfaRequired(true);
+          setError("Esta cuenta tiene verificación en dos pasos activa. Ingresa tu código TOTP.");
+        } else if (body.detail === "INVALID_MFA_CODE") {
+          setMfaRequired(true);
+          setError("El código MFA ingresado no es válido.");
+        } else {
+          setError("Correo o contraseña incorrectos.");
+        }
+        return;
+      }
+      setStoredOrgId("");
+      const next = params.get("next");
+      if (next && next.startsWith("/") && !next.startsWith("//")) {
+        router.push(next);
+      } else {
+        router.push("/dashboard");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
+
   return (
-    <main className="auth">
-      <section className="panel">
-        <p className="eyebrow">WELCOME BACK</p>
-        <h1>Sign in</h1>
+    <div className="auth-shell">
+      <div className="auth-card">
+        <div className="toolbar" style={{ justifyContent: "space-between" }}>
+          <Link href="/" className="brand-mark">
+            <span className="brand-seal">D</span>
+            <span>DocMind AI</span>
+          </Link>
+          <span className="badge">Acceso seguro</span>
+        </div>
+
+        <div>
+          <h1>Iniciar sesión</h1>
+          <p style={{ marginTop: 4, fontSize: 13 }}>
+            Ingresa con tu cuenta corporativa para acceder a tus documentos.
+          </p>
+        </div>
+
         <form onSubmit={submit}>
           <label>
-            Email
+            Correo electrónico
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              required
+              placeholder="nombre@empresa.cl"
               autoComplete="email"
+              required
             />
           </label>
+
           <label>
-            Password
+            Contraseña
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              required
               autoComplete="current-password"
+              required
             />
           </label>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
+
+          {mfaRequired && (
+            <label>
+              Código de verificación MFA (6 dígitos)
+              <input
+                type="text"
+                inputMode="numeric"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                placeholder="123456"
+                autoComplete="one-time-code"
+                required
+              />
+            </label>
           )}
-          <button disabled={loading}>
-            {loading ? "Signing in…" : "Sign in"}
+
+          {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+
+          <button type="submit" disabled={busy}>
+            {busy ? "Verificando..." : "Entrar al panel"}
           </button>
         </form>
-        <p>
-          New to DocMind? <Link href="/register">Create an account</Link> ·{" "}
-          <Link href="/privacy">Privacy &amp; Ley N° 21.719</Link>
-        </p>
-      </section>
-    </main>
+
+        {oidcEnabled && (
+          <a
+            href={`${API_URL}/api/v1/auth/sso/oidc/start`}
+            className="btn btn-secondary"
+            style={{ width: "100%", textAlign: "center" }}
+          >
+            Continuar con SSO corporativo (OIDC)
+          </a>
+        )}
+
+        <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 13 }}>
+          <Link href="/forgot-password" style={{ color: "var(--accent)", fontWeight: 500 }}>
+            ¿Olvidaste tu contraseña?
+          </Link>
+          <Link href="/register" style={{ color: "var(--accent)", fontWeight: 500 }}>
+            Crear cuenta
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando...</p></div></div>}>
+      <LoginForm />
+    </Suspense>
   );
 }

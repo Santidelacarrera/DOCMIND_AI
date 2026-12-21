@@ -66,25 +66,26 @@ test("user can compare processed documents and generate a project summary on /in
     .toBe(2);
 
   await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Correo electrónico").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 
   await page.goto("/intelligence");
   await expect(
-    page.getByRole("heading", { name: "Document comparison & contradiction detection" }),
+    page.getByRole("heading", { name: "Comparación y detección de contradicciones" }),
   ).toBeVisible();
 
   await expect(page.getByLabel("contract-a.txt")).toBeVisible();
   await expect(page.getByLabel("contract-b.txt")).toBeVisible();
   await page.getByLabel("contract-a.txt").check();
   await page.getByLabel("contract-b.txt").check();
-  await page.getByLabel("Focus topic (optional)").fill("rent");
-  await page.getByRole("button", { name: "Compare selected" }).click();
+  await page.getByLabel("Foco o cláusula a contrastar (opcional)").fill("rent");
+  await page.getByRole("button", { name: "Comparar seleccionados" }).click();
 
-  await expect(page.getByRole("heading", { name: /Comparison \(/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Resultado de comparación \(2 documentos\)/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "Summarize project" }).click();
-  await expect(page.getByText("From 2 document(s):")).toBeVisible();
+  await page.getByRole("button", { name: "Resumir proyecto" }).click();
+  await expect(page.getByText(/Basado en 2 documento\(s\)/)).toBeVisible();
+  await expect(page.getByText(/Monthly rent is USD 1500/)).toBeVisible();
 });

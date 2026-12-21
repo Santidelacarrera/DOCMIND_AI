@@ -140,6 +140,67 @@ def check_lifecycle(client: httpx.Client, headers: dict[str, str], org: str, pro
     step("conversation: deleted", deleted.status_code == 204 and gone.status_code == 404)
 
 
+def check_acceptance(
+    client: httpx.Client,
+    headers: dict[str, str],
+    org: str,
+    project: str,
+    other_headers: dict[str, str],
+    other_org: str,
+    timeout: int,
+) -> None:
+    """Full 2-org acceptance flow: assistant citation + abstention + document delete & isolation."""
+    from app.evaluation.pdfgen import digital_pdf
+
+    acc_pdf = digital_pdf(
+        [
+            ["ACUERDO DE SERVICIO CORPORATIVO DOCMIND 2026."],
+            ["La multa contractual diaria por atraso injustificado asciende a 15 UF."],
+        ]
+    )
+    up = client.post(
+        f"/api/v1/documents?organization_id={org}&project_id={project}",
+        files={"file": ("aceptacion_contrato.pdf", acc_pdf, "application/pdf")},
+        headers=headers,
+    )
+    step("acceptance: upload accepted", up.status_code == 202, str(up.status_code))
+    doc_id = up.json()["document_id"]
+    step("acceptance: processed", wait_completed(client, headers, org, doc_id, timeout) == "COMPLETED")
+
+    deadline = time.time() + timeout
+    chat_body: dict[str, object] = {"abstained": True}
+    while time.time() < deadline and chat_body.get("abstained", True):
+        r = client.post(
+            f"/api/v1/assistant/chat?organization_id={org}",
+            headers=headers,
+            json={"question": "Cual es la multa diaria por atraso injustificado?"},
+        )
+        step("acceptance: assistant chat 200", r.status_code == 200, str(r.status_code))
+        chat_body = r.json()
+        if chat_body.get("abstained"):
+            time.sleep(3)
+    step(
+        "acceptance: assistant cites page 2",
+        "15 UF" in str(chat_body.get("answer", ""))
+        and bool(chat_body.get("citations")),
+    )
+
+    cross = client.post(
+        f"/api/v1/assistant/chat?organization_id={other_org}",
+        headers=other_headers,
+        json={"question": "Cual es la multa diaria por atraso injustificado?", "document_ids": [doc_id]},
+    )
+    step(
+        "acceptance: tenant B abstains on tenant A secret",
+        cross.status_code == 200 and cross.json().get("abstained") is True,
+    )
+
+    del_res = client.delete(f"/api/v1/documents/{doc_id}?organization_id={org}", headers=headers)
+    step("acceptance: delete returns 204", del_res.status_code == 204, str(del_res.status_code))
+    gone = client.get(f"/api/v1/documents/{doc_id}?organization_id={org}", headers=headers)
+    step("acceptance: deleted document hidden", gone.status_code == 404, str(gone.status_code))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", required=True)
@@ -147,6 +208,8 @@ def main() -> None:
     parser.add_argument("--ask", action="store_true", help="also check cited answers, abstention and isolation")
     parser.add_argument("--lifecycle", action="store_true",
                         help="also check a new document version and conversations (implies --ask)")
+    parser.add_argument("--acceptance", action="store_true",
+                        help="run full 2-org acceptance flow including DocMind Assistant and deletion")
     args = parser.parse_args()
     manifest = json.loads((CORPUS / "manifest.json").read_text(encoding="utf-8"))
     entry = next(d for d in manifest["documents"] if d["doc_type"] == "invoice")
@@ -177,10 +240,12 @@ def main() -> None:
         step("second tenant cannot read tenant A", cross.status_code in (403, 404), str(cross.status_code))
         cross_org = client.get(f"/api/v1/documents/{document}/status?organization_id={other_org}", headers=other_headers)
         step("document not visible inside tenant B", cross_org.status_code in (403, 404), str(cross_org.status_code))
-        if args.ask or args.lifecycle:
+        if args.ask or args.lifecycle or args.acceptance:
             check_ask(client, headers, org, project, other_headers, other_org, args.timeout)
-        if args.lifecycle:
+        if args.lifecycle or args.acceptance:
             check_lifecycle(client, headers, org, project, other_headers, args.timeout)
+        if args.acceptance:
+            check_acceptance(client, headers, org, project, other_headers, other_org, args.timeout)
     print("smoke test passed")
 
 

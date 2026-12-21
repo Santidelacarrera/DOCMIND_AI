@@ -52,6 +52,35 @@ def test_ocr_error_rates() -> None:
     assert metrics.wer("total due 100", "total due 1OO") == pytest.approx(1 / 3)
     assert metrics.cer("a  b\n c", "a b c") == 0  # whitespace-insensitive
     assert metrics.edit_distance("kitten", "sitting") == 3
+    assert metrics.edit_distance("", "abc") == 3 and metrics.edit_distance("abc", "") == 3
+    assert metrics.edit_distance(["uno", "dos", "tres"], ["uno", "cuatro", "tres", "cinco"]) == 2
+
+
+def test_myers_edit_distance_matches_reference_dp_and_scales() -> None:
+    import random
+
+    def ref_dp(a: list[str] | str, b: list[str] | str) -> int:
+        prev = list(range(len(b) + 1))
+        for i, x in enumerate(a, start=1):
+            curr = [i]
+            for j, y in enumerate(b, start=1):
+                curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (x != y)))
+            prev = curr
+        return prev[-1]
+
+    rng = random.Random(42)
+    alphabet = "abcde áéñ"
+    for _ in range(80):
+        sa = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 45)))
+        sb = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 45)))
+        assert metrics.edit_distance(sa, sb) == ref_dp(sa, sb)
+    ta = [f"tok{rng.randint(0, 6)}" for _ in range(25)]
+    tb = [f"tok{rng.randint(0, 6)}" for _ in range(30)]
+    assert metrics.edit_distance(ta, tb) == ref_dp(ta, tb)
+    # 5,000+ chars completes in milliseconds via prefix/suffix trim + Myers bit-parallel
+    long_a = "Cláusula contractual " * 300
+    long_b = long_a.replace("contractual", "vigente", 12) + " extra"
+    assert metrics.edit_distance(long_a, long_b) > 0
 
 
 def test_calibration_and_review_routing() -> None:

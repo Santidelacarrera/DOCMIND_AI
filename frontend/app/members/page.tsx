@@ -1,155 +1,243 @@
 "use client";
-import { useRouter } from "next/navigation";
+
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import Nav from "../../components/Nav";
+import AppShell from "../../components/AppShell";
+import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { formatDateTimeCL, translateRole } from "../../lib/format";
+import { useWorkspace } from "../../lib/workspace";
 
-type Member = { user_id: string; email: string; role: string };
-type Invitation = {
-  id: string;
-  email: string;
-  role: string;
-  status: string;
-  expires_at: string;
-};
+type Member = { user_id: string; email: string; role: string; created_at: string };
+type Invitation = { id: string; email: string; role: string; status: string; created_at: string };
 
-const ROLES = ["VIEWER", "MEMBER", "ADMIN", "OWNER"];
-
-export default function Members() {
-  const router = useRouter();
-  const [org, setOrg] = useState("");
+export default function MembersPage() {
+  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("MEMBER");
-  const [message, setMessage] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("MEMBER");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
+      }
+    });
+  }, []);
 
   const load = useCallback(async () => {
-    const orgs = await api("/api/v1/organizations");
-    if (!orgs.ok) {
-      router.replace("/login");
-      return;
-    }
-    const first = ((await orgs.json()) as { id: string }[])[0];
-    if (!first) return;
-    setOrg(first.id);
-    const [membersRes, invitesRes] = await Promise.all([
-      api(`/api/v1/members?organization_id=${first.id}`),
-      api(`/api/v1/invitations?organization_id=${first.id}`),
+    if (!orgId) return;
+    const [mRes, iRes] = await Promise.all([
+      api(`/api/v1/members?organization_id=${orgId}`),
+      api(`/api/v1/invitations?organization_id=${orgId}`),
     ]);
-    if (membersRes.ok) setMembers(await membersRes.json());
-    if (invitesRes.ok) setInvitations(await invitesRes.json());
-  }, [router]);
+    if (mRes.ok) setMembers((await mRes.json()) as Member[]);
+    if (iRes.ok) setInvitations((await iRes.json()) as Invitation[]);
+  }, [orgId]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
 
-  async function invite(e: FormEvent) {
+  async function sendInvite(e: FormEvent) {
     e.preventDefault();
-    const res = await api(`/api/v1/invitations?organization_id=${org}`, {
+    if (!orgId || !inviteEmail.trim()) return;
+    setError(null);
+    setNotice(null);
+    const res = await api(`/api/v1/invitations?organization_id=${orgId}`, {
       method: "POST",
-      body: JSON.stringify({ email, role }),
+      body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
     });
-    if (res.ok) {
-      setMessage(`Invitation sent to ${email}.`);
-      setEmail("");
-      await load();
-    } else {
-      const body = await res.json().catch(() => ({}));
-      setMessage(
-        body.detail === "INVITATION_ALREADY_PENDING"
-          ? "There is already a pending invitation for that address."
-          : body.detail === "ALREADY_MEMBER"
-            ? "That person is already a member."
-            : "Could not send the invitation.",
-      );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo emitir la invitación.");
+      return;
     }
+    const created = (await res.json()) as { token?: string; email?: string };
+    setInviteEmail("");
+    setNotice(
+      created.token
+        ? `Invitación emitida para ${created.email}. Token sandbox: ${created.token}`
+        : `Invitación enviada a ${created.email}.`,
+    );
+    await load();
   }
 
-  async function revoke(id: string) {
-    const res = await api(`/api/v1/invitations/${id}?organization_id=${org}`, { method: "DELETE" });
-    if (res.ok) {
-      setMessage("Invitation revoked.");
-      await load();
-    }
-  }
-
-  async function changeRole(userId: string, newRole: string) {
+  async function updateRole(userId: string, nextRole: string) {
+    if (!orgId) return;
+    setError(null);
     const res = await api(
-      `/api/v1/members/${userId}?organization_id=${org}&role=${newRole}`,
+      `/api/v1/members/${userId}?organization_id=${orgId}&role=${encodeURIComponent(nextRole)}`,
       { method: "PATCH" },
     );
-    if (res.ok) await load();
-    else setMessage("Could not change that member's role.");
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo cambiar el rol.");
+      return;
+    }
+    setNotice("Rol actualizado.");
+    await load();
   }
 
   async function removeMember(userId: string) {
-    if (!window.confirm("Remove this person from the workspace?")) return;
-    const res = await api(`/api/v1/members/${userId}?organization_id=${org}`, { method: "DELETE" });
-    if (res.ok) await load();
-    else setMessage("Could not remove that member.");
+    if (!orgId) return;
+    setError(null);
+    const res = await api(`/api/v1/members/${userId}?organization_id=${orgId}`, { method: "DELETE" });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo quitar al miembro.");
+      return;
+    }
+    setNotice("Miembro desvinculado de la organización.");
+    await load();
+  }
+
+  async function revokeInvitation(id: string) {
+    if (!orgId) return;
+    const res = await api(`/api/v1/invitations/${id}?organization_id=${orgId}`, { method: "DELETE" });
+    if (res.ok) {
+      setNotice("Invitación revocada.");
+      await load();
+    }
+  }
+
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <Link href="/login" className="btn">
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <main>
-      <Nav current="members" />
-      <section className="panel">
-        <h1>Workspace members</h1>
-        <form onSubmit={invite}>
-          <label>
-            Email address
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
+    <AppShell current="members" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow="Control de acceso RBAC"
+        title="Miembros e invitaciones"
+        description="Administra usuarios autorizados, asigna roles de mínimo privilegio y emite invitaciones con vencimiento."
+      />
+
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+      {notice && (
+        <div style={{ marginBottom: 14 }}>
+          <AlertBanner tone="ok">{notice}</AlertBanner>
+        </div>
+      )}
+
+      <div className="grid-2">
+        <section className="panel stack">
+          <div className="section-head">
+            <h2>Miembros activos</h2>
+            <Badge>{members.length}</Badge>
+          </div>
+          {members.length === 0 ? (
+            <EmptyState
+              title="Sin miembros visibles"
+              description="Solo los miembros con permisos de administración pueden gestionar usuarios."
             />
-          </label>
-          <label>
-            Role
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
-              {ROLES.map((r) => (
-                <option key={r} value={r}>{r}</option>
+          ) : (
+            <ul className="clean-list">
+              {members.map((m) => (
+                <li key={m.user_id}>
+                  <div>
+                    <strong>{m.email}</strong>
+                    <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                      Rol: {translateRole(m.role)} · Desde {formatDateTimeCL(m.created_at)}
+                    </div>
+                  </div>
+                  <div className="toolbar">
+                    <select
+                      aria-label={`Rol de ${m.email}`}
+                      value={m.role}
+                      onChange={(e) => void updateRole(m.user_id, e.target.value)}
+                      style={{ width: 140 }}
+                    >
+                      <option value="OWNER">Propietario</option>
+                      <option value="ADMIN">Administrador</option>
+                      <option value="MEMBER">Miembro</option>
+                      <option value="VIEWER">Lector</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      style={{ color: "var(--danger)" }}
+                      onClick={() => void removeMember(m.user_id)}
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                </li>
               ))}
-            </select>
-          </label>
-          <button>Send invitation</button>
-        </form>
-        {message && <p role="status">{message}</p>}
-      </section>
-      <section className="panel">
-        <h2>Members</h2>
-        <ul>
-          {members.map((m) => (
-            <li key={m.user_id}>
-              {m.email}
-              <select value={m.role} onChange={(e) => changeRole(m.user_id, e.target.value)}>
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="panel stack">
+          <h2>Invitar nuevo usuario</h2>
+          <form onSubmit={sendInvite}>
+            <label>
+              Correo electrónico corporativo
+              <input
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="colega@empresa.cl"
+                required
+              />
+            </label>
+            <label>
+              Rol inicial
+              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                <option value="VIEWER">Lector (solo lectura)</option>
+                <option value="MEMBER">Miembro (cargar, revisar y consultar)</option>
+                <option value="ADMIN">Administrador (gestión de usuarios y API)</option>
               </select>
-              <button type="button" className="linkbutton" onClick={() => removeMember(m.user_id)}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className="panel">
-        <h2>Pending invitations</h2>
-        <ul>
-          {invitations.filter((i) => i.status === "PENDING").map((i) => (
-            <li key={i.id}>
-              {i.email} — {i.role} — expires {new Date(i.expires_at).toLocaleDateString()}
-              <button type="button" className="linkbutton" onClick={() => revoke(i.id)}>
-                Revoke
-              </button>
-            </li>
-          ))}
-          {!invitations.filter((i) => i.status === "PENDING").length && <p>No pending invitations.</p>}
-        </ul>
-      </section>
-    </main>
+            </label>
+            <button type="submit">Enviar invitación</button>
+          </form>
+
+          <div className="section-head" style={{ marginTop: 8 }}>
+            <h2>Invitaciones emitidas</h2>
+            <Badge>{invitations.length}</Badge>
+          </div>
+          {invitations.length === 0 ? (
+            <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>Sin invitaciones recientes.</p>
+          ) : (
+            <ul className="clean-list">
+              {invitations.map((inv) => (
+                <li key={inv.id}>
+                  <div>
+                    <strong>{inv.email}</strong>
+                    <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                      {translateRole(inv.role)} · {inv.status}
+                    </div>
+                  </div>
+                  {inv.status === "pending" && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      style={{ color: "var(--danger)" }}
+                      onClick={() => void revokeInvitation(inv.id)}
+                    >
+                      Revocar
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </AppShell>
   );
 }

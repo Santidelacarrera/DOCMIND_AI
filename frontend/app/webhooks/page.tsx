@@ -1,194 +1,244 @@
 "use client";
-import { useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import Nav from "../../components/Nav";
-import { api } from "../../lib/api";
 
-type Webhook = {
+import Link from "next/link";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import AppShell from "../../components/AppShell";
+import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { api } from "../../lib/api";
+import { formatDateTimeCL } from "../../lib/format";
+import { useWorkspace } from "../../lib/workspace";
+
+type WebhookRow = {
   id: string;
   url: string;
   description: string | null;
   events: string[];
-  project_ids?: string[] | null;
+  project_ids: string[] | null;
   active: boolean;
   last_delivery_at: string | null;
-  last_delivery_status: number | null;
+  last_delivery_status: string | null;
 };
+
 type Project = { id: string; name: string };
 
-const EVENT_OPTIONS = ["document.completed", "document.failed"];
-
-export default function Webhooks() {
-  const router = useRouter();
-  const [org, setOrg] = useState("");
-  const [items, setItems] = useState<Webhook[]>([]);
+export default function WebhooksPage() {
+  const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
+  const [userEmail, setUserEmail] = useState("");
+  const [hooks, setHooks] = useState<WebhookRow[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
   const [url, setUrl] = useState("");
   const [description, setDescription] = useState("");
   const [events, setEvents] = useState<string[]>(["document.completed"]);
-  const [message, setMessage] = useState("");
-  const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
+  const [signingSecret, setSigningSecret] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api("/api/v1/auth/me").then(async (res) => {
+      if (res.ok) {
+        const me = (await res.json()) as { email?: string };
+        if (me.email) setUserEmail(me.email);
+      }
+    });
+  }, []);
 
   const load = useCallback(async () => {
-    const orgs = await api("/api/v1/organizations");
-    if (!orgs.ok) {
-      router.replace("/login");
-      return;
-    }
-    const first = ((await orgs.json()) as { id: string }[])[0];
-    if (!first) return;
-    setOrg(first.id);
-    const [res, pRes] = await Promise.all([
-      api(`/api/v1/webhooks?organization_id=${first.id}`),
-      api(`/api/v1/projects?organization_id=${first.id}`),
+    if (!orgId) return;
+    const [wRes, pRes] = await Promise.all([
+      api(`/api/v1/webhooks?organization_id=${orgId}`),
+      api(`/api/v1/projects?organization_id=${orgId}`),
     ]);
-    if (res.ok) setItems(await res.json());
+    if (wRes.ok) setHooks((await wRes.json()) as WebhookRow[]);
     if (pRes.ok) setProjects((await pRes.json()) as Project[]);
-  }, [router]);
+  }, [orgId]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
 
-  function toggleEvent(event: string) {
-    setEvents((current) =>
-      current.includes(event) ? current.filter((e) => e !== event) : [...current, event],
-    );
-  }
-
-  function toggleProject(pid: string) {
-    setSelectedProjects((current) =>
-      current.includes(pid) ? current.filter((x) => x !== pid) : [...current, pid],
-    );
-  }
-
-  async function submit(e: FormEvent) {
+  async function createHook(e: FormEvent) {
     e.preventDefault();
-    setRevealedSecret(null);
-    const payload: Record<string, unknown> = {
-      url,
-      description: description || null,
-      events,
-    };
-    if (selectedProjects.length > 0) {
-      payload.project_ids = selectedProjects;
-    }
-    const res = await api(`/api/v1/webhooks?organization_id=${org}`, {
+    if (!orgId || !url.trim() || events.length === 0) return;
+    setError(null);
+    setNotice(null);
+    setSigningSecret(null);
+    const res = await api(`/api/v1/webhooks?organization_id=${orgId}`, {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        url: url.trim(),
+        description: description.trim() || null,
+        events,
+        project_ids: selectedProjects.length > 0 ? selectedProjects : null,
+      }),
     });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(body.detail || "No se pudo registrar el webhook (verifica URL HTTPS válida).");
+      return;
+    }
+    const created = (await res.json()) as { signing_secret?: string };
+    setSigningSecret(created.signing_secret ?? null);
+    setNotice("Webhook creado. Guarda ahora el secreto de firma.");
+    setUrl("");
+    setDescription("");
+    setSelectedProjects([]);
+    await load();
+  }
+
+  async function removeHook(id: string) {
+    if (!orgId) return;
+    setError(null);
+    const res = await api(`/api/v1/webhooks/${id}?organization_id=${orgId}`, { method: "DELETE" });
     if (res.ok) {
-      const body = await res.json();
-      setRevealedSecret(body.signing_secret);
-      setUrl("");
-      setDescription("");
-      setSelectedProjects([]);
-      setMessage("Webhook created. Copy the signing secret now — it won't be shown again.");
+      setSigningSecret(null);
+      setNotice("Webhook eliminado.");
       await load();
-    } else {
-      const body = await res.json().catch(() => ({}));
-      setMessage(
-        body.detail === "WEBHOOK_URL_NOT_ALLOWED" || body.detail === "WEBHOOK_URL_MUST_BE_HTTPS"
-          ? "That URL isn't allowed (it must be a public HTTPS endpoint)."
-          : "Could not create the webhook.",
-      );
     }
   }
 
-  async function remove(id: string) {
-    const res = await api(`/api/v1/webhooks/${id}?organization_id=${org}`, { method: "DELETE" });
-    if (res.ok) {
-      setMessage("Webhook deleted.");
-      await load();
-    }
+  if (ready && !authenticated) {
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <h1>Sesión requerida</h1>
+          <Link href="/login" className="btn">
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <main>
-      <Nav current="webhooks" />
-      <section className="panel">
-        <h1>Webhooks</h1>
-        <p>
-          Get a signed POST request whenever a document finishes processing.
-          Verify the <code>X-DocMind-Signature</code> header as{" "}
-          <code>sha256=HMAC_SHA256(signing_secret, raw_body)</code>.
-        </p>
-        <form onSubmit={submit}>
-          <label>
-            Endpoint URL
-            <input
-              type="url"
-              placeholder="https://your-system.example.com/hooks/docmind"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Description (optional)
-            <input value={description} onChange={(e) => setDescription(e.target.value)} />
-          </label>
-          <fieldset>
-            <legend>Events</legend>
-            {EVENT_OPTIONS.map((event) => (
-              <label key={event}>
-                <input
-                  type="checkbox"
-                  checked={events.includes(event)}
-                  onChange={() => toggleEvent(event)}
-                />
-                {event}
-              </label>
-            ))}
-          </fieldset>
-          {projects.length > 0 && (
+    <AppShell current="webhooks" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
+      <PageHeader
+        eyebrow="Notificaciones salientes"
+        title="Webhooks firmados con HMAC"
+        description="Recibe avisos en tiempo real cuando un documento finaliza o falla su procesamiento, con protección SSRF y verificación criptográfica."
+      />
+
+      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+      {(notice || signingSecret) && (
+        <div style={{ marginBottom: 14 }}>
+          <AlertBanner tone={signingSecret ? "warn" : "ok"}>
+            {notice}
+            {signingSecret && (
+              <>
+                {" "}
+                Secreto HMAC: <code>{signingSecret}</code>
+              </>
+            )}
+          </AlertBanner>
+        </div>
+      )}
+
+      <div className="grid-2">
+        <section className="panel stack">
+          <h2>Registrar nuevo webhook</h2>
+          <form onSubmit={createHook}>
+            <label>
+              URL de destino (HTTPS)
+              <input
+                type="url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://api.tuempresa.cl/webhooks/docmind"
+                required
+              />
+            </label>
+            <label>
+              Descripción (opcional)
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Notificación hacia sistema contable"
+              />
+            </label>
             <fieldset>
-              <legend>Filter by project (optional — leave unchecked for all projects)</legend>
-              {projects.map((p) => (
-                <label key={p.id}>
+              <legend>Eventos suscritos</legend>
+              {["document.completed", "document.failed"].map((ev) => (
+                <label key={ev} className="inline-check">
                   <input
                     type="checkbox"
-                    checked={selectedProjects.includes(p.id)}
-                    onChange={() => toggleProject(p.id)}
+                    checked={events.includes(ev)}
+                    onChange={(e) =>
+                      setEvents((prev) =>
+                        e.target.checked ? [...prev, ev] : prev.filter((x) => x !== ev),
+                      )
+                    }
                   />
-                  {p.name}
+                  <code>{ev}</code>
                 </label>
               ))}
             </fieldset>
+
+            {projects.length > 0 && (
+              <fieldset>
+                <legend>Limitar a proyectos (opcional)</legend>
+                {projects.map((p) => (
+                  <label key={p.id} className="inline-check">
+                    <input
+                      type="checkbox"
+                      checked={selectedProjects.includes(p.id)}
+                      onChange={(e) =>
+                        setSelectedProjects((prev) =>
+                          e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id),
+                        )
+                      }
+                    />
+                    <span>{p.name}</span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+
+            <button type="submit" disabled={events.length === 0}>
+              Crear webhook
+            </button>
+          </form>
+        </section>
+
+        <section className="panel stack">
+          <div className="section-head">
+            <h2>Webhooks configurados</h2>
+            <Badge>{hooks.length}</Badge>
+          </div>
+          {hooks.length === 0 ? (
+            <EmptyState
+              title="Sin webhooks activos"
+              description="Registra una URL externa para recibir notificaciones automáticas."
+            />
+          ) : (
+            <ul className="clean-list">
+              {hooks.map((h) => (
+                <li key={h.id}>
+                  <div>
+                    <strong>{h.url}</strong>
+                    <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                      {h.events.join(", ")}
+                      {h.project_ids && h.project_ids.length > 0 ? ` · Proyectos: ${h.project_ids.length}` : ""}
+                      {h.last_delivery_at ? ` · Última entrega: ${formatDateTimeCL(h.last_delivery_at)}` : ""}
+                    </div>
+                  </div>
+                  <div className="toolbar">
+                    <Badge tone={h.active ? "ok" : "neutral"}>{h.active ? "Activo" : "Inactivo"}</Badge>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      style={{ color: "var(--danger)" }}
+                      onClick={() => void removeHook(h.id)}
+                    >
+                      Eliminar
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-          <button disabled={!events.length}>Create webhook</button>
-        </form>
-        {message && <p role="status">{message}</p>}
-        {revealedSecret && (
-          <p>
-            Signing secret: <code>{revealedSecret}</code>
-          </p>
-        )}
-      </section>
-      <section className="panel">
-        <h2>Configured webhooks</h2>
-        <ul>
-          {items.map((w) => (
-            <li key={w.id}>
-              <strong>{w.url}</strong> — {w.events.join(", ")}
-              {w.project_ids && w.project_ids.length > 0
-                ? ` · Projects: ${w.project_ids.length}`
-                : " · All projects"}
-              <br />
-              <small>
-                {w.last_delivery_at
-                  ? `Last delivery ${new Date(w.last_delivery_at).toLocaleString()} (HTTP ${w.last_delivery_status ?? "—"})`
-                  : "No deliveries yet"}
-              </small>
-              <button type="button" className="linkbutton" onClick={() => remove(w.id)}>
-                Delete
-              </button>
-            </li>
-          ))}
-          {!items.length && <p>No webhooks configured.</p>}
-        </ul>
-      </section>
-    </main>
+        </section>
+      </div>
+    </AppShell>
   );
 }

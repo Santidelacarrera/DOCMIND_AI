@@ -1,6 +1,7 @@
 """Upload, processing, download, extraction review and export."""
 
 import csv
+import difflib
 import hashlib
 import io
 import json
@@ -58,7 +59,7 @@ from app.models import (
     User,
     utcnow,
 )
-from app.processing import ProcessingError, extract_any_pages, extract_docx_pages
+from app.processing import ProcessingError, extract_any_pages, extract_docx_pages, extract_pdf_pages
 from app.project_access import accessible_project_ids, require_document, require_project
 from app.rate_limit import enforce
 from app.retention import delete_objects, scrub_derived_text
@@ -279,11 +280,15 @@ def list_documents(
     category: str | None = Query(default=None, max_length=64),
     tag: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
+    include_deleted: bool = Query(default=False),
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
     org_id = api_support.organization_id(organization_id)
-    membership(org_id, user, db, scope="documents:read")
+    if include_deleted:
+        membership(org_id, user, db, Role.admin, scope="documents:read")
+    else:
+        membership(org_id, user, db, scope="documents:read")
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
@@ -309,10 +314,11 @@ def list_documents(
         )
         .where(
             Document.organization_id == org_id,
-            Document.deleted_at.is_(None),
             Document.project_id.in_(visible),
         )
     )
+    if not include_deleted:
+        query = query.where(Document.deleted_at.is_(None))
     if status is not None:
         query = query.where(ProcessingJob.status == status)
     if category is not None and category.strip():
@@ -346,6 +352,7 @@ def list_documents(
                 "status": job_status.value if job_status else None,
                 "failure_code": failure_code,
                 "created_at": d.created_at,
+                "deleted_at": d.deleted_at,
                 "project_id": str(d.project_id),
             }
         )
@@ -503,6 +510,134 @@ def upload_document_version(
         raise
     _enqueue(job.id)
     return {"document_id": str(item.id), "job_id": str(job.id), "status": job.status.value}
+
+
+@router.get("/api/v1/documents/{document_id}/versions")
+def list_document_versions(
+    document_id: uuid.UUID,
+    organization_id: str,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Chronological immutable version history for a document."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    item = require_document(db, org_id, user, document_id)
+    versions = db.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == item.id)
+        .order_by(DocumentVersion.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": str(v.id),
+            "document_id": str(v.document_id),
+            "version": v.version,
+            "checksum": v.checksum,
+            "created_at": v.created_at,
+        }
+        for v in versions
+    ]
+
+
+def _extract_version_lines(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
+    try:
+        mime = formats.detect_format(filename, blob).mime_type
+    except formats.UnsafeFormat:
+        mime = fallback_mime
+    fmt = formats.format_from_mime(mime)
+    if fmt == "docx":
+        pages = extract_docx_pages(blob)
+    elif fmt == "pdf":
+        pages = extract_pdf_pages(blob)
+    else:
+        pages = list(extract_any_pages(blob, mime).pages)
+    lines: list[str] = []
+    for idx, page in enumerate(pages, start=1):
+        lines.append(f"[Página {idx}]")
+        lines.extend(line.rstrip() for line in (page or "").splitlines())
+    return lines
+
+
+@router.get("/api/v1/documents/{document_id}/versions/diff")
+def diff_document_versions(
+    document_id: uuid.UUID,
+    organization_id: str,
+    from_version: int | None = None,
+    to_version: int | None = None,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Compare extracted textual lines between two immutable versions of an authorized document."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    item = require_document(db, org_id, user, document_id)
+    versions = list(
+        db.scalars(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id == item.id)
+            .order_by(DocumentVersion.version.asc())
+        ).all()
+    )
+    if len(versions) < 2:
+        raise HTTPException(409, "MULTIPLE_VERSIONS_REQUIRED")
+    by_num = {v.version: v for v in versions}
+    v_from = by_num.get(from_version) if from_version is not None else versions[-2]
+    v_to = by_num.get(to_version) if to_version is not None else versions[-1]
+    if v_from is None or v_to is None:
+        raise HTTPException(404, "DOCUMENT_VERSION_NOT_FOUND")
+    try:
+        blob_from = storage.get(owned_key(org_id, v_from.storage_key))
+        blob_to = storage.get(owned_key(org_id, v_to.storage_key))
+    except (StorageAccessError, FileNotFoundError):
+        raise HTTPException(404, "DOCUMENT_VERSION_NOT_FOUND") from None
+
+    try:
+        lines_from = _extract_version_lines(blob_from, item.filename, item.mime_type)
+        lines_to = _extract_version_lines(blob_to, item.filename, item.mime_type)
+    except ProcessingError as exc:
+        raise HTTPException(422, exc.code) from None
+
+    raw_diff = list(
+        difflib.unified_diff(
+            lines_from,
+            lines_to,
+            fromfile=f"v{v_from.version}",
+            tofile=f"v{v_to.version}",
+            lineterm="",
+            n=2,
+        )
+    )
+    diff_rows: list[dict[str, str]] = []
+    added = 0
+    removed = 0
+    for row in raw_diff[2:]:  # skip --- / +++ file headers
+        if row.startswith("+"):
+            added += 1
+            kind = "add"
+        elif row.startswith("-"):
+            removed += 1
+            kind = "remove"
+        elif row.startswith("@@"):
+            kind = "hunk"
+        else:
+            kind = "context"
+        if len(diff_rows) < 400:
+            diff_rows.append({"type": kind, "text": row})
+
+    return {
+        "document_id": str(item.id),
+        "filename": item.filename,
+        "from_version": v_from.version,
+        "to_version": v_to.version,
+        "stats": {
+            "added": added,
+            "removed": removed,
+            "changed": added + removed,
+            "truncated": len(raw_diff) - 2 > 400,
+        },
+        "lines": diff_rows,
+    }
 
 
 @router.get("/api/v1/documents/{document_id}/status")

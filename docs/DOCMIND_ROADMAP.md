@@ -1,4 +1,22 @@
-# DocMind AI — Roadmap priorizado (2026-11-10)
+# DocMind AI — Roadmap (1.0 y 1.1)
+
+## DOCMIND AI 1.0 y Ciclo de Endurecimiento v1.0.1 (Ramas `feat/docmind-1.0-enterprise` y `feat/docmind-1.1-autonomous`)
+- Seguridad Zero Trust: MFA TOTP, recuperación de contraseña, revocación de sesiones, SSO OIDC con PKCE S256 tras `FEATURE_SSO_OIDC_ENABLED=false`, RLS hasta migración `0016` y validación en vivo Qdrant + ClamAV EICAR + Moto S3 + Mailpit (`test_live_services.py` 4/4).
+- Experiencia visual *Archival Precision* en español de Chile (`es-CL`), onboarding guiado `/onboarding`, visor partido con búsqueda/resaltado, diff textual entre versiones (`v1` vs `v2`), paleta global `Ctrl+K`, contraste WCAG 2.1 AA verificado con `@axe-core/playwright`, analítica real y papelera recuperable.
+- Ingesta nativa de XML tributario SII DTE (`defusedxml`), optimización de distancia de edición (Myers bit-parallel) e índices compuestos multi-tenant (`0016`).
+- **DocMind Assistant** multimodal: 10 herramientas ORM (`tools.py` 87 % cobertura), streaming SSE, citas por afirmación con versión preservada, exportación auditada (`MD`/`JSON`), abstención, detección de contradicciones, confirmaciones humanas, control de costos IA, voz STT/TTS con retención cero y pasarela WebSocket `WS /api/v1/assistant/voice/realtime` tras `FEATURE_REALTIME_VOICE_ENABLED=false`.
+- Cumplimiento normativo chileno actualizado (Ley N° 19.628 / Ley N° 21.719 modificada por **Ley N° 21.855** -> **15 de octubre de 2027**).
+
+## Siguiente versión — DOCMIND AI 1.1 (Tras 3 pilotos comerciales)
+1. **Activación en producción de voz bidireccional en tiempo real (`FEATURE_REALTIME_VOICE_ENABLED=true`):** validar en staging con `AUDIO_PROVIDER=openai` o pasarela WebRTC de baja latencia sobre `WS /api/v1/assistant/voice/realtime` según feedback de pilotos.
+2. **Habilitación en producción de SSO OIDC y evaluación SAML 2.0:** activar `FEATURE_SSO_OIDC_ENABLED=true` con IdPs reales (Google Workspace / Microsoft Entra ID) y agregar SAML 2.0 si clientes Enterprise lo requieren.
+3. **Conectores contables y ERP prioritarios en Chile:** validación tras pilotos (p. ej. Bsale, Defontana o Nubox y validación de firma electrónica SII sobre DTE reales según feedback de clientes).
+4. **Evaluación neuronal NLI (`DebertaNLI`) y calibración de confianza:** tras reunir corpus anonimizado con autorización en pilotos.
+5. **Activación controlada de pasarela comercial en vivo:** habilitar `BILLING_LIVE_ENABLED=true` con Stripe / Mercado Pago / Transbank previa aprobación comercial y legal.
+
+---
+
+## Histórico de Bloques Anteriores (2026-11-10)
 
 Regla: no se abren funcionalidades nuevas mientras haya un P0 abierto en el flujo principal. Hoy no queda ningún P0 de código abierto; los bloqueos que quedan dependen de cuentas, datos o decisiones del propietario.
 

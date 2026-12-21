@@ -36,8 +36,18 @@ def main() -> int:
     parser.add_argument("--api", default="http://localhost:8000")
     parser.add_argument("--questions", type=int, default=100)
     parser.add_argument("--concurrency", type=int, default=4)
+    parser.add_argument(
+        "--profile",
+        type=int,
+        choices=(10, 50, 100),
+        default=None,
+        help="Concurrency test target (10, 50 or 100 concurrent users; test profile only, not capacity promise)",
+    )
     parser.add_argument("--conversations", action="store_true")
     args = parser.parse_args()
+    if args.profile is not None:
+        args.concurrency = args.profile
+        args.questions = max(args.questions, args.profile * 4)
     client = httpx.Client(base_url=args.api, timeout=60)
     password = "Load-" + uuid.uuid4().hex[:12] + "!aA1"
     account = client.post("/api/v1/auth/register", json={

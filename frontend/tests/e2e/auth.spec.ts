@@ -10,10 +10,10 @@ test("a registered user can sign in and reach the dashboard", async ({ page, req
   });
   expect(registration.status()).toBe(201);
   await page.goto("/login");
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  await page.getByLabel("Correo electrónico").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole("heading", { name: "Documents, under control." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Panel de control" })).toBeVisible();
 });

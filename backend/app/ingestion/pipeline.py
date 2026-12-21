@@ -122,6 +122,9 @@ class IngestionPipeline:
             return formats.PNG_MIME
         if content.startswith(b"\xff\xd8\xff"):
             return formats.JPEG_MIME
+        stripped = content.lstrip(b"\xef\xbb\xbf \t\r\n")
+        if stripped.startswith((b"<?xml", b"<DTE", b"<EnvioDTE")):
+            return formats.XML_MIME
         return "application/pdf"
 
     def _prepare(

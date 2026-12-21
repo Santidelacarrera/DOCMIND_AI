@@ -59,10 +59,18 @@ async function ensureCsrfToken(path: string, method: string) {
 export async function api(path: string, init: RequestInit = {}) {
   const method = (init.method ?? "GET").toUpperCase();
   await ensureCsrfToken(path, method);
+  const headers = new Headers(init.headers);
+  const csrf = csrfHeaders();
+  Object.entries(csrf).forEach(([k, v]) => {
+    if (!headers.has(k)) headers.set(k, String(v));
+  });
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(`${API_URL}${path}`, {
     credentials: "include",
     ...init,
-    headers: { "Content-Type": "application/json", ...csrfHeaders(), ...init.headers },
+    headers,
   });
   if (response.ok) {
     if (path.startsWith("/api/v1/auth/logout")) {

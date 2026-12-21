@@ -83,7 +83,7 @@ def test_answers_quoting_a_deleted_document_are_withdrawn(register: Any, client:
     turns = _turns(client, acct, conv)
     assistant = turns[1]
     assert assistant["withdrawn"] is True and assistant["text"] == WITHDRAWN and assistant["citations"] == []
-    assert all("1200" not in str(t) for t in turns)
+    assert all("1200" not in str({k: v for k, v in t.items() if k != "created_at"}) for t in turns)
 
 
 def test_answers_from_a_case_the_user_lost_access_to_are_withdrawn(register: Any, client: Any, env: Any) -> None:  # noqa: F811
@@ -102,7 +102,9 @@ def test_answers_from_a_case_the_user_lost_access_to_are_withdrawn(register: Any
         db.execute(delete(ProjectMember).where(ProjectMember.user_id == member_id))
         db.commit()
     turns = _turns(client, member, conv, owner.org)
-    assert turns[1]["withdrawn"] is True and all("1200" not in str(t) for t in turns)
+    assert turns[1]["withdrawn"] is True and all(
+        "1200" not in str({k: v for k, v in t.items() if k != "created_at"}) for t in turns
+    )
     # And the withdrawn turn is not fed back as memory: a new question cannot see the case either.
     again = _ask(client, member, conv, owner.org).json()
     assert again["abstained"] is True and "1200" not in again["answer"]

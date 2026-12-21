@@ -213,7 +213,29 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     smtp_from: str = "DocMind AI <no-reply@docmind.ai>"
     invitation_expiry_hours: int = 72
+    password_reset_expiry_minutes: int = Field(default=30, ge=5, le=1440)
     frontend_base_url: str = "http://localhost:3000"
+
+    # ---- Enterprise Agent & Multimodal Feature Flags ------------------------
+    feature_agent_enabled: bool = True
+    feature_voice_enabled: bool = True
+    feature_realtime_voice_enabled: bool = False
+    voice_realtime_max_concurrent_sessions: int = Field(default=3, ge=1, le=50)
+    agent_max_steps: int = Field(default=4, ge=1, le=10)
+    agent_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    audio_provider: Literal["mock", "openai"] = "mock"
+    audio_max_upload_bytes: int = Field(default=10_485_760, ge=1024, le=52_428_800)
+    audio_max_duration_seconds: int = Field(default=120, ge=10, le=600)
+    ai_monthly_budget_usd: float = Field(default=0.0, ge=0.0)
+    ai_pricing_json: str | None = None
+
+    # ---- Enterprise OIDC SSO (feature-flagged) ------------------------------
+    feature_sso_oidc_enabled: bool = False
+    oidc_issuer_url: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: SecretStr | None = None
+    oidc_redirect_uri: str | None = None
+    oidc_allowed_domains: str = ""
 
     # ---- Observability --------------------------------------------------------
     log_level: str = "INFO"
@@ -310,6 +332,8 @@ class Settings(BaseSettings):
                     raise ValueError("MERCADOPAGO_ACCESS_TOKEN is required when BILLING_PROVIDER=mercadopago")
                 if self.billing_provider == "transbank" and not self.transbank_api_key:
                     raise ValueError("TRANSBANK_API_KEY is required when BILLING_PROVIDER=transbank")
+            if self.audio_provider == "openai" and not self.openai_api_key:
+                raise ValueError("OPENAI_API_KEY is required when AUDIO_PROVIDER=openai")
         return self
 
     @property

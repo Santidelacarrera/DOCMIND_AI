@@ -21,6 +21,8 @@ documento_*.txt
 *.log
 *.egg-info/
 *.tsbuildinfo
+.coverage
+coverage.xml
 eval_reports/
 celerybeat-schedule*
 

@@ -24,11 +24,11 @@ test("a second tenant cannot read or export a manipulated document id", async ({
   expect([403, 404]).toContain((await request.get(`${API}/api/v1/documents/${documentId}?organization_id=${accountB.organization_id}`, { headers })).status());
   expect([403, 404]).toContain((await request.get(`${API}/api/v1/documents/${documentId}/export?organization_id=${accountB.organization_id}&format=xlsx`, { headers })).status());
   await page.goto("/login");
-  await page.getByLabel("Email").fill(bEmail);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Correo electrónico").fill(bEmail);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto(`/documents/${documentId}`);
-  await expect(page.getByText("Document not found or not available.")).toBeVisible();
+  await expect(page.getByText("No se encontró el documento o no tienes permiso para verlo.")).toBeVisible();
   await expect(page.getByText("tenant-a.pdf")).toHaveCount(0);
 });

@@ -24,6 +24,10 @@ from tests.conftest import make_pdf
 PUBLIC_OR_USER_LEVEL = {
     "/health", "/ready", "/metrics", "/api/v1/plans", "/api/v1/billing/webhooks/{provider}",
     "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me",
+    "/api/v1/auth/sessions/revoke-all", "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/confirm", "/api/v1/auth/change-password",
+    "/api/v1/auth/mfa/setup", "/api/v1/auth/mfa/enable", "/api/v1/auth/mfa/disable",
+    "/api/v1/auth/sso/providers", "/api/v1/auth/sso/oidc/start", "/api/v1/auth/sso/oidc/callback",
     "/api/v1/organizations", "/api/v1/invitations/accept",
 }
 # Minimal valid bodies so request validation (422) cannot mask a missing authorization check.
@@ -42,6 +46,10 @@ BODIES: dict[tuple[str, str], Any] = {
         "topic": "audit",
     },
     ("POST", "/api/v1/ask"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/assistant/chat"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/assistant/confirm/{action_id}"): {"approved": True},
+    ("POST", "/api/v1/assistant/voice/synthesize"): {"text": "Prueba de voz"},
     ("POST", "/api/v1/conversations"): {"project_id": None},
     ("POST", "/api/v1/conversations/{conversation_id}/ask"): {"question": "outsider attempt to read"},
     ("PATCH", "/api/v1/billing/subscription"): {"plan": "STARTER"},
@@ -63,6 +71,7 @@ EXTRA_QUERY = {
     ("POST", "/api/v1/schemas"): "&name=evil",
     ("POST", "/api/v1/api-keys"): "&name=evil",
     ("POST", "/api/v1/documents"): "&project_id={project_id}",
+    ("POST", "/api/v1/assistant/attachments"): "&project_id={project_id}",
 }
 
 
@@ -107,6 +116,7 @@ class World:
             # Same for conversations: membership, then ownership, are checked before anything else.
             "conversation_id": str(uuid.uuid4()),
             "memory_id": str(uuid.uuid4()),
+            "action_id": str(uuid.uuid4()),
         }
         self.secrets = [
             self.document, "victim-secret-contract", self.schema, "victim-schema", self.webhook,
@@ -120,9 +130,13 @@ class World:
             path = path.replace("{" + name + "}", value)
         extra = EXTRA_QUERY.get((method, template), "").replace("{project_id}", self.project)
         url = f"{path}?organization_id={org}{extra}"
-        if (method, template) == ("POST", "/api/v1/documents"):
+        if (method, template) in {("POST", "/api/v1/documents"), ("POST", "/api/v1/assistant/attachments")}:
             return self.client.post(
                 url, files={"file": ("x.pdf", make_pdf(), "application/pdf")}, headers=headers
+            )
+        if (method, template) == ("POST", "/api/v1/assistant/voice/transcribe"):
+            return self.client.post(
+                url, files={"file": ("x.wav", b"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav")}, headers=headers
             )
         if (method, template) == ("POST", "/api/v1/documents/{document_id}/versions"):
             return self.client.post(

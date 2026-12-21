@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import uuid
+from datetime import timedelta
 from secrets import token_urlsafe
 
 from fastapi import (
@@ -12,27 +13,33 @@ from fastapi import (
     Request,
     Response,
 )
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import rls
+from app import mfa, rls, sso
 from app.api_support import Name, audit
 from app.core import settings
 from app.db import get_db
 from app.models import (
     Organization,
     OrganizationMember,
+    PasswordResetToken,
     Role,
     User,
+    as_aware_utc,
+    utcnow,
 )
+from app.notifications import email_provider, password_reset_email
 from app.rate_limit import enforce
 from app.security import (
     create_access_token,
     hash_password,
     require_user,
     verify_login_password,
+    verify_password,
 )
 
 logger = logging.getLogger("docmind")
@@ -78,6 +85,30 @@ COMMON_PASSWORDS = frozenset(
 class LoginInput(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)
+    totp_code: str | None = Field(default=None, max_length=12)
+
+
+class PasswordResetRequestInput(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirmInput(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class ChangePasswordInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class MfaCodeInput(BaseModel):
+    totp_code: str = Field(min_length=6, max_length=12)
+
+
+class MfaDisableInput(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+    totp_code: str = Field(min_length=6, max_length=12)
 
 
 
@@ -159,6 +190,17 @@ def login(
             request.client.host if request.client else "unknown",
         )
         raise HTTPException(401, "INVALID_CREDENTIALS")
+    if user.mfa_enabled:
+        if not payload.totp_code or not payload.totp_code.strip():
+            raise HTTPException(401, "MFA_REQUIRED")
+        if not user.mfa_secret_encrypted:
+            raise HTTPException(401, "INVALID_MFA_CODE")
+        try:
+            secret = mfa.open_mfa_secret(user.id, user.mfa_secret_encrypted)
+        except mfa.MfaIntegrityError:
+            raise HTTPException(401, "INVALID_MFA_CODE") from None
+        if not mfa.verify_totp(secret, payload.totp_code):
+            raise HTTPException(401, "INVALID_MFA_CODE")
     rls.set_user(db, user.id)  # the login audit row is the user's own (no organization)
     audit(db, "login", "user", str(user.id), user)
     db.commit()
@@ -170,6 +212,7 @@ def login(
 @router.post("/api/v1/auth/logout", status_code=204)
 def logout(user: User = Depends(require_user), db: Session = Depends(get_db)) -> Response:
     user.session_version += 1
+    rls.set_user(db, user.id)
     audit(db, "logout", "user", str(user.id), user)
     db.commit()
     config = settings()
@@ -185,10 +228,173 @@ def logout(user: User = Depends(require_user), db: Session = Depends(get_db)) ->
     return response
 
 
+@router.post("/api/v1/auth/sessions/revoke-all", status_code=204)
+def revoke_all_sessions(user: User = Depends(require_user), db: Session = Depends(get_db)) -> Response:
+    """Invalidate every active JWT across all devices for this account."""
+    user.session_version += 1
+    rls.set_user(db, user.id)
+    audit(db, "sessions.revoke_all", "user", str(user.id), user)
+    db.commit()
+    config = settings()
+    response = Response(status_code=204)
+    for name, http_only in (("access_token", True), ("csrf_token", False)):
+        response.delete_cookie(
+            name,
+            httponly=http_only,
+            secure=config.effective_cookie_secure,
+            samesite=config.cookie_samesite,
+            path="/",
+        )
+    return response
+
+
+@router.post("/api/v1/auth/password-reset/request", status_code=202)
+def request_password_reset(
+    payload: PasswordResetRequestInput,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Send a single-use password reset link if the email exists; never reveals account existence."""
+    email = payload.email.lower()
+    enforce(request, "password_reset_request", settings().rate_limit_login)
+    enforce(request, "password_reset_account", settings().rate_limit_login, subject=email)
+    user = db.scalar(select(User).where(User.email == email))
+    if user is not None and user.is_active:
+        raw_token = token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+        expires = utcnow() + timedelta(minutes=settings().password_reset_expiry_minutes)
+        db.add(PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires))
+        rls.set_user(db, user.id)
+        audit(db, "password.reset.request", "user", str(user.id), user)
+        db.commit()
+        reset_url = f"{settings().frontend_base_url}/forgot-password?token={raw_token}"
+        subject, body = password_reset_email(reset_url)
+        try:
+            email_provider.send(email, subject, body)
+        except Exception:
+            logger.warning("password reset email delivery failed user_id=%s", user.id)
+    return {"status": "accepted"}
+
+
+@router.post("/api/v1/auth/password-reset/confirm")
+def confirm_password_reset(
+    payload: PasswordResetConfirmInput,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Verify single-use reset token, update password and revoke all active sessions."""
+    enforce(request, "password_reset_confirm", settings().rate_limit_login)
+    token_hash = hashlib.sha256(payload.token.encode()).hexdigest()
+    reset_row = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
+    if (
+        reset_row is None
+        or reset_row.used_at is not None
+        or as_aware_utc(reset_row.expires_at) < utcnow()
+    ):
+        raise HTTPException(400, "INVALID_OR_EXPIRED_RESET_TOKEN")
+    user = db.get(User, reset_row.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(400, "INVALID_OR_EXPIRED_RESET_TOKEN")
+    problem = password_problem(payload.new_password, user.email)
+    if problem:
+        raise HTTPException(422, problem)
+    user.password_hash = hash_password(payload.new_password)
+    user.session_version += 1
+    reset_row.used_at = utcnow()
+    rls.set_user(db, user.id)
+    audit(db, "password.reset.confirm", "user", str(user.id), user)
+    db.commit()
+    return {"status": "password_updated"}
+
+
+@router.post("/api/v1/auth/change-password")
+def change_password(
+    payload: ChangePasswordInput,
+    request: Request,
+    response: Response,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Change password for authenticated user, revoking prior sessions and refreshing current session."""
+    enforce(request, "change_password", settings().rate_limit_login)
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(401, "INVALID_CREDENTIALS")
+    problem = password_problem(payload.new_password, user.email)
+    if problem:
+        raise HTTPException(422, problem)
+    user.password_hash = hash_password(payload.new_password)
+    user.session_version += 1
+    rls.set_user(db, user.id)
+    audit(db, "password.change", "user", str(user.id), user)
+    db.commit()
+    token = create_access_token(user)
+    csrf = set_session_cookies(response, token)
+    return {"status": "password_updated", "access_token": token, "token_type": "bearer", "csrf_token": csrf}
+
+
+@router.post("/api/v1/auth/mfa/setup")
+def mfa_setup(user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict[str, str]:
+    """Generate a new sealed TOTP secret for authenticator enrollment (not active until verified)."""
+    secret = mfa.generate_secret()
+    user.mfa_secret_encrypted = mfa.seal_mfa_secret(user.id, secret)
+    rls.set_user(db, user.id)
+    audit(db, "mfa.setup", "user", str(user.id), user)
+    db.commit()
+    return {"secret": secret, "otpauth_uri": mfa.provisioning_uri(secret, user.email)}
+
+
+@router.post("/api/v1/auth/mfa/enable")
+def mfa_enable(
+    payload: MfaCodeInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    """Verify a TOTP code from the authenticator app and activate MFA for this user."""
+    if not user.mfa_secret_encrypted:
+        raise HTTPException(400, "MFA_NOT_INITIALIZED")
+    try:
+        secret = mfa.open_mfa_secret(user.id, user.mfa_secret_encrypted)
+    except mfa.MfaIntegrityError:
+        raise HTTPException(400, "MFA_NOT_INITIALIZED") from None
+    if not mfa.verify_totp(secret, payload.totp_code):
+        raise HTTPException(400, "INVALID_MFA_CODE")
+    user.mfa_enabled = True
+    rls.set_user(db, user.id)
+    audit(db, "mfa.enable", "user", str(user.id), user)
+    db.commit()
+    return {"mfa_enabled": True}
+
+
+@router.post("/api/v1/auth/mfa/disable")
+def mfa_disable(
+    payload: MfaDisableInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    """Disable TOTP MFA after verifying both password and active TOTP code."""
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(401, "INVALID_CREDENTIALS")
+    if user.mfa_enabled:
+        if not user.mfa_secret_encrypted:
+            raise HTTPException(401, "INVALID_MFA_CODE")
+        try:
+            secret = mfa.open_mfa_secret(user.id, user.mfa_secret_encrypted)
+        except mfa.MfaIntegrityError:
+            raise HTTPException(401, "INVALID_MFA_CODE") from None
+        if not mfa.verify_totp(secret, payload.totp_code):
+            raise HTTPException(401, "INVALID_MFA_CODE")
+    user.mfa_enabled = False
+    user.mfa_secret_encrypted = None
+    rls.set_user(db, user.id)
+    audit(db, "mfa.disable", "user", str(user.id), user)
+    db.commit()
+    return {"mfa_enabled": False}
+
+
 @router.get("/api/v1/auth/me")
 def me(request: Request, user: User = Depends(require_user)) -> dict[str, object]:
     csrf = request.cookies.get("csrf_token")
-    out: dict[str, object] = {"id": str(user.id), "email": user.email}
+    out: dict[str, object] = {"id": str(user.id), "email": user.email, "mfa_enabled": bool(user.mfa_enabled)}
     if csrf:
         out["csrf_token"] = csrf
     return out
@@ -222,3 +428,87 @@ def organizations(
             .where(OrganizationMember.user_id == user.id)
         ).all()
     ]
+
+
+@router.get("/api/v1/auth/sso/providers")
+def sso_providers() -> dict[str, object]:
+    """Report whether enterprise OIDC SSO is enabled for login UI discovery."""
+    enabled = sso.oidc_configured()
+    return {
+        "oidc_enabled": enabled,
+        "oidc_login_url": "/api/v1/auth/sso/oidc/start" if enabled else None,
+    }
+
+
+@router.get("/api/v1/auth/sso/oidc/start")
+def oidc_start(request: Request) -> RedirectResponse:
+    """Start Authorization Code + PKCE OIDC flow with signed HttpOnly state cookie."""
+    enforce(request, "login", settings().rate_limit_login)
+    if not sso.oidc_configured():
+        raise HTTPException(503, "SSO_OIDC_DISABLED")
+    cfg = settings()
+    discovery = sso.fetch_oidc_discovery()
+    state = token_urlsafe(24)
+    verifier, challenge = sso.generate_pkce_pair()
+    auth_url = sso.build_authorization_url(discovery, state=state, challenge=challenge)
+    sealed = sso.seal_oidc_state(state, verifier, cfg.effective_jwt_secret)
+    resp = RedirectResponse(url=auth_url, status_code=302)
+    resp.set_cookie(
+        sso.OIDC_STATE_COOKIE,
+        sealed,
+        httponly=True,
+        secure=cfg.effective_cookie_secure,
+        samesite="lax",
+        max_age=600,
+        path="/",
+    )
+    return resp
+
+
+@router.get("/api/v1/auth/sso/oidc/callback")
+def oidc_callback(
+    code: str,
+    state: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> RedirectResponse:
+    """Complete OIDC PKCE callback, enforce verified email/domain, and issue session cookies."""
+    enforce(request, "login", settings().rate_limit_login)
+    if not sso.oidc_configured():
+        raise HTTPException(503, "SSO_OIDC_DISABLED")
+    cfg = settings()
+    verifier = sso.open_oidc_state(
+        request.cookies.get(sso.OIDC_STATE_COOKIE),
+        state,
+        cfg.effective_jwt_secret,
+    )
+    discovery = sso.fetch_oidc_discovery()
+    email = sso.exchange_code_and_get_email(discovery, code=code, verifier=verifier)
+
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            password_hash=hash_password(token_urlsafe(32)),
+        )
+        org = Organization(id=uuid.uuid4(), name=email.split("@", 1)[1])
+        rls.set_context(db, org.id)
+        rls.set_user(db, user.id)
+        db.add_all([user, org])
+        db.flush()
+        db.add(OrganizationMember(organization_id=org.id, user_id=user.id, role=Role.owner))
+    else:
+        if not user.is_active:
+            raise HTTPException(403, "ACCOUNT_INACTIVE")
+        rls.set_user(db, user.id)
+
+    audit(db, "auth.sso.oidc_login", "user", str(user.id), user)
+    db.commit()
+
+    token = create_access_token(user)
+    target = f"{cfg.frontend_base_url.rstrip('/')}/dashboard"
+    resp = RedirectResponse(url=target, status_code=302)
+    set_session_cookies(resp, token)
+    resp.delete_cookie(sso.OIDC_STATE_COOKIE, path="/")
+    return resp

@@ -29,6 +29,8 @@ MD_MIME = "text/markdown"
 CSV_MIME = "text/csv"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XML_MIME = "application/xml"
+TEXT_XML_MIME = "text/xml"
 PNG_MIME = "image/png"
 JPEG_MIME = "image/jpeg"
 WEBP_MIME = "image/webp"
@@ -36,7 +38,7 @@ TIFF_MIME = "image/tiff"
 
 IMAGE_MIMES = frozenset({PNG_MIME, JPEG_MIME, WEBP_MIME, TIFF_MIME})
 SUPPORTED_EXTENSIONS = frozenset({
-    ".pdf", ".docx", ".txt", ".md", ".csv", ".xlsx", ".pptx",
+    ".pdf", ".docx", ".txt", ".md", ".csv", ".xlsx", ".pptx", ".xml",
     ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff",
 })
 
@@ -113,6 +115,12 @@ def detect_format(filename: str | None, content: bytes) -> FormatSpec:
     if ext == ".csv":
         _assert_plain_text_bytes(content)
         return FormatSpec("csv", CSV_MIME, ".csv")
+    if ext == ".xml":
+        _assert_plain_text_bytes(content)
+        probe = content.lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not probe.startswith(b"<"):
+            raise UnsafeFormat("DOCUMENT_INVALID")
+        return FormatSpec("xml", XML_MIME, ".xml")
     if ext == ".png" and content.startswith(b"\x89PNG\r\n\x1a\n"):
         return FormatSpec("image", PNG_MIME, ".png")
     if ext in (".jpg", ".jpeg") and content.startswith(b"\xff\xd8\xff"):
@@ -137,6 +145,8 @@ def format_from_mime(mime_type: str) -> str:
         return "xlsx"
     if mime_type == PPTX_MIME:
         return "pptx"
+    if mime_type in (XML_MIME, TEXT_XML_MIME):
+        return "xml"
     if mime_type in IMAGE_MIMES:
         return "image"
     return "unknown"
@@ -522,6 +532,23 @@ def extract_structured_document(
         return extract_xlsx(content, reject_active_content=reject_active_content, max_chars=max_chars)
     if mime_type == PPTX_MIME:
         return extract_pptx(content, reject_active_content=reject_active_content, max_chars=max_chars)
+    if mime_type in (XML_MIME, TEXT_XML_MIME):
+        from app.ingestion.dte_xml import extract_xml_document
+
+        try:
+            pages, page_basis, tables_detected, stripped = extract_xml_document(
+                content, reject_active_content=reject_active_content, max_chars=max_chars
+            )
+        except ValueError as exc:
+            raise UnsafeFormat(str(exc)) from None
+        return ExtractedContent(
+            "xml",
+            XML_MIME,
+            pages,
+            page_basis=page_basis,
+            tables_detected=tables_detected,
+            stripped=stripped,
+        )
     if mime_type in IMAGE_MIMES:
         frames = load_image_frames(content, mime_type=mime_type, max_pages=max_ocr_pages)
         return ExtractedContent("image", mime_type, [""] * len(frames), page_basis="explicit", ocr_images=frames)

@@ -1,20 +1,48 @@
-# Operations and retention
+# Operaciones, Retención y Recuperación (RPO / RTO)
 
-## Required scheduling and monitoring
+## 1. Programación y Monitoreo Obligatorio
 
-The `scheduler` compose service runs Celery beat and triggers `app.worker.recover_stuck_jobs` every 60 seconds (run exactly one instance, or use the platform scheduler instead). Alert on API 5xx, worker availability, queue depth, retries, failed jobs, stuck-job recoveries, database/Redis connection errors, antivirus unavailability and LLM latency/errors. Export container logs to the platform's structured logging system; never include request bodies, documents, prompts, tokens, passwords, JWTs or API keys.
+- El servicio `scheduler` ejecuta Celery beat y dispara `app.worker.recover_stuck_jobs` cada 60 segundos y `app.worker.process_vector_deletions` cada 60 segundos (ejecutar exactamente una instancia del planificador).
+- Las reglas Prometheus (`deploy/prometheus/alerts.yml`) cubren: API caída (`DocMindApiDown`), tasa 5xx > 5 % (`DocMindHigh5xxRate`), latencia API (`DocMindSlowRequests`), latencia p95 de procesamiento (`DocMindProcessingLatencyHigh`), fallos de OCR/extracción (`DocMindProcessingFailures`), trabajos atascados (`DocMindStuckJobsFailed`), eliminaciones vectoriales pendientes (`DocMindVectorDeletionsFailing`) y presupuesto LLM (`DocMindLlmSpendHigh`).
+- Los logs estructurados JSON excluyen contraseñas, JWT, claves API, cuerpos de documentos y transcripciones de audio.
 
-## Job recovery
+## 2. Objetivos RPO / RTO de Referencia (Infraestructura Gestionada)
 
-See [RELIABILITY.md](RELIABILITY.md) for the job state machine, failure codes and recovery rules. Watch `docmind_jobs_recovered_total` and the share of `FAILED` jobs by `failure_code` (`GET /documents/{id}/status`).
+Estos objetivos aplican cuando se despliega con PostgreSQL gestionado con PITR (Point-in-Time Recovery), Redis gestionado con persistencia AOF/réplica y almacenamiento S3 privado con versionado y KMS:
 
-## Retention
+| Componente | RPO objetivo | RTO objetivo | Mecanismo |
+|---|---|---|---|
+| Base de datos PostgreSQL | ≤ 5 minutos | ≤ 30 minutos | Snapshots diarios + archivado WAL / PITR gestionado |
+| Almacenamiento documental S3 | 0 (síncrono multi-AZ) | ≤ 30 minutos | Versionado S3 activo + cifrado SSE-KMS |
+| Índice vectorial Qdrant | ≤ 24 horas (reconstruible desde PostgreSQL + S3) | ≤ 60 minutos | Snapshot de colección o reindexación vía `scripts/reindex_vectors.py` |
+| Cola Celery / Redis | At-least-once vía recuperación DB | ≤ 15 minutos | `recover_stuck_jobs` reclama trabajos huérfanos en PostgreSQL si Redis cae |
 
-The application purges deleted documents and (optionally) expires old ones: see [DATA_RETENTION.md](DATA_RETENTION.md). Retention is an operator-supplied policy, not a legal assertion. Configure lifecycle/retention on private object storage for documents, OCR artifacts, exports and versions; set log and backup retention at the platform. Before enabling an LLM provider, document the provider, region, DPA and the fact that extracted document text is transmitted for extraction. Database records and storage objects must be deleted/reconciled together by an operator-approved retention job.
+> **Nota:** En staging/local estos RPO/RTO son metas operativas que deben ejercitarse periódicamente mediante simulacros de restauración (`docs/BACKUP_AND_RESTORE.md`). No constituyen un SLA contractual automático sin monitoreo e infraestructura productiva aprovisionada.
 
-## Redis/Celery guarantees
+## 3. Runbooks de Caídas y Recuperación
 
-The worker uses late acknowledgements, rejects tasks lost with a worker, one-task prefetch, bounded retries and task time limits. This is at-least-once delivery: idempotency is enforced by an atomic database claim, ownership fencing and a unique result per job (see RELIABILITY.md). For restart resilience, use managed Redis with persistence, HA and monitoring; Redis alone is not a durable workflow system or dead-letter queue.
+### A. Caída temporal de Redis o reinicio de workers Celery
+1. Los trabajos que estaban en curso quedan en estado `PROCESSING`/`EXTRACTING` con `heartbeat_at` expirado.
+2. Al volver Redis o iniciar nuevos workers, el planificador ejecuta `recover_stuck_jobs` cada 60 s y reencola de forma idempotente hasta `MAX_ATTEMPTS`.
+3. Verificar con `GET /api/v1/jobs?organization_id=<ORG_ID>` que no queden trabajos bloqueados.
+
+### B. Indisponibilidad temporal de Qdrant
+1. Las ingestas y las respuestas con evidencia en `/ask` / `/assistant/chat` fallan de forma controlada (`503 VECTOR_INDEX_DISABLED` o abstención) sin exponer datos de otros tenants.
+2. Las eliminaciones quedan registradas en la tabla `vector_deletions` (outbox) y se reintentan automáticamente con backoff exponencial hasta vaciar la cola.
+3. Si una colección Qdrant se reconstruye desde cero: ejecutar `python backend/scripts/reindex_vectors.py`.
+
+### C. Prueba de aceptación y perfiles de carga (10 / 50 / 100 usuarios)
+- **Aceptación 2 organizaciones (registro, carga, revisión, asistente, citas, borrado y aislamiento):**
+  `python backend/scripts/staging_smoke.py --base-url https://<staging> --acceptance`
+- **Cargas de prueba de ingesta y consultas** (perfiles de medición, no promesas de capacidad):
+  - `python backend/scripts/load_smoke.py --api http://localhost:8000 --profile 10`
+  - `python backend/scripts/ask_load_smoke.py --api http://localhost:8000 --profile 50 --conversations`
+  - `python backend/scripts/ask_load_smoke.py --api http://localhost:8000 --profile 100`
+
+## 4. Política Técnica de Retención
+
+- La aplicación purga documentos eliminados según política configurada (`DATA_RETENTION.md`), además de permitir restauración previa desde papelera por administradores (`POST /api/v1/documents/{id}/restore`).
+- Las grabaciones de voz enviadas al asistente tienen **retención cero por defecto** (`audio_retained: false`).
 
 ---
-Relacionado: [[empresa]]
+Relacionado: [RELIABILITY.md](RELIABILITY.md), [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md), [DEPLOYMENT.md](DEPLOYMENT.md)

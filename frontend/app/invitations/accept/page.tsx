@@ -1,76 +1,101 @@
 "use client";
+
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useState } from "react";
+import { AlertBanner } from "../../../components/ui";
 import { api } from "../../../lib/api";
+import { setStoredOrgId } from "../../../lib/workspace";
 
-export default function AcceptInvitation() {
+function AcceptInvitationInner() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const [token, setToken] = useState(params.get("token") ?? "");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function accept(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    setBusy(true);
+    try {
+      const res = await api(`/api/v1/invitations/accept?token=${encodeURIComponent(token.trim())}`, {
+        method: "POST",
+      });
+      if (res.status === 401) {
+        setError("Debes iniciar sesión con el correo invitado antes de aceptar la invitación.");
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        setError(body.detail || "No se pudo aceptar la invitación.");
+        return;
+      }
+      const data = (await res.json()) as { organization_id?: string };
+      if (data.organization_id) setStoredOrgId(data.organization_id);
+      setMessage("Invitación aceptada. Redirigiendo a tu organización...");
+      setTimeout(() => router.push("/dashboard"), 700);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <Suspense fallback={null}>
-      <AcceptInvitationForm />
-    </Suspense>
+    <div className="auth-shell">
+      <div className="auth-card">
+        <div className="toolbar" style={{ justifyContent: "space-between" }}>
+          <Link href="/" className="brand-mark">
+            <span className="brand-seal">D</span>
+            <span>DocMind AI</span>
+          </Link>
+          <span className="badge">Invitación</span>
+        </div>
+
+        <div>
+          <h1>Aceptar invitación</h1>
+          <p style={{ marginTop: 4, fontSize: 13 }}>
+            Únete a una organización existente ingresando el token de invitación mientras tienes sesión activa.
+          </p>
+        </div>
+
+        <form onSubmit={accept}>
+          <label>
+            Token de invitación
+            <input
+              type="text"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="Token recibido por correo"
+              required
+            />
+          </label>
+          <button type="submit" disabled={busy || !token.trim()}>
+            {busy ? "Validando..." : "Unirme a la organización"}
+          </button>
+        </form>
+
+        {message && <AlertBanner tone="ok">{message}</AlertBanner>}
+        {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+
+        <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 13 }}>
+          <Link href="/login" style={{ color: "var(--accent)", fontWeight: 500 }}>
+            Iniciar sesión
+          </Link>
+          <Link href="/dashboard" style={{ color: "var(--accent)", fontWeight: 500 }}>
+            Ir al panel
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }
 
-function AcceptInvitationForm() {
-  const router = useRouter();
-  const params = useSearchParams();
-  const token = params.get("token") ?? "";
-  const [status, setStatus] = useState<"checking" | "needs-auth" | "accepting" | "done" | "error">(
-    token ? "checking" : "error",
-  );
-  const [message, setMessage] = useState(
-    token ? "" : "This invitation link is missing its token.",
-  );
-
-  useEffect(() => {
-    if (!token) return;
-    void (async () => {
-      const me = await api("/api/v1/auth/me");
-      if (!me.ok) {
-        setStatus("needs-auth");
-        return;
-      }
-      setStatus("accepting");
-      const res = await api("/api/v1/invitations/accept", {
-        method: "POST",
-        body: JSON.stringify({ token }),
-      });
-      if (res.ok) {
-        setStatus("done");
-        setTimeout(() => router.replace("/dashboard"), 1500);
-      } else {
-        const body = await res.json().catch(() => ({}));
-        setStatus("error");
-        setMessage(
-          body.detail === "INVITATION_EMAIL_MISMATCH"
-            ? "You're signed in with a different email address than this invitation was sent to."
-            : body.detail === "INVITATION_EXPIRED"
-              ? "This invitation has expired. Ask an admin to send a new one."
-              : "This invitation link is no longer valid.",
-        );
-      }
-    })();
-  }, [token, router]);
-
+export default function AcceptInvitationPage() {
   return (
-    <main>
-      <section className="panel">
-        <h1>Join a DocMind AI workspace</h1>
-        {status === "checking" && <p>Checking your invitation…</p>}
-        {status === "accepting" && <p>Joining the workspace…</p>}
-        {status === "done" && <p role="status">You&apos;re in! Redirecting to the dashboard…</p>}
-        {status === "needs-auth" && (
-          <p>
-            Log in or create an account with the email address this invitation was sent to, then{" "}
-            <Link href={`/login?next=/invitations/accept?token=${encodeURIComponent(token)}`}>
-              come back and open this link again
-            </Link>
-            .
-          </p>
-        )}
-        {status === "error" && <p role="alert">{message}</p>}
-      </section>
-    </main>
+    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando invitación...</p></div></div>}>
+      <AcceptInvitationInner />
+    </Suspense>
   );
 }
