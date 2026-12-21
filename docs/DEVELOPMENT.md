@@ -13,9 +13,11 @@ The API and worker mount `./backend` and reload on change. `NEXT_PUBLIC_API_URL`
 
 ```bash
 cd backend
-pip install -e '.[dev]'
+pip install -c requirements-lock.txt -e '.[dev]'   # same versions as CI
 ruff check . && mypy app && pytest --cov=app
 ```
+
+`requirements-lock.txt` pins every backend dependency to the versions CI and the image install. After changing `pyproject.toml`, regenerate it with the command at the top of the file (`uv pip compile …`) and commit both together; Dependabot updates it weekly.
 
 The suite is hermetic (SQLite, in-memory Redis double, temporary local storage, no broker). Windows application-control policies can block the PostgreSQL driver; this does not affect the suite, and the Docker integration tests cover PostgreSQL.
 

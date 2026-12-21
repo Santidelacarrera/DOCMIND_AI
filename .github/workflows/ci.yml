@@ -27,7 +27,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/requirements-lock.txt
       - name: OCR and queue test dependencies
         # Tesseract/Poppler: scanned documents in the evaluation corpus. redis-server: the
         # real-broker job-queue tests (tests/test_celery_redis.py skip without it).
@@ -35,7 +37,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils redis-server
           sudo systemctl stop redis-server || true
-      - run: pip install '.[dev]'
+      # Exact versions from the lock file, so a new upstream release cannot turn CI red on its own.
+      - run: pip install -c requirements-lock.txt '.[dev]'
       - run: ruff check .
       - run: mypy app
       - run: pytest --cov=app --cov-report=term-missing --cov-fail-under=75
@@ -84,13 +87,16 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/requirements-lock.txt
       - name: OCR and queue test dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils redis-server
           sudo systemctl stop redis-server || true
-      - run: pip install '.[dev]'
+      # Exact versions from the lock file, so a new upstream release cannot turn CI red on its own.
+      - run: pip install -c requirements-lock.txt '.[dev]'
       - run: pytest -q --ignore=tests/test_docker_integration.py
 
   backend-postgres-rls:
@@ -117,13 +123,16 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/requirements-lock.txt
       - name: OCR and queue test dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils redis-server
           sudo systemctl stop redis-server || true
-      - run: pip install '.[dev]'
+      # Exact versions from the lock file, so a new upstream release cannot turn CI red on its own.
+      - run: pip install -c requirements-lock.txt '.[dev]'
       - run: pytest -q --ignore=tests/test_docker_integration.py
 
   frontend:
