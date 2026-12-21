@@ -300,7 +300,8 @@ def test_the_chars_a_targeted_re_ask_sends_are_fewer_than_the_whole_document() -
     last = processing.extraction_chars(pages, {4}, max_chars=700)
     assert 0 < last < whole
     assert processing.extraction_chars(pages, {99}, max_chars=700) == whole  # nothing matches: all
-    assert processing.extraction_chars(["short"], {1}) == len("short")  # one call, nothing to cut
+    one_page = len(processing.format_pages_for_extraction(["short"]))
+    assert processing.extraction_chars(["short"], {1}) == one_page  # one call, nothing to cut
 
 
 def test_the_cap_projects_a_targeted_repair_on_its_own_windows(client, register, paid, monkeypatch) -> None:
