@@ -7,6 +7,15 @@ updates:
     directory: /backend
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    # Versions another dependency still rules out; each PR would only fail CI. Remove a rule once
+    # the named package accepts the new version (check its requirements, then regenerate the locks).
+    ignore:
+      - dependency-name: python-dateutil  # celery 5.7 requires ==2.9.0.post0
+        versions: [">=3"]
+      - dependency-name: tokenizers  # fastembed 0.10 requires <1.0
+        versions: [">=1.0"]
+      - dependency-name: packaging  # kombu 5.7 pins ==26.3 on Python >=3.14; uv --universal goes back
+        versions: [">=26.4"]
     groups:
       backend:
         patterns: ["*"]
@@ -15,6 +24,11 @@ updates:
     directory: /frontend
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # typescript-eslint (through eslint-config-next) does not support TypeScript 7 yet; remove
+      # once it does.
+      - dependency-name: typescript
+        versions: [">=7"]
     groups:
       frontend:
         patterns: ["*"]
