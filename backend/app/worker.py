@@ -44,6 +44,7 @@ from app.models import (
 from app.ocr import TesseractProvider, needs_ocr, pages_needing_ocr
 from app.processing import (
     ProcessingError,
+    add_usage,
     estimate_cost,
     estimate_tokens,
     extract_any_pages,
@@ -54,6 +55,8 @@ from app.processing import (
     format_pages_for_extraction,
     llm,
     llm_model,
+    price_configured,
+    projected_cost,
 )
 from app.provenance import Evidence, evidence_for, evidence_issues, ocr_word_issues
 from app.storage import StorageAccessError, owned_key, storage
@@ -181,6 +184,7 @@ FAILURE_MESSAGES = {
     "LLM_UNAVAILABLE": "The extraction service is temporarily unavailable.",
     "LLM_REQUEST_FAILED": "The extraction service rejected the request.",
     "LLM_SCHEMA_INVALID": "The extraction answer did not match the required structure and was rejected.",
+    "COST_BUDGET_EXCEEDED": "The document would cost more to process than the configured per-document limit.",
     "DOCUMENT_DELETED": "The document was deleted before processing finished.",
     "DOCUMENT_NOT_FOUND": "The document record is missing.",
 }
@@ -340,6 +344,27 @@ class _Computed:
     format_name: str = "pdf"
 
 
+def _within_budget(usage: dict[str, Any], text_chars: int) -> bool:
+    """Would one more extraction of ``text_chars`` keep this document within its cost cap?"""
+    budget = settings().max_cost_per_document_usd
+    if budget <= 0 or not price_configured():
+        return True
+    spent = estimate_cost(int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)) or 0.0
+    return spent + projected_cost(text_chars) <= budget
+
+
+def _with_token_estimate(usage: dict[str, Any], text: str, result: Any) -> dict[str, Any]:
+    """Usage as reported, or a character-based estimate when the provider reported none."""
+    if "prompt_tokens" in usage:
+        return usage
+    return {
+        "prompt_tokens": estimate_tokens(text),
+        "completion_tokens": estimate_tokens(str(result)),
+        "estimated": True,
+        "llm_calls": int(usage.get("llm_calls") or 0),
+    }
+
+
 def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     """Phase 2 (no open transaction): the slow, failure-prone work."""
     log.start("text_extraction")
@@ -444,19 +469,30 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     result: dict[str, Any] = {}
     problems: list[str] = ["no attempt made"]
     envelope = extraction_envelope(json_schema)
-    for _ in range(1 + max(0, settings().llm_invalid_output_retries)):
+    # Every paid call is counted here, including answers that are rejected and re-asked.
+    usage: dict[str, Any] = {}
+    extraction_chars = len(format_pages_for_extraction(pages_text) or text)
+    if not _within_budget(usage, extraction_chars):
+        logger.warning("document over cost budget", extra={"job_id": str(claim.job_id)})
+        raise ProcessingError("COST_BUDGET_EXCEEDED", usage={"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0})
+    for attempt in range(1 + max(0, settings().llm_invalid_output_retries)):
+        if attempt and not _within_budget(usage, extraction_chars):
+            # The previous answer was unusable and asking again would pass the cap: there is
+            # nothing to send to review, so the job fails with the budget as its reason.
+            logger.warning("llm re-ask skipped: cost budget", extra={"job_id": str(claim.job_id)})
+            raise ProcessingError("COST_BUDGET_EXCEEDED", usage=_with_token_estimate(usage, text, result))
         result = extract_pages_windowed(llm(), pages_text, envelope, prompt_instructions=instructions)
+        add_usage(usage, result.pop("usage", None) if isinstance(result, dict) else None)
         problems = check_envelope(result)
         if not problems:
             break
         logger.warning("llm answer rejected", extra={"job_id": str(claim.job_id), "problems": problems})
     if problems:
-        raise ProcessingError("LLM_SCHEMA_INVALID")
+        raise ProcessingError("LLM_SCHEMA_INVALID", usage=_with_token_estimate(usage, text, result))
     log.finish()
 
     _set_status(claim.job_id, JobStatus.validating)
     log.start("validation")
-    usage = result.pop("usage", None) or {}
     fields = result["fields"]
     confidence_by_field: dict[str, float | None] = {
         str(name): clamp_confidence(value) for name, value in (result.get("confidence") or {}).items()
@@ -464,20 +500,18 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     known = {name: score for name, score in confidence_by_field.items() if score is not None}
     issues = validate_fields(json_schema, fields, known)
     repairable = [i for i in issues if i["rule"] in ("schema", "cl_rut")]
-    if repairable and settings().llm_provider != "mock":
+    repair_text = format_pages_for_extraction(pages_text)[: settings().openai_max_input_chars]
+    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, len(repair_text)):
+        logger.warning("llm repair skipped: cost budget", extra={"job_id": str(claim.job_id)})
+    elif repairable and settings().llm_provider != "mock":
         error_summary = "; ".join(f"{i.get('field') or 'object'}: {i['message']}" for i in repairable[:6])
         repair_note = (
             f"{instructions}\n\n" if instructions else ""
         ) + f"Previous extraction failed validation ({error_summary}). Fix only those issues from the document text; use null if absent."
-        repaired = llm().extract(
-            format_pages_for_extraction(pages_text)[: settings().openai_max_input_chars],
-            envelope,
-            prompt_instructions=repair_note,
-        )
+        repaired = llm().extract(repair_text, envelope, prompt_instructions=repair_note)
+        # The re-ask is paid whether or not its answer is usable.
+        add_usage(usage, repaired.pop("usage", None) if isinstance(repaired, dict) else None)
         if not check_envelope(repaired):
-            r_usage = repaired.pop("usage", None) or {}
-            usage["prompt_tokens"] = int(usage.get("prompt_tokens") or 0) + int(r_usage.get("prompt_tokens") or 0)
-            usage["completion_tokens"] = int(usage.get("completion_tokens") or 0) + int(r_usage.get("completion_tokens") or 0)
             r_fields = repaired["fields"]
             r_conf: dict[str, float | None] = {
                 str(name): clamp_confidence(value) for name, value in (repaired.get("confidence") or {}).items()
@@ -493,15 +527,11 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     issues.extend(evidence_issues(evidence))
     if ocr_used and ocr_low_words:
         issues.extend(ocr_word_issues(evidence, ocr_low_words))
+    usage = _with_token_estimate(usage, text, result)
     if settings().schema_violation_policy == "reject" and has_schema_violations(issues):
-        raise ProcessingError("LLM_SCHEMA_INVALID")
+        raise ProcessingError("LLM_SCHEMA_INVALID", usage=usage)
     log.finish()
-    if "prompt_tokens" not in usage:
-        usage = {
-            "prompt_tokens": estimate_tokens(text),
-            "completion_tokens": estimate_tokens(str(result)),
-            "estimated": True,
-        }
+    logger.info("llm usage", extra={"job_id": str(claim.job_id), "llm_calls": usage.get("llm_calls")})
     return _Computed(
         pages_text, ocr_used, ocr_confidences, result, fields, confidence_by_field, issues,
         schema_version_id, usage, evidence, tables_detected=tables_detected, format_name=fmt,
@@ -646,19 +676,35 @@ def _commit_failure(claim: _Claim, error: ProcessingError, log: _StepLog) -> str
         job.failure_code = error.code
         job.failure_message = _failure_message(error.code)
         job.completed_at = utcnow()
-        if error.code == "LLM_SCHEMA_INVALID":
+        if error.code in ("LLM_SCHEMA_INVALID", "COST_BUDGET_EXCEEDED"):
+            # The tokens of a rejected answer were still paid for: keep them on the failed run.
+            provider = settings().llm_provider
+            spent = error.usage or {}
+            prompt_tokens = spent.get("prompt_tokens")
+            completion_tokens = spent.get("completion_tokens")
+            cost = (
+                estimate_cost(prompt_tokens, completion_tokens)
+                if provider in ("openai", "gemini", "vertex")
+                else 0.0
+            )
             db.add(
                 ExtractionRun(
                     job_id=job.id,
                     organization_id=job.organization_id,
                     document_id=claim.document_id,
-                    provider=settings().llm_provider,
+                    provider=provider,
+                    model=llm_model(),
                     status=RunStatus.failed,
                     error=error.code,
                     result={},
                     requires_review=True,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    estimated_cost=cost,
                 )
             )
+            if cost:
+                LLM_ESTIMATED_COST_TOTAL.labels(provider).inc(cost)
         return "failed"
 
 
