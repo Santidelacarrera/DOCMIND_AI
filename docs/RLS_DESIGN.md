@@ -20,6 +20,8 @@
 
 ### Activación (staging primero)
 
+Paso a paso para Railway, con el chequeo previo `python -m app.rls_preflight`: [rls/ACTIVATION_RAILWAY.md](rls/ACTIVATION_RAILWAY.md).
+
 1. Como administrador: `docs/rls/roles.sql` con contraseñas del gestor de secretos.
 2. Como propietario: `alembic upgrade head` (incluye `0010_rls_phase3`). Las migraciones siempre se ejecutan como propietario.
 3. API y worker: `DATABASE_URL` con `docmind_app`, `DATABASE_SYSTEM_URL` con `docmind_system`, `RLS_ENFORCED=true`. El scheduler (beat) y el worker necesitan ambas.
