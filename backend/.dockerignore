@@ -5,3 +5,6 @@ __pycache__/
 *.egg-info/
 uploads/
 tests/
+# Local secrets: never in the build context (COPY . . would put them in the image).
+.env
+.env.*

@@ -28,7 +28,7 @@ Las migraciones siempre corren con la conexión del dueño, que se salta todas l
 
 Si hoy el servicio `api` corre `alembic upgrade head` al arrancar o como paso previo al despliegue, mueve ese paso al servicio `migrate` antes de seguir: con RLS, `api` conecta como `docmind_app` y no puede cambiar el esquema.
 
-Alembic lee `MIGRATION_DATABASE_URL` desde el entorno o desde `backend/.env`, igual que el resto de la configuración, y la prefiere a `DATABASE_URL`. Para no dejar la contraseña en el historial de la terminal:
+Alembic prefiere `MIGRATION_DATABASE_URL` a `DATABASE_URL`. Pásala solo como variable de entorno de esa terminal o de ese servicio: no la escribas en `backend/.env`, donde quedaría junto a la configuración de la aplicación. Para no dejar la contraseña en el historial de la terminal:
 
 ```bash
 cd backend
@@ -37,7 +37,7 @@ alembic upgrade head
 unset MIGRATION_DATABASE_URL
 ```
 
-**Si la migración falla a mitad:** Alembic corre todas las migraciones pendientes en una sola transacción y PostgreSQL deshace los cambios de esquema si algo falla, así que lo normal es que la base quede como estaba; vuelve a correr `alembic upgrade head` una vez corregida la causa. Si la base quedó inconsistente, restaura la copia del inicio: en Railway, PostgreSQL → Backups → Restore sobre la copia que tomaste; si usaste `pg_dump -Fc`, `pg_restore --clean --if-exists --no-owner -d "<conexión del dueño>" copia.dump`. Después repite este paso.
+**Si la migración falla a mitad:** Alembic corre las migraciones pendientes en una sola transacción y PostgreSQL deshace los cambios de esquema si algo falla, con una excepción: la migración `0012` agrega valores al tipo `plan` con `ALTER TYPE ... ADD VALUE`, que PostgreSQL no permite dentro de una transacción, así que esa parte se confirma aparte y lo anterior a ella queda aplicado. Si la base viene de antes de la `0012`, una falla posterior puede dejarla a mitad de camino. En los demás casos lo normal es que la base quede como estaba; vuelve a correr `alembic upgrade head` una vez corregida la causa. Si la base quedó inconsistente, restaura la copia del inicio: en Railway, PostgreSQL → Backups → Restore sobre la copia que tomaste; si usaste `pg_dump -Fc`, `pg_restore --clean --if-exists --no-owner -d "<conexión del dueño>" copia.dump`. Después repite este paso.
 
 ## 3. Chequeo previo (solo lectura)
 
