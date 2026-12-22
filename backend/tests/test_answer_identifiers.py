@@ -35,10 +35,10 @@ def test_a_question_naming_a_code_is_answered_with_that_codes_sentence() -> None
 
 
 def test_codes_are_whole_case_insensitive_terms_and_need_a_letter_and_a_digit() -> None:
-    assert answering.identifiers("Ver QK-2290, inv-2026-0042 y ZZ-0000.") == {"qk-2290", "inv-2026-0042", "zz-0000"}
+    assert answering.identifiers("Ver QK-2290, inv-2026-0042 y ZZ-0000.") == {"qk2290", "inv20260042", "zz0000"}
     # Dates, plain numbers, RUT without check letter and hyphenated words are not codes.
     assert answering.identifiers("El 2025-03-14, 77654321-7, bien-estar y 3.000 euros") == set()
-    assert "qk-2290" not in answering._answer_terms("El expediente QK-22901 corresponde")
+    assert "qk2290" not in answering._answer_terms("El expediente QK-22901 corresponde")
 
 
 def test_a_code_from_another_sentence_does_not_answer() -> None:
@@ -50,3 +50,36 @@ def test_long_hostile_text_is_split_in_linear_time() -> None:
     # Strings that make lookahead or nested-quantifier patterns backtrack (CodeQL py/polynomial-redos).
     for text in ("a" * 200_000, "a" + "-a" * 100_000, "a-" * 100_000 + "!"):
         assert answering.identifiers(text) == set()
+
+
+def test_a_rut_with_a_k_check_digit_counts_as_a_code() -> None:
+    assert answering.identifiers("RUT 12345678-K y 7654321-k") == {"12345678k", "7654321k"}
+    assert answering.identifiers("RUT 77654321-7") == set()  # all digits: a number, not a code
+
+
+def test_every_spelling_of_a_code_is_the_same_code() -> None:
+    for spelling in ("QK-2290", "QK2290", "QK 2290", "QK.2290", "qk-2290"):
+        assert answering.identifiers(f"El expediente {spelling} corresponde") == {"qk2290"}, spelling
+    assert answering.identifiers("Factura INV/2026/0042") == answering.identifiers("Factura INV-2026-0042")
+    # One-word spellings need two digits, so ordinals and paper sizes are not codes.
+    assert answering.identifiers("el 1er piso, la 2da vuelta, hoja A4") == set()
+    # Lower-case letters followed by a separate number are ordinary words.
+    assert answering.identifiers("la sala qk 2290") == set()
+
+
+def test_a_question_spelling_a_code_differently_is_still_answered() -> None:
+    for question in ("¿Qué asunto tiene el expediente QK2290?", "¿Qué asunto tiene el expediente QK 2290?",
+                     "¿Qué asunto tiene el expediente QK.2290?"):
+        assert _answer(question) == [
+            "El expediente QK-2290 corresponde al arrendamiento del local de la calle Mayor."
+        ], question
+
+
+def test_a_differently_spelled_code_is_not_reported_missing_from_the_evidence() -> None:
+    from app.rag.entities import missing_terms
+
+    evidence = [text for text in REGISTRY]
+    assert missing_terms("¿Qué asunto tiene el expediente QK2290?", evidence) == []
+    assert missing_terms("¿Qué asunto tiene el expediente QK-2290?", ["El expediente QK2290 es del local."]) == []
+    # A different code is still missing: the system abstains instead of answering about QK-2290.
+    assert missing_terms("¿Qué asunto tiene el expediente QK22901?", evidence) == ["QK22901"]

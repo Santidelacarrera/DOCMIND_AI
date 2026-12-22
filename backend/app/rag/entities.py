@@ -19,7 +19,7 @@ attribute or a wrong relation is not caught here. It reduces one specific failur
 import re
 from collections.abc import Iterable
 
-from app.rag.text import STOPWORDS, ends_with_break, tokenize
+from app.rag.text import STOPWORDS, ends_with_break, reference_codes, tokenize
 
 _WORD = re.compile(r"[^\W_][\w\-.]*", re.UNICODE)
 _ENDS_SENTENCE = re.compile(r"[.!?:;]$")
@@ -100,9 +100,15 @@ def _variants(token: str) -> set[str]:
 
 def absent_terms(terms: Iterable[str], evidence: Iterable[str]) -> list[str]:
     """Those of ``terms`` with no trace in the evidence (every part of a multi-word term must be present)."""
+    evidence = list(evidence)
     present = set(tokenize(" ".join(evidence)))
+    # A code the question writes one way (QK2290) and the document another (QK-2290) is still there.
+    present_codes = set().union(*(reference_codes(text) for text in evidence)) if evidence else set()
     missing = []
     for term in terms:
+        codes = reference_codes(term)
+        if codes and codes <= present_codes:
+            continue
         parts = [t for t in tokenize(term) if t not in STOPWORDS]
         if parts and not all(_variants(p) & present for p in parts):
             missing.append(term)

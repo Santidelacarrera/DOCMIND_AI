@@ -164,3 +164,48 @@ def split_sentences(text: str, base: int = 0) -> list[tuple[str, int, int]]:
         if m:
             pos = m[1]
     return out
+
+# --- reference codes ---------------------------------------------------------------------------------
+# A reference code (QK-2290, INV/2026/0042, 12345678-K) is written in several ways in practice: QK2290,
+# QK 2290, QK.2290. ``reference_codes`` gives each its compact form (letters and digits only, lower
+# case), so every spelling of one code compares equal and QK-22901 stays a different code. It scans the
+# text once, part by part, with no backtracking.
+_CODE_PART = re.compile(r"[^\W_]+", re.UNICODE)
+_CODE_JOINERS = frozenset("-./")
+_MAX_CODE_CHARS = 40
+
+
+def _is_code(compact: str, parts: int) -> bool:
+    digits = sum(c.isdigit() for c in compact)
+    letters = sum(c.isalpha() for c in compact)
+    if not digits or not letters or len(compact) > _MAX_CODE_CHARS:
+        return False
+    # Written as one word, a code needs two digits: "QK2290", not "1er" or "A4".
+    return parts > 1 or (digits >= 2 and len(compact) >= 4)
+
+
+def _joins(text: str, prev: "re.Match[str]", nxt: "re.Match[str]") -> bool:
+    gap = text[prev.end():nxt.start()]
+    if len(gap) == 1 and gap in _CODE_JOINERS:
+        return True
+    # "QK 2290": a short upper-case letter group followed by digits, one space apart.
+    word = prev.group()
+    return gap == " " and word.isalpha() and word.isupper() and len(word) <= 5 and nxt.group().isdigit()
+
+
+def reference_codes(text: str) -> set[str]:
+    """Compact forms of the reference codes in ``text`` (``"qk2290"`` for QK-2290, QK2290, QK 2290)."""
+    out: set[str] = set()
+    run: list[str] = []
+    prev: re.Match[str] | None = None
+    for match in _CODE_PART.finditer(text):
+        if prev is not None and run and _joins(text, prev, match) and sum(map(len, run)) < _MAX_CODE_CHARS:
+            run.append(match.group())
+        else:
+            if run and _is_code("".join(run), len(run)):
+                out.add("".join(run).casefold())
+            run = [match.group()]
+        prev = match
+    if run and _is_code("".join(run), len(run)):
+        out.add("".join(run).casefold())
+    return out
