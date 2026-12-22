@@ -142,11 +142,27 @@ def build_embedder(cfg: Settings) -> Embedder:
             raise EmbedderUnavailable("EMBEDDING_PROVIDER=hashing is for development only")
         return HashingEmbedder()
     if provider == "local":
-        return LocalEmbedder(
-            cfg.embedding_model,
-            cache_dir=str(cfg.embedding_cache_dir) if cfg.embedding_cache_dir else None,
-            local_files_only=cfg.embedding_local_files_only,
-        )
+        from app import model_lock
+
+        # The folder fastembed would use anyway, made explicit so the check and the load see the same files.
+        cache_dir = str(cfg.embedding_cache_dir or model_lock.default_cache_dir())
+
+        def check() -> None:
+            try:
+                model_lock.verify(cache_dir, cfg.embedding_model, cfg.model_lock_policy)
+            except ValueError as exc:  # MODEL_LOCK_POLICY=enforce and the files differ from the lock
+                raise EmbedderUnavailable(str(exc)) from exc
+
+        # A model that is already on disk is checked before it is loaded. One that fastembed is allowed to
+        # download (EMBEDDING_LOCAL_FILES_ONLY=false, empty cache) is checked right after the download.
+        before = cfg.embedding_local_files_only or model_lock.is_cached(cache_dir, cfg.embedding_model)
+        if before:
+            check()
+        embedder = LocalEmbedder(cfg.embedding_model, cache_dir=cache_dir,
+                                 local_files_only=cfg.embedding_local_files_only)
+        if not before:
+            check()
+        return embedder
     if provider == "openai":
         EgressPolicy.from_settings(cfg).check_url(cfg.embedding_base_url)  # before any client exists
         if not cfg.openai_api_key:

@@ -16,24 +16,19 @@ failed (network or hub: re-run, this is not a quality regression), 5 the files d
 """
 
 import argparse
-import hashlib
 import json
-import re
 import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-LOCK = Path(__file__).resolve().parent.parent / "models.lock.json"
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from app.model_lock import (
+    LOCK,
+    SnapshotError,  # noqa: F401  (tests use fetch_models.SnapshotError)
+    _sha256_file,
+    check_lock,
+)
 
 
 def _clean_partial_downloads(cache_path: Path) -> int:
@@ -53,78 +48,6 @@ def _build_manifest(cache_path: Path) -> dict[str, dict[str, object]]:
             rel = p.relative_to(cache_path).as_posix()
             entries[rel] = {"size_bytes": p.stat().st_size, "sha256": _sha256_file(p)}
     return entries
-
-
-def _model_dir(cache_path: Path, source: str) -> Path:
-    """Where the Hugging Face hub cache keeps ``source`` (``Qdrant/x`` -> ``models--Qdrant--x``)."""
-    return cache_path / ("models--" + source.replace("/", "--"))
-
-
-_REVISION = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a git commit hash, as the hub writes it
-
-
-class SnapshotError(ValueError):
-    """The hub cache holds more than one revision of a model and none is marked as current."""
-
-
-def _snapshot(cache_path: Path, source: str) -> Path | None:
-    """The snapshot folder that is checked: the one ``refs/main`` points at, or the only one.
-
-    Files are compared by name, so two revisions side by side would let a changed file in one
-    hide behind the other; with no ``refs/main`` to say which is current, that is refused."""
-    root = _model_dir(cache_path, source)
-    snapshots = root / "snapshots"
-    if not snapshots.is_dir():
-        return None
-    ref = root / "refs" / "main"
-    if ref.exists():
-        # When the hub says which revision is current, that one is checked or nothing is: falling back
-        # to "the only folder" could verify another revision than the one the hub would load.
-        revision = ref.read_text(encoding="utf-8").strip() if ref.is_file() else ""
-        if not _REVISION.fullmatch(revision):
-            raise SnapshotError(f"{source}: refs/main does not hold a revision hash")
-        current = snapshots / revision
-        if not current.is_dir():
-            raise SnapshotError(f"{source}: refs/main points at {revision}, which is not in the cache")
-        return current
-    folders = sorted(p for p in snapshots.iterdir() if p.is_dir())
-    if len(folders) > 1:
-        raise SnapshotError(f"{source} has {len(folders)} snapshots in the cache and no refs/main: "
-                            "remove the old ones or download it again")
-    return folders[0] if folders else None
-
-
-def _model_files(cache_path: Path, source: str) -> dict[str, str]:
-    """SHA-256 of every file of ``source``'s current snapshot in the hub cache, by its name
-    (``model_optimized.onnx``, ``tokenizer.json``, ``config.json``...). The tokenizer and the config
-    change the vectors as much as the weights do, so all of them are pinned."""
-    snapshot = _snapshot(cache_path, source)
-    files: dict[str, str] = {}
-    if snapshot is not None:
-        for path in sorted(snapshot.rglob("*")):
-            if path.is_file():  # the hub links snapshot files to blobs: is_file follows the link
-                files[path.relative_to(snapshot).as_posix()] = _sha256_file(path)
-    return files
-
-
-def check_lock(cache_path: Path, model: str, lock: dict[str, object], *, require: bool = False) -> str | None:
-    """None when ``model``'s files match the lock, else what differs. A model the lock does not list
-    fails with ``require`` (CI) and is otherwise reported by the caller as unchecked."""
-    entry = lock.get(model)
-    if not isinstance(entry, dict):
-        return f"{model} is not in the lock" if require else None
-    source = str(entry.get("source", ""))
-    wanted = {str(k): str(v) for k, v in dict(entry.get("files_sha256") or {}).items()}
-    try:
-        found = _model_files(cache_path, source) if source else {}
-    except SnapshotError as exc:
-        return str(exc)
-    if not wanted:
-        return f"the lock has no hashes for {model}; found {json.dumps(found, sort_keys=True)}"
-    if found != wanted:
-        changed = sorted(set(found) ^ set(wanted) | {k for k in found.keys() & wanted.keys() if found[k] != wanted[k]})
-        return f"{model}: files {changed} differ from the lock; found {json.dumps(found, sort_keys=True)}"
-    return None
 
 
 def main() -> int:
