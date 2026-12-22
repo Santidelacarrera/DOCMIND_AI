@@ -55,17 +55,27 @@ def test_an_alias_resolves_only_when_its_entity_is_in_the_evidence() -> None:
     assert missing_terms("¿Qué suministra IVSA?", ["Equipos médicos de otro proveedor."]) == ["IVSA"]
 
 
-def test_a_name_that_opens_the_question_counts_when_grammar_does_not_explain_it() -> None:
+def test_a_name_that_opens_the_question_counts_when_a_comma_follows_it() -> None:
     # QA on #169: a name opening the question was read as grammar.
-    assert named_terms("¿Quorvia guarda logs?") == ["Quorvia"]
     assert named_terms("Quorvia, ¿cuánto guarda?") == ["Quorvia"]
     assert named_terms("Bueno, ¿y Quorvia?") == ["Quorvia"]
-    assert missing_terms("¿Quorvia guarda logs?", ["Halxanx guarda los logs 400 días."]) == ["Quorvia"]
-    # Interrogatives, prepositions, frequent verbs and greetings open sentences for grammar's sake.
-    for question in ["¿Cuánto guarda Halxanx?", "¿Existen contratos vencidos?", "Hola, ¿qué plazo tiene?",
-                     "¿Con cuánto tiempo hay que pedir los días libres?", "¿Desde qué importe hay que informar?"]:
+    assert missing_terms("Quorvia, ¿cuánto guarda?", ["Halxanx guarda los logs 400 días."]) == ["Quorvia"]
+    # Greetings and connectors before a comma are not names.
+    for question in ["Hola, ¿qué plazo tiene?", "Oye, ¿cuánto dura?", "Perdón, ¿quién aprueba?", "Ojo, ¿vence hoy?"]:
+        assert named_terms(question) == [], question
+
+
+def test_a_question_that_opens_with_a_verb_names_nothing() -> None:
+    # QA on #177: "¿Incluye...?" must not read as a name, or ordinary questions would end in abstentions.
+    evidence = ["El contrato de mantenimiento cubre repuestos y mano de obra por doce meses.", "Halxanx guarda logs."]
+    for question in ["¿Incluye el contrato los repuestos?", "¿Aplica la garantía a los equipos?",
+                     "¿Cubre daños por agua?", "¿Vence pronto el contrato?", "¿Sabes cuánto dura?",
+                     "¿Conoces el plazo?", "¿Cuenta con soporte nocturno?", "¿Requiere firma del gerente?",
+                     "¿Permite teletrabajo?", "¿Existen contratos vencidos?", "¿Cuánto guarda Halxanx?"]:
         assert named_terms(question) in ([], ["Halxanx"]), question
-    # Known limit: a first word with neither "¿" nor a comma is still read as grammar.
+        assert missing_terms(question, evidence) == [], question
+    # Known limit: without a comma, a name opening the question is read as grammar too.
+    assert named_terms("¿Quorvia guarda logs?") == []
     assert named_terms("Quorvia keeps logs for how long?") == []
 
 
