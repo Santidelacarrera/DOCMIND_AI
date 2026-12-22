@@ -76,14 +76,17 @@ export function apiUrl(path: string): string {
 /**
  * apiUrl() for a link drawn on the page (href). A path it refuses, or a malformed
  * NEXT_PUBLIC_API_URL, must not take the whole page down while it renders: the link points
- * nowhere ("#") and the reason goes to the console. Requests keep using apiUrl(), which throws.
+ * nowhere (DEAD_LINK) and the reason goes to the console; pages leave such a link out rather than draw a
+ * button that does nothing. Requests keep using apiUrl(), which throws.
  */
+export const DEAD_LINK = "#";
+
 export function apiHref(path: string): string {
   try {
     return apiUrl(path);
   } catch (error) {
     console.error(error);
-    return "#";
+    return DEAD_LINK;
   }
 }
 

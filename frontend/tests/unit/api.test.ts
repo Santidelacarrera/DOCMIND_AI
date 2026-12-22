@@ -26,7 +26,7 @@ g.fetch = async (url: string, init: RequestInit = {}) => {
 };
 process.env.NEXT_PUBLIC_API_URL = "https://api.example.test";
 
-const { api, apiHref, apiUrl, csrfHeaders } = await import("../../lib/api.ts");
+const { DEAD_LINK, api, apiHref, apiUrl, csrfHeaders } = await import("../../lib/api.ts");
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -125,5 +125,18 @@ describe("apiHref() draws a dead link instead of breaking the page", () => {
     }
     assert.equal(logged.length, 1);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("DEAD_LINK marks the links a page leaves out", () => {
+  it("is what apiHref() returns for a refused path, and never a real API URL", () => {
+    const original = console.error;
+    console.error = () => {};
+    try {
+      assert.equal(apiHref("https://evil.example/x"), DEAD_LINK);
+    } finally {
+      console.error = original;
+    }
+    assert.notEqual(apiHref("/api/v1/documents"), DEAD_LINK);
   });
 });
