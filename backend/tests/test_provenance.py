@@ -140,7 +140,8 @@ def test_supported_values_carry_page_snippet_and_trust(register, client, monkeyp
     }
     assert fields["customer_name"]["evidence"]["page"] == 2
     assert fields["total_amount"]["evidence"]["status"] == "normalized"
-    assert fields["customer_name"]["trust"] == "automatic_evidenced"
+    # Found in OCR text: the value matches what the OCR read, a weaker kind of support.
+    assert fields["customer_name"]["trust"] == "automatic_evidenced_ocr"
     # total_amount is located but the model's own confidence (0.55) is below the threshold.
     assert fields["total_amount"]["trust"] == "automatic_unverified"
     assert data["method"] == {"kind": "llm", "text_source": "ocr", "confidence_calibrated": False}
@@ -214,7 +215,7 @@ def test_exports_carry_trust_and_neutralise_document_text(register, client, monk
     by_name = {r["name"]: r for r in rows}
     assert by_name["invoice_number"]["evidence_status"] == "exact"
     assert by_name["invoice_number"]["evidence_page"] == "1"
-    assert by_name["invoice_number"]["trust"] == "automatic_evidenced"
+    assert by_name["invoice_number"]["trust"] == "automatic_evidenced_ocr"  # the test PDF goes through OCR
     assert by_name["invoice_number"]["evidence_snippet"].startswith("'=")  # formula neutralised
 
 
@@ -431,6 +432,9 @@ def test_mixed_pdf_aligns_ocr_confidence_with_the_scanned_page_only(register, cl
     assert (fields["invoice_number"]["evidence"]["page"], fields["invoice_number"]["evidence"]["source"]) == (
         1, "embedded_text")
     assert fields["invoice_number"]["confidence"] == 0.99 and fields["invoice_number"]["needs_review"] is False
+    # The trust level follows the page the value was found on, not the document as a whole.
+    assert fields["invoice_number"]["trust"] == "automatic_evidenced"
+    assert fields["customer_name"]["trust"] == "automatic_evidenced_ocr"
 
 
 def test_a_confidence_already_below_the_threshold_is_flagged_once_by_the_existing_rule() -> None:
