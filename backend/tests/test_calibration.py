@@ -240,7 +240,7 @@ def test_the_ocr_cap_applies_after_calibration() -> None:
 
     fitted = calibration.Calibration("mock", (1.0,), (0.98,), calibration.MIN_VALUES)
     stated = {"total": fitted.apply(0.99)}
-    evidence = {"total": Evidence(status="exact", page=1, start=0, end=5, excerpt="1.000")}
+    evidence = {"total": Evidence(status="exact", page=1, snippet="1.000")}
     capped, issues = ocr_capped_confidence(evidence, stated, [0.55], threshold=0.70)
     assert stated["total"] == 0.98 and capped["total"] == 0.55
     assert [i["rule"] for i in issues] == ["low_confidence"]  # the bad scan still sends it to review
