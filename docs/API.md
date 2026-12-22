@@ -128,8 +128,8 @@ Relacionado: [[empresa]]
 Cada campo de `GET /api/v1/documents/{id}/extraction` incluye:
 
 * `trust`: `human_reviewed` (una persona lo confirmó o corrigió), `automatic_evidenced` (el valor aparece en el texto extraído y no tiene incidencias abiertas) o `automatic_unverified` (no se localizó, tiene incidencias, o es de una ejecución anterior a esta función).
-* `evidence`: `status` (`exact`, `normalized`, `not_found`, `not_applicable`, `unavailable`), `document_id`, `page` y `snippet` (fragmento literal del texto extraído).
-* `confidence`: autoinformada por el modelo y **no calibrada**; es una pista para ordenar, no una probabilidad.
+* `evidence`: `status` (`exact`, `normalized`, `not_found`, `not_applicable`, `unavailable`), `document_id`, `page`, `snippet` (fragmento literal del texto extraído) y `source` (`embedded_text`, `ocr` o `docx`: de dónde salió el texto citado; `null` si no hay página). Con `source: ocr`, `exact` significa que el valor coincide con lo que leyó el OCR, no que el escaneo se haya leído bien: un error del OCR copiado por el modelo también coincide.
+* `confidence`: autoinformada por el modelo y **no calibrada**; es una pista para ordenar, no una probabilidad. Si el valor se encontró en una página leída por OCR, la confianza del campo no supera la confianza OCR de esa página, y si así queda bajo `CONFIDENCE_REVIEW_THRESHOLD` el campo va a revisión. El `result.confidence` de la ejecución conserva lo que informó el modelo.
 
 La respuesta incluye además `method`: `kind`, `text_source` (`embedded_text`, `ocr` o `docx`) y `confidence_calibrated: false`.
 

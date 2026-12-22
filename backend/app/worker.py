@@ -59,7 +59,14 @@ from app.processing import (
     projected_cost,
 )
 from app.processing import extraction_chars as chars_to_send
-from app.provenance import Evidence, evidence_for, evidence_issues, locate, ocr_word_issues
+from app.provenance import (
+    Evidence,
+    evidence_for,
+    evidence_issues,
+    locate,
+    ocr_capped_confidence,
+    ocr_word_issues,
+)
 from app.storage import StorageAccessError, owned_key, storage
 from app.telemetry import configure_worker_tracing
 from app.validation import (
@@ -612,6 +619,11 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     issues.extend(evidence_issues(evidence))
     if ocr_used and ocr_low_words:
         issues.extend(ocr_word_issues(evidence, ocr_low_words))
+    if ocr_used and ocr_confidences:
+        confidence_by_field, capped_issues = ocr_capped_confidence(
+            evidence, confidence_by_field, ocr_confidences, settings().confidence_review_threshold
+        )
+        issues.extend(capped_issues)
     usage = _with_token_estimate(usage, text, result)
     if settings().schema_violation_policy == "reject" and has_schema_violations(issues):
         raise ProcessingError("LLM_SCHEMA_INVALID", usage=usage)

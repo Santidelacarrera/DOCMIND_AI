@@ -435,3 +435,38 @@ def ocr_word_issues(evidence: dict[str, Evidence], low_words: list[set[str]]) ->
                 }
             )
     return issues
+
+
+def ocr_capped_confidence(
+    evidence: dict[str, Evidence],
+    confidence: dict[str, float | None],
+    page_confidences: list[float | None],
+    threshold: float,
+) -> tuple[dict[str, float | None], list[dict[str, Any]]]:
+    """A value read from an OCR page is no surer than the OCR of that page.
+
+    Finding the value in the OCR text shows that the model copied the scan's text, not that the scan
+    was read right ("Eiemplo" for "Ejemplo" is an exact match of a misreading). So a field whose
+    evidence is on an OCR page keeps at most that page's OCR confidence, and goes to review when the
+    capped value falls below ``threshold``. Pages without an OCR confidence (text layer) are untouched.
+    """
+    capped = dict(confidence)
+    issues: list[dict[str, Any]] = []
+    for name, found in evidence.items():
+        if found.status not in (EXACT, NORMALIZED) or not found.page or found.page > len(page_confidences):
+            continue
+        page_conf = page_confidences[found.page - 1]
+        stated = capped.get(name)
+        if page_conf is None or stated is None or stated <= page_conf:
+            continue
+        capped[name] = page_conf
+        if page_conf < threshold <= stated:
+            issues.append(
+                {
+                    "field": name,
+                    "rule": "low_confidence",
+                    "message": f"Read from a scan whose OCR confidence {page_conf:.2f} is below the "
+                               f"{threshold:.2f} review threshold.",
+                }
+            )
+    return capped, issues

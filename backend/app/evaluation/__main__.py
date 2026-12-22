@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update-expected", action="store_true",
                         help="rewrite eval_corpus/baseline_expected.json from this run (baseline only)")
     parser.add_argument("--min-f1", type=float, default=None, help="exit 1 if micro F1 is below this")
+    parser.add_argument("--max-wrong-evidenced-auto", type=int, default=None,
+                        help="exit 1 if more wrong values than this are exact/normalized and not flagged for review")
     args = parser.parse_args(argv)
 
     work = Path(tempfile.mkdtemp(prefix="docmind-eval-"))
@@ -77,6 +79,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nreports written to {args.output_dir}/report-{args.provider}.(json|md)")
     if args.min_f1 is not None and (micro["f1"] or 0.0) < args.min_f1:
         print(f"micro F1 {micro['f1']} is below the required {args.min_f1}", file=sys.stderr)
+        return 1
+    auto = report["wrong_evidence"]["auto_accepted"]
+    if args.max_wrong_evidenced_auto is not None and auto > args.max_wrong_evidenced_auto:
+        print(f"{auto} wrong values with textual evidence would be accepted without review "
+              f"(allowed: {args.max_wrong_evidenced_auto})", file=sys.stderr)
         return 1
     return 0
 
