@@ -75,19 +75,39 @@ def test_the_committed_lock_pins_the_default_model() -> None:
     assert all(len(h) == 64 and int(h, 16) >= 0 for h in entry["files_sha256"].values())
 
 
+CURRENT = "a" * 40
+OLD = "b" * 40
+
+
+def _two_snapshots(tmp_path: Path) -> tuple[Path, Path]:
+    root = tmp_path / ("models--" + SOURCE.replace("/", "--"))
+    for name, weights in ((CURRENT, b"model v1"), (OLD, b"tampered")):
+        snapshot = root / "snapshots" / name
+        snapshot.mkdir(parents=True)
+        (snapshot / "model_optimized.onnx").write_bytes(weights)
+        (snapshot / "tokenizer.json").write_bytes(b"tokenizer v1")
+    return tmp_path, root
+
+
 def test_only_the_snapshot_refs_main_points_at_is_checked(tmp_path) -> None:
     fm = _script()
-    cache = _cache(tmp_path, b"model v1")
-    root = tmp_path / ("models--" + SOURCE.replace("/", "--"))
-    old = root / "snapshots" / "old"
-    old.mkdir()
-    (old / "model_optimized.onnx").write_bytes(b"tampered")
-    (old / "tokenizer.json").write_bytes(b"tokenizer v1")
+    cache, root = _two_snapshots(tmp_path)
     # Two revisions and nothing saying which is current: refused, not compared by name.
     problem = fm.check_lock(cache, MODEL, _lock(b"model v1"))
     assert problem and "2 snapshots" in problem
     (root / "refs").mkdir()
-    (root / "refs" / "main").write_text("abc")
+    (root / "refs" / "main").write_text(CURRENT + "\n")
     assert fm.check_lock(cache, MODEL, _lock(b"model v1")) is None  # the current one matches
-    (root / "refs" / "main").write_text("old")
+    (root / "refs" / "main").write_text(OLD)
     assert "differ from the lock" in fm.check_lock(cache, MODEL, _lock(b"model v1"))
+
+
+def test_a_refs_main_that_cannot_be_used_fails_instead_of_falling_back(tmp_path) -> None:
+    fm = _script()
+    cache = _cache(tmp_path, b"model v1")  # one snapshot, named "abc"
+    refs = tmp_path / ("models--" + SOURCE.replace("/", "--")) / "refs"
+    refs.mkdir()
+    for revision in ("c" * 40, "", ".", "..", "../abc", "abc", "a\\b", "A" * 40):
+        (refs / "main").write_text(revision)
+        problem = fm.check_lock(cache, MODEL, _lock(b"model v1"))
+        assert problem and "refs/main" in problem, revision
