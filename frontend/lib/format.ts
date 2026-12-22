@@ -46,16 +46,34 @@ export function formatNumberCL(value: number | null | undefined): string {
   return NUM_FORMATTER.format(value);
 }
 
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * A date-only string ("2026-12-22", as the API returns invoice and contract dates) is a calendar
+ * day, not an instant: `new Date("2026-12-22")` reads it as UTC midnight, which is the evening
+ * before in Chile. Build it as local midnight instead. Strings with a time keep their own zone.
+ */
+function toDate(value: string | Date): Date {
+  if (typeof value !== "string") return value;
+  const day = DATE_ONLY.exec(value.trim());
+  if (!day) return new Date(value);
+  const [year, month, date] = [Number(day[1]), Number(day[2]) - 1, Number(day[3])];
+  const local = new Date(year, month, date);
+  // "2026-13-45" would roll over into another day: treat it as invalid, as new Date() does.
+  const same = local.getFullYear() === year && local.getMonth() === month && local.getDate() === date;
+  return same ? local : new Date(Number.NaN);
+}
+
 export function formatDateCL(value: string | Date | null | undefined): string {
   if (!value) return "—";
-  const d = typeof value === "string" ? new Date(value) : value;
+  const d = toDate(value);
   if (Number.isNaN(d.getTime())) return "—";
   return DATE_FORMATTER.format(d);
 }
 
 export function formatDateTimeCL(value: string | Date | null | undefined): string {
   if (!value) return "—";
-  const d = typeof value === "string" ? new Date(value) : value;
+  const d = toDate(value);
   if (Number.isNaN(d.getTime())) return "—";
   return DATETIME_FORMATTER.format(d);
 }
