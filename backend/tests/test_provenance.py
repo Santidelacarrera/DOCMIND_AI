@@ -390,7 +390,10 @@ def test_one_badly_scanned_page_sends_only_its_values_to_review(register, client
 
 
 def test_mixed_pdf_aligns_ocr_confidence_with_the_scanned_page_only(register, client, monkeypatch) -> None:
-    """Page 2 is scanned (OCR confidence 0.6); pages 1 and 3 carry embedded text (no OCR confidence)."""
+    """Page 2 is scanned (OCR confidence 0.85); pages 1 and 3 carry embedded text (no OCR confidence).
+
+    0.85 keeps the document-wide OCR check (mean of the scanned pages, 0.80) quiet, so the test shows
+    the per-page alignment alone: only the value found on page 2 is capped."""
     from app.evaluation.pdfgen import digital_pdf
 
     asked: list[list[int] | None] = []
@@ -402,7 +405,7 @@ def test_mixed_pdf_aligns_ocr_confidence_with_the_scanned_page_only(register, cl
 
         def extract_pages(self, content: bytes, page_numbers: list[int] | None = None) -> list[str]:
             asked.append(page_numbers)
-            self.last_confidences = [0.6]
+            self.last_confidences = [0.85]
             self.last_low_words = [set()]
             return ["Customer: Juan Pérez"]
 
@@ -423,7 +426,7 @@ def test_mixed_pdf_aligns_ocr_confidence_with_the_scanned_page_only(register, cl
 
     assert asked == [[2]]  # only the page without text went to OCR
     assert (fields["customer_name"]["evidence"]["page"], fields["customer_name"]["evidence"]["source"]) == (2, "ocr")
-    assert fields["customer_name"]["confidence"] == 0.6 and fields["customer_name"]["needs_review"] is True
+    assert fields["customer_name"]["confidence"] == 0.85  # the model said 0.93
     # Page 1 is embedded text: its confidence is the model's own, untouched by page 2's scan.
     assert (fields["invoice_number"]["evidence"]["page"], fields["invoice_number"]["evidence"]["source"]) == (
         1, "embedded_text")
