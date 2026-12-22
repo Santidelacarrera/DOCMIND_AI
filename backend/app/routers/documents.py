@@ -900,7 +900,10 @@ def _flagged_fields(run: ExtractionRun) -> set[str]:
         # An unreliable scan taints every value read from it. On a mixed PDF the issue lists those
         # fields; without the list (fully scanned documents, older runs) that is every field.
         scope = issue.get("fields")
-        flagged |= set(scope) if isinstance(scope, list) else set((run.result or {}).get("fields", {}))
+        if isinstance(scope, list):
+            flagged |= {name for name in scope if isinstance(name, str)}
+        else:
+            flagged |= set((run.result or {}).get("fields", {}))
     return flagged
 
 

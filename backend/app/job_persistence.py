@@ -41,6 +41,7 @@ from app.processing import (
 from app.provenance import (
     Evidence,
 )
+from app.validation import issues_require_review
 
 logger = logging.getLogger("docmind.worker")
 
@@ -117,7 +118,7 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
             schema_version_id=computed.schema_version_id,
             status=RunStatus.completed,
             validation_issues=computed.issues,
-            requires_review=bool(computed.issues),
+            requires_review=issues_require_review(computed.issues),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             estimated_cost=(
@@ -130,7 +131,7 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
         db.flush()
         if run.estimated_cost:
             LLM_ESTIMATED_COST_TOTAL.labels(provider).inc(run.estimated_cost)
-        if computed.issues:
+        if run.requires_review:
             EXTRACTION_REQUIRES_REVIEW_TOTAL.inc()
             logger.info(
                 "extraction requires review",

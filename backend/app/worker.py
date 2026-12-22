@@ -77,6 +77,7 @@ from app.provenance import (
     Evidence,
     evidence_for,
     evidence_issues,
+    locate,
     ocr_capped_confidence,
     ocr_word_issues,
 )
@@ -158,28 +159,32 @@ def _scoped_ocr_issues(
     doc_issues: list[dict[str, Any]],
     fields: dict[str, Any],
     evidence: dict[str, Evidence],
+    pages_text: list[str],
     ocr_page_numbers: set[int] | None,
 ) -> list[dict[str, Any]]:
     """Limit a low document-wide OCR confidence to the fields it can have affected.
 
     On a fully scanned document (``ocr_page_numbers`` is None) every value was read from the scan, so
-    the issue keeps covering every field. On a mixed PDF, a value found on a page with embedded text
-    did not come through the OCR: the issue lists only the other fields (read from a scanned page, or
-    not located at all), and is dropped when none is left."""
+    the issue keeps covering every field. On a mixed PDF, the issue lists in ``fields`` the values that
+    may have come through the OCR: those found on a scanned page, those not located at all, and those
+    found on an embedded-text page that a scanned page prints too (``locate`` cites the first page, so
+    the model may have read the scanned one). With no such field left the issue stays, with
+    ``"fields": []``, as the record of the bad scan; it then sends nothing to review."""
     if not doc_issues or ocr_page_numbers is None:
         return doc_issues
-    scope = sorted(
-        name for name in fields
-        if not (
-            name in evidence
-            and evidence[name].status in ("exact", "normalized")
-            and evidence[name].page is not None
-            and evidence[name].page not in ocr_page_numbers
-        )
-    )
-    if not scope:
-        return []
-    return [{**issue, "fields": scope} for issue in doc_issues]
+    scanned_only = [text if number in ocr_page_numbers else "" for number, text in enumerate(pages_text, start=1)]
+
+    def clear_of_ocr(name: str) -> bool:
+        found = evidence.get(name)
+        if found is None or found.status not in ("exact", "normalized") or found.page is None:
+            return False
+        if found.page in ocr_page_numbers:
+            return False
+        return locate(fields[name], scanned_only).status not in ("exact", "normalized")
+
+    scope = sorted(name for name in fields if not clear_of_ocr(name))
+    note = " Only the fields read from scanned pages are affected."
+    return [{**issue, "fields": scope, "message": issue["message"] + note} for issue in doc_issues]
 
 
 def _compute(claim: _Claim, log: _StepLog) -> _Computed:
@@ -377,7 +382,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     # Evidence: only text the pipeline really extracted can support a value (never generated).
     evidence = evidence_for(fields, pages_text)
     if ocr_used and ocr_confidences:
-        issues.extend(_scoped_ocr_issues(ocr_issues(ocr_confidences), fields, evidence, ocr_page_numbers))
+        issues.extend(_scoped_ocr_issues(ocr_issues(ocr_confidences), fields, evidence, pages_text, ocr_page_numbers))
     issues.extend(evidence_issues(evidence))
     if ocr_used and ocr_low_words:
         issues.extend(ocr_word_issues(evidence, ocr_low_words))

@@ -92,6 +92,15 @@ def ocr_issues(confidences: list[float | None]) -> list[dict[str, Any]]:
     return []
 
 
+def issues_require_review(issues: list[dict[str, Any]]) -> bool:
+    """Does a run with these issues need a person? A low OCR confidence scoped to no field (a mixed PDF
+    whose values all came from pages with embedded text) is kept as a record only."""
+    return any(
+        not (issue.get("rule") == "low_ocr_confidence" and issue.get("fields") == [])
+        for issue in issues
+    )
+
+
 def has_schema_violations(issues: list[dict[str, Any]]) -> bool:
     return any(issue["rule"] == "schema" for issue in issues)
 

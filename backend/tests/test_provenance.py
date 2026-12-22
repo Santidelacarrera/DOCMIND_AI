@@ -545,9 +545,44 @@ def test_without_a_field_list_a_low_ocr_issue_still_covers_every_field() -> None
 
 
 def test_the_scope_keeps_every_field_on_a_fully_scanned_document() -> None:
-    doc = [{"field": None, "rule": "low_ocr_confidence", "message": "low"}]
+    doc = [{"field": None, "rule": "low_ocr_confidence", "message": "low."}]
+    pages = ["Invoice TEST-001", "Customer: Juan Pérez"]
     found = {"a": Evidence("exact", page=1)}
-    assert worker._scoped_ocr_issues(doc, {"a": 1}, found, None) == doc
-    # On a mixed PDF, a field found on an embedded-text page leaves the scope; none left, no issue.
-    assert worker._scoped_ocr_issues(doc, {"a": 1}, found, {2}) == []
-    assert worker._scoped_ocr_issues(doc, {"a": 1}, {"a": Evidence("exact", page=2)}, {2})[0]["fields"] == ["a"]
+    assert worker._scoped_ocr_issues(doc, {"a": "TEST-001"}, found, pages, None) == doc
+
+
+def test_a_value_on_a_text_page_leaves_the_scope_unless_a_scanned_page_prints_it_too() -> None:
+    doc = [{"field": None, "rule": "low_ocr_confidence", "message": "low."}]
+    found = {"a": Evidence("exact", page=1)}
+    # Only on page 1 (embedded text): out of the scope. The issue stays as the record of the bad scan.
+    only_text = worker._scoped_ocr_issues(doc, {"a": "TEST-001"}, found, ["Invoice TEST-001", "Customer"], {2})
+    assert only_text[0]["fields"] == []
+    assert "read from scanned pages" in only_text[0]["message"]
+    # Also printed on page 2 (scanned): locate cites page 1, but the model may have read page 2.
+    both = worker._scoped_ocr_issues(doc, {"a": "TEST-001"}, found, ["Invoice TEST-001", "Ref TEST-001"], {2})
+    assert both[0]["fields"] == ["a"]
+    # Found on the scanned page itself, or not found: in the scope.
+    scanned = worker._scoped_ocr_issues(doc, {"a": "X"}, {"a": Evidence("exact", page=2)}, ["", "X"], {2})
+    assert scanned[0]["fields"] == ["a"]
+    assert worker._scoped_ocr_issues(doc, {"a": "Y"}, {"a": Evidence("not_found")}, ["", ""], {2})[0]["fields"] == ["a"]
+
+
+def test_an_ocr_issue_scoped_to_no_field_is_kept_but_needs_no_review() -> None:
+    from app.validation import issues_require_review
+
+    empty = {"field": None, "rule": "low_ocr_confidence", "message": "low", "fields": []}
+    assert issues_require_review([empty]) is False
+    assert issues_require_review([{**empty, "fields": ["a"]}]) is True
+    assert issues_require_review([{"field": None, "rule": "low_ocr_confidence", "message": "low"}]) is True
+    assert issues_require_review([empty, {"field": "a", "rule": "weak_evidence", "message": "x"}]) is True
+
+
+def test_only_names_in_the_scope_are_flagged() -> None:
+    from app.models import ExtractionRun
+    from app.routers.documents import _flagged_fields
+
+    run = ExtractionRun(
+        result={"fields": {"a": 1, "b": 2}},
+        validation_issues=[{"field": None, "rule": "low_ocr_confidence", "message": "low", "fields": ["b", 3, None]}],
+    )
+    assert _flagged_fields(run) == {"b"}
