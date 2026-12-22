@@ -28,6 +28,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 from typing import Any
 
 EXACT = "exact"
@@ -231,14 +232,24 @@ def _fold(text: str) -> tuple[str, list[int]]:
     return "".join(out), index
 
 
+@lru_cache(maxsize=256)
+def _folded_page(page: str) -> tuple[str, str, tuple[int, ...]]:
+    """A page as NFKC text, that text without accents, and the index map between them.
+
+    Every field of a document searches the same pages, so the folding is done once per page
+    instead of once per field and page (``str`` caches its hash, so the lookup is cheap)."""
+    text = _nfkc(page)
+    folded, index = _fold(text)
+    return text, folded, tuple(index)
+
+
 def _find_folded(needle: str, pages: list[str]) -> Evidence | None:
     folded_needle, _ = _fold(_nfkc(needle))
     pattern = _word_pattern(folded_needle)
     if pattern is None:
         return None
     for number, page in enumerate(pages, start=1):
-        text = _nfkc(page)
-        folded, index = _fold(text)
+        text, folded, index = _folded_page(page)
         match = pattern.search(folded)
         if match:
             start, end = index[match.start()], index[match.end() - 1] + 1
@@ -253,7 +264,7 @@ def _occurrences(pattern: re.Pattern[str], pages: list[str]) -> int:
     """How many times ``pattern`` matches the accent-folded text of all pages (stops counting at 2)."""
     count = 0
     for page in pages:
-        for _ in pattern.finditer(_fold(_nfkc(page))[0]):
+        for _ in pattern.finditer(_folded_page(page)[1]):
             count += 1
             if count > 1:
                 return count
