@@ -10,17 +10,20 @@
 - En un PDF mixto, la incidencia `low_ocr_confidence` trae `fields` con los campos leídos de páginas escaneadas, y solo esos van a revisión (#156). Un campo que también aparece en una página escaneada sigue en el alcance. Si ninguno se leyó de esas páginas, la incidencia queda con `fields: []` como registro y no manda el documento a revisión. Un cliente que lea `validation_issues` debe mirar `fields` antes de marcar todo el documento.
 
 ### Asistente (`/ask`)
-- Un código de referencia cuenta como el mismo código en cualquier escritura: QK-2290, QK2290, QK 2290 y QK.2290 (#157). QK-22901 sigue siendo otro código, y si los documentos solo tienen otro código con el mismo número (ZX-2290) el asistente se abstiene. Un RUT con dígito K (12345678-K) cuenta como código; uno solo de dígitos no.
+- Un código de referencia cuenta como el mismo código en cualquier escritura: QK-2290, QK2290, QK 2290 y QK.2290 (#157). QK-22901 sigue siendo otro código, y si los documentos solo tienen otro código con el mismo número (ZX-2290) el asistente se abstiene. Un RUT con dígito K (12345678-K) cuenta como código; uno solo de dígitos no. Todavía no cuentan como el mismo código: minúsculas («qk 2290»), un sufijo de letra («QK 2290-A»), abreviaturas ni artículos con espacio («art. 12»).
 
 ### Interfaz web
 - Una fecha sin hora («2026-12-22», como las fechas de factura o de contrato) se muestra como ese mismo día; antes salía el día anterior en Chile (#150), y en formato fecha y hora ya no muestra un «00:00» inventado (#160).
 - Un RUT escrito con espacios o con ceros adelante se valida y se formatea igual que el normal (#160).
-- El cliente de la API solo envía peticiones a rutas del host de la API: una ruta que apunte a otro servidor se rechaza antes de mandar la cookie de sesión o el token CSRF (#160).
+- El cliente de la API solo envía peticiones a rutas del host de la API: una ruta que apunte a otro servidor se rechaza antes de mandar la cookie de sesión o el token CSRF (#160). El enlace de SSO, el chat en vivo, la descarga y las tres exportaciones pasan por la misma regla (#165).
+- El build del frontend exige la versión de Node que declara `package.json` (`engine-strict`, #165).
 
 ### Operación
 - El tope de costo de un job se calcula sobre ese job: al terminar bien se limpia el gasto guardado, y un reproceso empieza desde cero como job nuevo (#151).
 - `backend/models.lock.json` fija el modelo de embeddings por el hash de todos sus archivos (pesos, tokenizer y configuración). `scripts/fetch_models.py` lo comprueba en cada corrida, también con caché, y sale con código 4 si la descarga falla (red, no calidad) o 5 si los archivos no coinciden; con `--require-lock` también falla un modelo que no está en el lock (#158). Si se cambia `EMBEDDING_MODEL` o `RERANK_MODEL`, hay que agregarlo al lock.
-- Un mapa de calibración guarda cuántos valores tiene cada tramo y se rechaza si no suman `n` (#159). Un mapa ajustado para otro proveedor o modelo deja un aviso en el log una vez por arranque y no se aplica; un mapa viejo de #145 (sin `model`) solo coincide con el proveedor `mock`, así que con `openai` u otro proveedor ese aviso sale en cada reinicio hasta reajustarlo.
+- Un mapa de calibración guarda cuántos valores tiene cada tramo y se rechaza si no suman `n` (#159). `counts` y `n` son lo que dice el archivo: el control real es revisar el mapa contra la salida del ajuste antes de subirlo a Railway. Un mapa ajustado para otro proveedor o modelo deja un aviso en el log una vez por proceso (la API y cada worker) y no se aplica; un mapa viejo de #145 (sin `model`) solo coincide con el proveedor `mock`, así que con `openai` u otro proveedor ese aviso sale en cada reinicio hasta reajustarlo.
+- Fuera del proveedor `mock`, un mapa sin `counts` o con un tramo de menos de 10 valores ya no se aplica (#167): los mapas ajustados con #145 o #147, antes de que existieran los `counts`, hay que reajustarlos con la evaluación actual.
+- Con varias versiones de un modelo en la caché, `fetch_models.py` comprueba la que marca `refs/main` y falla si esa referencia no es un hash válido o apunta a una versión que no está, en vez de comprobar otra (#164, #166).
 
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
