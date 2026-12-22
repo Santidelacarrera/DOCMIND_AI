@@ -83,3 +83,59 @@ def test_a_differently_spelled_code_is_not_reported_missing_from_the_evidence() 
     assert missing_terms("¿Qué asunto tiene el expediente QK-2290?", ["El expediente QK2290 es del local."]) == []
     # A different code is still missing: the system abstains instead of answering about QK-2290.
     assert missing_terms("¿Qué asunto tiene el expediente QK22901?", evidence) == ["QK22901"]
+
+
+def test_a_code_sharing_only_its_number_does_not_answer() -> None:
+    # The number alone ("2290") is not a term of its own, so ZZ-2290 does not pull toward QK-2290.
+    hits = [{"text": (
+        "El expediente ZZ-2290 corresponde a la venta de maquinaria agrícola.\n"
+        "El expediente QK-2290 corresponde al arrendamiento del local de la calle Mayor."
+    ), "score": 0.9}] + HITS[1:]
+    picked = [s for s, _ in answering._best_sentences("¿Qué asunto tiene el expediente QK-2290?", hits, min_coverage=0.5)]
+    assert picked == ["El expediente QK-2290 corresponde al arrendamiento del local de la calle Mayor."]
+    only_other = [{"text": "El expediente ZX-2290 corresponde a la venta de maquinaria agrícola.", "score": 0.9}]
+    assert answering._best_sentences("¿Qué asunto tiene el expediente QK-2290?", only_other, min_coverage=0.5) == []
+
+
+def test_only_a_codes_own_parts_are_left_out_of_the_words() -> None:
+    terms = answering._answer_terms("Factura INV-2026-0042 de 600 euros")
+    assert "inv20260042" in terms and "600" in terms and "euros" in terms
+    assert not {"inv", "2026", "0042"} & terms
+
+
+def test_compact_form_joins_spellings_that_group_the_digits_differently() -> None:
+    # Known and accepted: the compact form ignores where the separators fall, so these meet.
+    assert answering.identifiers("QK-22-90") == answering.identifiers("QK2-290") == {"qk2290"}
+    assert answering.identifiers("INV-20260-042") == answering.identifiers("INV-2026-0042")
+    # A period joins too, so an abbreviated article number is a code.
+    assert answering.identifiers("según el art.12 del reglamento") == {"art12"}
+
+
+def test_the_system_abstains_when_only_another_code_with_the_same_number_is_indexed() -> None:
+    import uuid
+
+    import pytest
+
+    qdrant_client = pytest.importorskip("qdrant_client")
+    from app.ingestion.docxgen import docx_bytes
+    from app.ingestion.embeddings import HashingEmbedder
+    from app.ingestion.pipeline import IngestionPipeline
+    from app.ingestion.vectorstore import QdrantStore
+    from app.rag import lexical
+
+    lexical.invalidate()
+    store = QdrantStore(qdrant_client.QdrantClient(":memory:"), f"i{uuid.uuid4().hex[:8]}")
+    pipeline = IngestionPipeline(store, HashingEmbedder(64), max_chars=500, overlap=0)
+    tenant = str(uuid.uuid4())
+    pipeline.ingest(tenant_id=tenant, document_id=str(uuid.uuid4()), source_name="registro.docx",
+                    content=docx_bytes([["El expediente ZX-2290 corresponde a la venta de maquinaria agrícola."]]))
+    try:
+        for mode in ("dense", "hybrid"):
+            result = answering.answer(pipeline, tenant_id=tenant, question="¿Qué asunto tiene el expediente QK-2290?",
+                                      mode=mode)
+            assert result.abstained and not result.citations, mode
+            found = answering.answer(pipeline, tenant_id=tenant, question="¿Qué asunto tiene el expediente ZX2290?",
+                                     mode=mode)
+            assert not found.abstained and "ZX-2290" in found.text, mode
+    finally:
+        lexical.invalidate()

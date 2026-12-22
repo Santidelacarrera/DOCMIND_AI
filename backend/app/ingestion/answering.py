@@ -116,13 +116,29 @@ def identifiers(text: str) -> set[str]:
 def _answer_terms(text: str) -> set[str]:
     """Terms that decide whether a sentence answers: content-word stems plus whole reference codes.
 
-    A code counts twice, as itself and as its number ("qk2290" and "2290"), so naming it weighs as
-    much as two rare words. Both come from the code's compact form and the word pieces of a code are
-    left out, so every spelling (QK-2290, QK2290, QK 2290) gives the same terms."""
+    The words a code is written with ("2290" in "QK-2290", "qk2290" in "QK2290") are left out, so a
+    code is one term however it is spelled, and its number alone does not match another code that
+    ends the same (ZX-2290). Only the code's own parts are left out, not every word they contain."""
+    from app.rag.text import reference_code_parts
+
     codes = identifiers(text)
-    numbers = {"".join(re.findall(r"\d", code)) for code in codes}
-    words = {t for t in terms(text) if not any(t in code for code in codes)}
-    return words | codes | numbers
+    pieces = {_stem(part) for part in reference_code_parts(text)} | {_stem(code) for code in codes}
+    return {t for t in terms(text) if t not in pieces} | codes
+
+
+# A code the question names counts double: it says which record is meant, which a rare word alone
+# cannot (QK-2290 against every other expediente in the same registry).
+_CODE_WEIGHT = 2.0
+
+
+def _weights(question: str, wanted: set[str], hits: Sequence[dict[str, Any]]) -> dict[str, float]:
+    """Rarity weight of each question term among the retrieved chunks (see _best_sentences)."""
+    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
+    codes = identifiers(question)
+    return {
+        t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) * (_CODE_WEIGHT if t in codes else 1.0)
+        for t in wanted
+    }
 
 
 def _best_sentences(
@@ -140,8 +156,7 @@ def _best_sentences(
     never mention cannot be "answered" by a sentence that only shares a generic word.
     """
     wanted = _answer_terms(question)
-    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
-    weight = {t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) for t in wanted}
+    weight = _weights(question, wanted, hits)
     total = sum(weight.values())
 
     def coverage(sentence: str) -> float:
@@ -215,8 +230,7 @@ def _best_sentences_semantic(
 def _coverage(question: str, hits: Sequence[dict[str, Any]], sentence: str) -> float:
     """Share of the question's rarity-weighted terms that ``sentence`` contains (see _best_sentences)."""
     wanted = _answer_terms(question)
-    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
-    weight = {t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) for t in wanted}
+    weight = _weights(question, wanted, hits)
     total = sum(weight.values())
     return sum(weight[t] for t in wanted & _answer_terms(sentence)) / total if total else 0.0
 

@@ -197,9 +197,9 @@ def _joins(text: str, prev: "re.Match[str]", nxt: "re.Match[str]") -> bool:
             and not continues)
 
 
-def reference_codes(text: str) -> set[str]:
-    """Compact forms of the reference codes in ``text`` (``"qk2290"`` for QK-2290, QK2290, QK 2290)."""
-    out: set[str] = set()
+def _code_runs(text: str) -> list[list[str]]:
+    """The reference codes in ``text``, each as its parts as written (["QK", "2290"])."""
+    out: list[list[str]] = []
     run: list[str] = []
     prev: re.Match[str] | None = None
     for match in _CODE_PART.finditer(text):
@@ -207,9 +207,19 @@ def reference_codes(text: str) -> set[str]:
             run.append(match.group())
         else:
             if run and _is_code("".join(run), len(run)):
-                out.add("".join(run).casefold())
+                out.append(run)
             run = [match.group()]
         prev = match
     if run and _is_code("".join(run), len(run)):
-        out.add("".join(run).casefold())
+        out.append(run)
     return out
+
+
+def reference_codes(text: str) -> set[str]:
+    """Compact forms of the reference codes in ``text`` (``"qk2290"`` for QK-2290, QK2290, QK 2290)."""
+    return {"".join(run).casefold() for run in _code_runs(text)}
+
+
+def reference_code_parts(text: str) -> set[str]:
+    """The parts of the reference codes in ``text``, lower case (``{"qk", "2290"}`` for QK-2290)."""
+    return {part.casefold() for run in _code_runs(text) for part in run}
