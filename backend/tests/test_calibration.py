@@ -109,7 +109,7 @@ def test_small_steps_are_pooled_and_the_fit_stays_monotone() -> None:
 def test_without_a_map_confidence_is_the_models_own(monkeypatch) -> None:
     monkeypatch.delenv("CONFIDENCE_CALIBRATION_FILE", raising=False)
     settings.cache_clear()
-    assert calibration.active("mock") is None
+    assert calibration.active("mock", None) is None
 
 
 def test_the_worker_reviews_against_calibrated_confidence(register, client, monkeypatch, tmp_path) -> None:
