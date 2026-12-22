@@ -196,6 +196,9 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      # Unit tests of the pure modules in lib/ (formatters, RUT, API client and CSRF): Node's own
+      # test runner, which strips the TypeScript types, so they need no extra dependency.
+      - run: npm run test:unit
       - run: npm run build
       - name: Dependency vulnerabilities
         run: npm audit --audit-level=high --omit=dev
