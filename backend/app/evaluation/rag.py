@@ -278,11 +278,15 @@ def run(
     return report
 
 
+def _embedder_kind(name: str) -> str:
+    return "lexical hashing, not semantic" if name.startswith("hashing") else "semantic"
+
+
 def to_markdown(report: dict[str, Any]) -> str:
     m = report["metrics"]
     lines = [
         "# RAG evaluation report", "",
-        (f"Embedder `{report['embedder']}` (lexical hashing unless stated otherwise), retrieval={report.get('retrieval', 'dense')}, top_k={report['top_k']}, min_coverage={report['min_coverage']}, "
+        (f"Embedder `{report['embedder']}` ({_embedder_kind(report['embedder'])}), retrieval={report.get('retrieval', 'dense')}, top_k={report['top_k']}, min_coverage={report['min_coverage']}, "
         f"{report['corpus']['documents']} documents, {report['questions']} questions "
         f"({report['answerable']} answerable, {report['must_abstain']} that must abstain). "
         f"Answers: {report.get('answer_mode', 'extractive')}"
@@ -310,9 +314,12 @@ def to_markdown(report: dict[str, Any]) -> str:
             f"* **{r['tenant']} / {r['category']}** — {r['question']} -> {', '.join(r['notes'])}; "
             f"expected {', '.join(r['expected']) or 'abstention'}, cited {', '.join(r['citations']) or '—'}"
         )
+    lexical = str(report["embedder"]).startswith("hashing")
     lines += ["", "## Reading these numbers", "",
               ("* The hashing embedder matches words, not meaning: paraphrases with no shared terms are expected to miss. "
-              "That is a limitation of the offline default, measured here on purpose."),
+              "That is a limitation of the offline default, measured here on purpose." if lexical else
+              "* This run uses a semantic embedder, so paraphrases with no shared terms should be found: "
+              "a paraphrase that misses here is a real retrieval failure."),
               ("* `answer()` is extractive: it quotes masked sentences and never generates text, so `faithfulness` "
               "checks that each quoted excerpt is literally in the cited chunk."),
               "* `cross_tenant_leaks` counts any retrieved chunk or citation from another organization; the gate requires 0."]
@@ -326,7 +333,8 @@ def _embedder(name: str, model: str | None = None) -> Embedder:
     from app.ingestion.embeddings import LocalEmbedder
 
     cfg = settings()
-    return LocalEmbedder(model or cfg.embedding_model, local_files_only=cfg.embedding_local_files_only)
+    return LocalEmbedder(model or cfg.embedding_model, local_files_only=cfg.embedding_local_files_only,
+                         cache_dir=str(cfg.embedding_cache_dir) if cfg.embedding_cache_dir else None)
 
 
 def _generator(name: str) -> Any:
