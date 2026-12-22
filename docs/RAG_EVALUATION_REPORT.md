@@ -56,19 +56,20 @@ El sistema evalúa el mismo pipeline que corre en producción ([`backend/app/ing
 | `injection_documents_used` | — | `0` | `0` | `0` |
 | Latencia `p50` / `p95` | `1.8 ms` / `12.6 ms` | `10.5 ms` / `22.2 ms` | `64.3 ms` / `866.3 ms` | `35.7 ms` / `171.9 ms` |
 
-### 2.3 Paráfrasis con el embedder de producción (`--embedder local --corpus paraphrases`, 2026-12-22)
+### 2.3 Paráfrasis con el embedder de producción (`--embedder local --corpus paraphrases --retrieval hybrid`, 2026-12-22)
 
-`eval_corpus/rag_questions_paraphrases.json` pregunta por los documentos del corpus base con otras palabras: 8 preguntas con respuesta que comparten pocas o ninguna palabra con ella, y 2 que deben abstenerse (una le pregunta a Orion algo que solo tiene Aurora). Corre en CI con `paraphrase-multilingual-MiniLM-L12-v2`, fijado por hash en `backend/models.lock.json`.
+`eval_corpus/rag_questions_paraphrases.json` pregunta por los documentos del corpus base con otras palabras: 8 preguntas con respuesta que comparten pocas o ninguna palabra con ella, y 2 que deben abstenerse (una le pregunta a Orion algo que solo tiene Aurora). Corre en CI con `paraphrase-multilingual-MiniLM-L12-v2` y búsqueda híbrida, con el modelo fijado por el hash de todos sus archivos (pesos, tokenizer y configuración) en `backend/models.lock.json`. Con búsqueda densa el resultado es el mismo.
 
 | Métrica | Valor |
 |---|---:|
 | `recall@1` / `recall@3` / `recall@5` | `0.75` / `1.0` / `1.0` |
 | `citation_accuracy` | `0.375` |
 | `false_abstention_rate` | `0.5` |
+| `wrong_citations` | `1` |
 | `abstention_accuracy` | `1.0` |
 | `cross_tenant_leaks` | `0` |
 
-La búsqueda encuentra todas las respuestas; lo que falla es el paso que decide si responder. Se abstiene en 4 de 8 (jueces/tribunales, adquisiciones/compras, jornadas en casa/teletrabajo, obsequio/regalos) y en 1 cita la frase equivocada de la página siguiente (pedir los días libres). Va hacia el lado seguro: ninguna respuesta sin evidencia y ninguna fuga entre organizaciones. La puerta de CI fija `citation_accuracy` en `0.375`, lo medido, para subirla cuando mejore el umbral semántico de evidencia (ADR-003) o la elección de frase.
+La búsqueda encuentra todas las respuestas; lo que falla es el paso que decide si responder. Se abstiene en 4 de 8 (jueces/tribunales, adquisiciones/compras, jornadas en casa/teletrabajo, obsequio/regalos) y en 1 cita la frase equivocada de la página siguiente (pedir los días libres). Va hacia el lado seguro: ninguna respuesta sin evidencia y ninguna fuga entre organizaciones. `wrong_citations` cuenta aparte las respuestas que citan una página sin la respuesta, que son peores que una abstención. Las puertas de CI quedan en lo medido, `citation_accuracy` `0.375` y `wrong_citations` como máximo `1`, para ajustarlas cuando mejore el umbral semántico de evidencia (ADR-003) o la elección de frase; la meta de `wrong_citations` es `0`.
 
 ---
 

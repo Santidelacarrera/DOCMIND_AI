@@ -104,8 +104,8 @@ jobs:
           --min-recall-at-5 1.0 --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0
       # First measurement (Dec 22): retrieval finds every answer (recall@3 1.0) and nothing is answered
       # that should abstain, but the answer step abstains on 4 of 8 paraphrases and quotes the wrong
-      # sentence on 1 (citations 3/8). The citation floor is that measurement, to raise as it improves
-      # (docs/RAG_EVALUATION_REPORT.md, section 2.3).
+      # sentence on 1 (citations 3/8, wrong_citations 1). The floors are that measurement, to tighten as
+      # it improves; wrong_citations should reach 0 (docs/RAG_EVALUATION_REPORT.md, section 2.3).
       - name: RAG quality gate, semantic embedder, paraphrases
         env:
           EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
