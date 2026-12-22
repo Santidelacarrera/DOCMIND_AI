@@ -599,6 +599,11 @@ function DocumentViewerInner() {
                           No verificado automáticamente
                         </span>
                       )}
+                    {field.trust === "automatic_evidenced_ocr" && !field.manually_verified && (
+                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
+                        Encontrado en el texto leído por OCR: compáralo con el escaneo
+                      </span>
+                    )}
 
                     <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 12 }}>
                       <span style={{ color: "var(--ink-tertiary)" }}>

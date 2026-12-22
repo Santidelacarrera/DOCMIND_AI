@@ -212,7 +212,7 @@ class ProcessingJob(Base):
     attempt: Mapped[int] = mapped_column(Integer, default=1)
     # Schema version the user explicitly picked at upload/reprocess time. When unset,
     # the worker falls back to the organization/project's active schema (see
-    # app.worker.active_schema_version).
+    # app.schema_resolution.active_schema_version).
     requested_schema_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("extraction_schema_versions.id"), index=True
     )
