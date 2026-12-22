@@ -51,10 +51,6 @@ def test_a_lock_without_hashes_fails_and_shows_what_was_found(tmp_path) -> None:
     assert problem and hashlib.sha256(b"model v1").hexdigest() in problem
 
 
-import pytest
-
-
-@pytest.mark.skip(reason="temporary: the lock hashes come from this CI run")
 def test_the_committed_lock_pins_the_default_model() -> None:
     from app.core import Settings
 
