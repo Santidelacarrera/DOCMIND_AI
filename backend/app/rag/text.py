@@ -164,3 +164,62 @@ def split_sentences(text: str, base: int = 0) -> list[tuple[str, int, int]]:
         if m:
             pos = m[1]
     return out
+
+# --- reference codes ---------------------------------------------------------------------------------
+# A reference code (QK-2290, INV/2026/0042, 12345678-K) is written in several ways in practice: QK2290,
+# QK 2290, QK.2290. ``reference_codes`` gives each its compact form (letters and digits only, lower
+# case), so every spelling of one code compares equal and QK-22901 stays a different code. It scans the
+# text once, part by part, with no backtracking.
+_CODE_PART = re.compile(r"[^\W_]+", re.UNICODE)
+_CODE_JOINERS = frozenset("-./")
+_MAX_CODE_CHARS = 40
+
+
+def _is_code(compact: str, parts: int) -> bool:
+    digits = sum(c.isdigit() for c in compact)
+    letters = sum(c.isalpha() for c in compact)
+    if not digits or not letters or len(compact) > _MAX_CODE_CHARS:
+        return False
+    # Written as one word, a code needs two digits: "QK2290", not "1er" or "A4".
+    return parts > 1 or (digits >= 2 and len(compact) >= 4)
+
+
+def _joins(text: str, prev: "re.Match[str]", nxt: "re.Match[str]") -> bool:
+    gap = text[prev.end():nxt.start()]
+    if len(gap) == 1 and gap in _CODE_JOINERS:
+        return True
+    # "QK 2290": a short upper-case letter group followed by digits, one space apart. Not when the
+    # number goes on as a code of its own ("RUT 12345678-K" is the code 12345678-K, not RUT12345678K).
+    word = prev.group()
+    after = text[nxt.end():nxt.end() + 2]
+    continues = len(after) == 2 and after[0] in _CODE_JOINERS and (after[1].isalnum())
+    return (gap == " " and word.isalpha() and word.isupper() and len(word) <= 5 and nxt.group().isdigit()
+            and not continues)
+
+
+def _code_runs(text: str) -> list[list[str]]:
+    """The reference codes in ``text``, each as its parts as written (["QK", "2290"])."""
+    out: list[list[str]] = []
+    run: list[str] = []
+    prev: re.Match[str] | None = None
+    for match in _CODE_PART.finditer(text):
+        if prev is not None and run and _joins(text, prev, match) and sum(map(len, run)) < _MAX_CODE_CHARS:
+            run.append(match.group())
+        else:
+            if run and _is_code("".join(run), len(run)):
+                out.append(run)
+            run = [match.group()]
+        prev = match
+    if run and _is_code("".join(run), len(run)):
+        out.append(run)
+    return out
+
+
+def reference_codes(text: str) -> set[str]:
+    """Compact forms of the reference codes in ``text`` (``"qk2290"`` for QK-2290, QK2290, QK 2290)."""
+    return {"".join(run).casefold() for run in _code_runs(text)}
+
+
+def reference_code_parts(text: str) -> set[str]:
+    """The parts of the reference codes in ``text``, lower case (``{"qk", "2290"}`` for QK-2290)."""
+    return {part.casefold() for run in _code_runs(text) for part in run}

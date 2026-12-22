@@ -35,10 +35,10 @@ def test_a_question_naming_a_code_is_answered_with_that_codes_sentence() -> None
 
 
 def test_codes_are_whole_case_insensitive_terms_and_need_a_letter_and_a_digit() -> None:
-    assert answering.identifiers("Ver QK-2290, inv-2026-0042 y ZZ-0000.") == {"qk-2290", "inv-2026-0042", "zz-0000"}
+    assert answering.identifiers("Ver QK-2290, inv-2026-0042 y ZZ-0000.") == {"qk2290", "inv20260042", "zz0000"}
     # Dates, plain numbers, RUT without check letter and hyphenated words are not codes.
     assert answering.identifiers("El 2025-03-14, 77654321-7, bien-estar y 3.000 euros") == set()
-    assert "qk-2290" not in answering._answer_terms("El expediente QK-22901 corresponde")
+    assert "qk2290" not in answering._answer_terms("El expediente QK-22901 corresponde")
 
 
 def test_a_code_from_another_sentence_does_not_answer() -> None:
@@ -50,3 +50,92 @@ def test_long_hostile_text_is_split_in_linear_time() -> None:
     # Strings that make lookahead or nested-quantifier patterns backtrack (CodeQL py/polynomial-redos).
     for text in ("a" * 200_000, "a" + "-a" * 100_000, "a-" * 100_000 + "!"):
         assert answering.identifiers(text) == set()
+
+
+def test_a_rut_with_a_k_check_digit_counts_as_a_code() -> None:
+    assert answering.identifiers("RUT 12345678-K y 7654321-k") == {"12345678k", "7654321k"}
+    assert answering.identifiers("RUT 77654321-7") == set()  # all digits: a number, not a code
+
+
+def test_every_spelling_of_a_code_is_the_same_code() -> None:
+    for spelling in ("QK-2290", "QK2290", "QK 2290", "QK.2290", "qk-2290"):
+        assert answering.identifiers(f"El expediente {spelling} corresponde") == {"qk2290"}, spelling
+    assert answering.identifiers("Factura INV/2026/0042") == answering.identifiers("Factura INV-2026-0042")
+    # One-word spellings need two digits, so ordinals and paper sizes are not codes.
+    assert answering.identifiers("el 1er piso, la 2da vuelta, hoja A4") == set()
+    # Lower-case letters followed by a separate number are ordinary words.
+    assert answering.identifiers("la sala qk 2290") == set()
+
+
+def test_a_question_spelling_a_code_differently_is_still_answered() -> None:
+    for question in ("¿Qué asunto tiene el expediente QK2290?", "¿Qué asunto tiene el expediente QK 2290?",
+                     "¿Qué asunto tiene el expediente QK.2290?"):
+        assert _answer(question) == [
+            "El expediente QK-2290 corresponde al arrendamiento del local de la calle Mayor."
+        ], question
+
+
+def test_a_differently_spelled_code_is_not_reported_missing_from_the_evidence() -> None:
+    from app.rag.entities import missing_terms
+
+    evidence = [text for text in REGISTRY]
+    assert missing_terms("¿Qué asunto tiene el expediente QK2290?", evidence) == []
+    assert missing_terms("¿Qué asunto tiene el expediente QK-2290?", ["El expediente QK2290 es del local."]) == []
+    # A different code is still missing: the system abstains instead of answering about QK-2290.
+    assert missing_terms("¿Qué asunto tiene el expediente QK22901?", evidence) == ["QK22901"]
+
+
+def test_a_code_sharing_only_its_number_does_not_answer() -> None:
+    # The number alone ("2290") is not a term of its own, so ZZ-2290 does not pull toward QK-2290.
+    hits = [{"text": (
+        "El expediente ZZ-2290 corresponde a la venta de maquinaria agrícola.\n"
+        "El expediente QK-2290 corresponde al arrendamiento del local de la calle Mayor."
+    ), "score": 0.9}] + HITS[1:]
+    picked = [s for s, _ in answering._best_sentences("¿Qué asunto tiene el expediente QK-2290?", hits, min_coverage=0.5)]
+    assert picked == ["El expediente QK-2290 corresponde al arrendamiento del local de la calle Mayor."]
+    only_other = [{"text": "El expediente ZX-2290 corresponde a la venta de maquinaria agrícola.", "score": 0.9}]
+    assert answering._best_sentences("¿Qué asunto tiene el expediente QK-2290?", only_other, min_coverage=0.5) == []
+
+
+def test_only_a_codes_own_parts_are_left_out_of_the_words() -> None:
+    terms = answering._answer_terms("Factura INV-2026-0042 de 600 euros")
+    assert "inv20260042" in terms and "600" in terms and "euros" in terms
+    assert not {"inv", "2026", "0042"} & terms
+
+
+def test_compact_form_joins_spellings_that_group_the_digits_differently() -> None:
+    # Known and accepted: the compact form ignores where the separators fall, so these meet.
+    assert answering.identifiers("QK-22-90") == answering.identifiers("QK2-290") == {"qk2290"}
+    assert answering.identifiers("INV-20260-042") == answering.identifiers("INV-2026-0042")
+    # A period joins too, so an abbreviated article number is a code.
+    assert answering.identifiers("según el art.12 del reglamento") == {"art12"}
+
+
+def test_the_system_abstains_when_only_another_code_with_the_same_number_is_indexed() -> None:
+    import uuid
+
+    import pytest
+
+    qdrant_client = pytest.importorskip("qdrant_client")
+    from app.ingestion.docxgen import docx_bytes
+    from app.ingestion.embeddings import HashingEmbedder
+    from app.ingestion.pipeline import IngestionPipeline
+    from app.ingestion.vectorstore import QdrantStore
+    from app.rag import lexical
+
+    lexical.invalidate()
+    store = QdrantStore(qdrant_client.QdrantClient(":memory:"), f"i{uuid.uuid4().hex[:8]}")
+    pipeline = IngestionPipeline(store, HashingEmbedder(64), max_chars=500, overlap=0)
+    tenant = str(uuid.uuid4())
+    pipeline.ingest(tenant_id=tenant, document_id=str(uuid.uuid4()), source_name="registro.docx",
+                    content=docx_bytes([["El expediente ZX-2290 corresponde a la venta de maquinaria agrícola."]]))
+    try:
+        for mode in ("dense", "hybrid"):
+            result = answering.answer(pipeline, tenant_id=tenant, question="¿Qué asunto tiene el expediente QK-2290?",
+                                      mode=mode)
+            assert result.abstained and not result.citations, mode
+            found = answering.answer(pipeline, tenant_id=tenant, question="¿Qué asunto tiene el expediente ZX2290?",
+                                     mode=mode)
+            assert not found.abstained and "ZX-2290" in found.text, mode
+    finally:
+        lexical.invalidate()

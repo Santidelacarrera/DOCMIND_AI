@@ -103,32 +103,42 @@ def terms(text: str) -> set[str]:
     return set(tokens(text))
 
 
-# A reference code made of letter and digit groups joined by hyphens (QK-2290, INV-2026-0042). The
-# word tokenizer splits it and drops a short letter part ("QK"), so on its own it cannot tell
-# QK-2290 from any other code ending in 2290. Matched whole, case-insensitive. Found by splitting on
-# a single character class and plain string checks: no backtracking on long or hostile text.
-_NOT_CODE_CHAR = re.compile(r"[^\w-]+")
-_MAX_CODE_CHARS = 40
-
-
-def _is_code(token: str) -> bool:
-    parts = token.split("-")
-    return (
-        len(parts) > 1
-        and len(token) <= _MAX_CODE_CHARS
-        and all(part and part.isalnum() for part in parts)
-        and any(c.isdigit() for c in token)
-        and any(c.isalpha() for c in token)
-    )
-
-
+# A reference code (QK-2290, INV-2026-0042) counts as one whole term. The word tokenizer splits it and
+# drops a short letter part ("QK"), so on its own it cannot tell QK-2290 from any other code ending in
+# 2290. Codes are compared in compact form, so QK-2290, QK2290, QK 2290 and QK.2290 are the same code
+# (app.rag.text.reference_codes).
 def identifiers(text: str) -> set[str]:
-    return {token.casefold() for token in _NOT_CODE_CHAR.split(text) if _is_code(token)}
+    from app.rag.text import reference_codes
+
+    return reference_codes(text)
 
 
 def _answer_terms(text: str) -> set[str]:
-    """Terms that decide whether a sentence answers: content-word stems plus whole reference codes."""
-    return terms(text) | identifiers(text)
+    """Terms that decide whether a sentence answers: content-word stems plus whole reference codes.
+
+    The words a code is written with ("2290" in "QK-2290", "qk2290" in "QK2290") are left out, so a
+    code is one term however it is spelled, and its number alone does not match another code that
+    ends the same (ZX-2290). Only the code's own parts are left out, not every word they contain."""
+    from app.rag.text import reference_code_parts
+
+    codes = identifiers(text)
+    pieces = {_stem(part) for part in reference_code_parts(text)} | {_stem(code) for code in codes}
+    return {t for t in terms(text) if t not in pieces} | codes
+
+
+# A code the question names counts double: it says which record is meant, which a rare word alone
+# cannot (QK-2290 against every other expediente in the same registry).
+_CODE_WEIGHT = 2.0
+
+
+def _weights(question: str, wanted: set[str], hits: Sequence[dict[str, Any]]) -> dict[str, float]:
+    """Rarity weight of each question term among the retrieved chunks (see _best_sentences)."""
+    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
+    codes = identifiers(question)
+    return {
+        t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) * (_CODE_WEIGHT if t in codes else 1.0)
+        for t in wanted
+    }
 
 
 def _best_sentences(
@@ -146,8 +156,7 @@ def _best_sentences(
     never mention cannot be "answered" by a sentence that only shares a generic word.
     """
     wanted = _answer_terms(question)
-    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
-    weight = {t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) for t in wanted}
+    weight = _weights(question, wanted, hits)
     total = sum(weight.values())
 
     def coverage(sentence: str) -> float:
@@ -221,8 +230,7 @@ def _best_sentences_semantic(
 def _coverage(question: str, hits: Sequence[dict[str, Any]], sentence: str) -> float:
     """Share of the question's rarity-weighted terms that ``sentence`` contains (see _best_sentences)."""
     wanted = _answer_terms(question)
-    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
-    weight = {t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) for t in wanted}
+    weight = _weights(question, wanted, hits)
     total = sum(weight.values())
     return sum(weight[t] for t in wanted & _answer_terms(sentence)) / total if total else 0.0
 
