@@ -26,7 +26,7 @@ g.fetch = async (url: string, init: RequestInit = {}) => {
 };
 process.env.NEXT_PUBLIC_API_URL = "https://api.example.test";
 
-const { api, apiUrl, csrfHeaders } = await import("../../lib/api.ts");
+const { api, apiHref, apiUrl, csrfHeaders } = await import("../../lib/api.ts");
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -108,3 +108,22 @@ describe("apiUrl() keeps the cookie and the CSRF token on the API host", () => {
   }
 });
 
+
+describe("apiHref() draws a dead link instead of breaking the page", () => {
+  it("is apiUrl() for a path on the API host", () => {
+    assert.equal(apiHref("/api/v1/auth/sso/oidc/start"), "https://api.example.test/api/v1/auth/sso/oidc/start");
+  });
+
+  it("points nowhere, and says why in the console, for a path apiUrl() refuses", () => {
+    const logged: unknown[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      assert.equal(apiHref("//evil.example/x"), "#");
+    } finally {
+      console.error = original;
+    }
+    assert.equal(logged.length, 1);
+    assert.equal(calls.length, 0);
+  });
+});

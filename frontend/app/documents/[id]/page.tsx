@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
-import { api, apiUrl } from "../../../lib/api";
+import { api, apiHref } from "../../../lib/api";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -306,7 +306,7 @@ function DocumentViewerInner() {
     );
   }
 
-  const downloadUrl = apiUrl(`/api/v1/documents/${encodeURIComponent(docId)}/download?organization_id=${encodeURIComponent(orgId)}`);
+  const downloadUrl = apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/download?organization_id=${encodeURIComponent(orgId)}`);
   const isPdf = doc?.mime_type === "application/pdf";
   const isImage = (doc?.mime_type || "").startsWith("image/");
   const matchingPages = docSearch.trim()
@@ -337,21 +337,21 @@ function DocumentViewerInner() {
                 <a
                   className="btn btn-secondary"
                   download
-                  href={apiUrl(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=json`)}
+                  href={apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=json`)}
                 >
                   JSON
                 </a>
                 <a
                   className="btn btn-secondary"
                   download
-                  href={apiUrl(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=csv`)}
+                  href={apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=csv`)}
                 >
                   CSV
                 </a>
                 <a
                   className="btn btn-secondary"
                   download
-                  href={apiUrl(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=xlsx`)}
+                  href={apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=xlsx`)}
                 >
                   XLSX
                 </a>
@@ -423,14 +423,14 @@ function DocumentViewerInner() {
             />
           </div>
 
-          {viewMode === "embed" && isPdf && (
+          {viewMode === "embed" && isPdf && downloadUrl !== "#" && (
             <iframe
               title={`Vista PDF de ${doc?.filename}`}
               src={`${downloadUrl}&inline=true#page=${activePage}`}
             />
           )}
 
-          {viewMode === "embed" && isImage && (
+          {viewMode === "embed" && isImage && downloadUrl !== "#" && (
             <div className="page-preview">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="preview-img" src={`${downloadUrl}&inline=true`} alt={doc?.filename ?? "Documento"} />
