@@ -16,6 +16,8 @@ document, never generated. Two kinds of match are weaker than they look and are 
 to human review instead of being presented as support:
 
 * short integers and years (``1``, ``15``, ``2026``) occur in almost any document; a match is ``weak``;
+* a single word found only by ignoring accents (``Pago`` for ``Pagó``) that the document prints more
+  than once is ``weak`` too: the first occurrence may not be the one the model read;
 * ambiguous day/month dates are reported as ``ambiguous_date``.
 
 A located value is *evidence*, not proof of correctness: the page may contain several candidates.
@@ -103,7 +105,8 @@ class Evidence:
     page: int | None = None
     snippet: str | None = None
     ambiguous_date: bool = False
-    weak: bool = False  # a short integer or a year: present in almost any document
+    weak: bool = False  # a match that occurs almost anywhere: confirm the location
+    weak_reason: str | None = None  # "short_number" or "repeated_word"
     matched: str | None = None  # the exact page text that supports the value (not persisted)
 
 
@@ -239,8 +242,22 @@ def _find_folded(needle: str, pages: list[str]) -> Evidence | None:
         match = pattern.search(folded)
         if match:
             start, end = index[match.start()], index[match.end() - 1] + 1
-            return Evidence(NORMALIZED, number, _snippet(text, start, end), matched=text[start:end])
+            found = Evidence(NORMALIZED, number, _snippet(text, start, end), matched=text[start:end])
+            if len(folded_needle.split()) == 1 and _occurrences(pattern, pages) > 1:
+                return dataclasses.replace(found, weak=True, weak_reason="repeated_word")
+            return found
     return None
+
+
+def _occurrences(pattern: re.Pattern[str], pages: list[str]) -> int:
+    """How many times ``pattern`` matches the accent-folded text of all pages (stops counting at 2)."""
+    count = 0
+    for page in pages:
+        for _ in pattern.finditer(_fold(_nfkc(page))[0]):
+            count += 1
+            if count > 1:
+                return count
+    return count
 
 
 def _find_number(target: float, pages: list[str]) -> Evidence | None:
@@ -372,12 +389,19 @@ def locate(value: Any, pages: list[str]) -> Evidence:
         return Evidence(NOT_APPLICABLE)
     found = _locate(value, pages)
     if found.status in (EXACT, NORMALIZED) and _is_weak_number(value):
-        return dataclasses.replace(found, weak=True)
+        return dataclasses.replace(found, weak=True, weak_reason="short_number")
     return found
 
 
 def evidence_for(fields: dict[str, Any], pages: list[str]) -> dict[str, Evidence]:
     return {name: locate(value, pages) for name, value in fields.items()}
+
+
+_WEAK_MESSAGES = {
+    "short_number": "The value is a short number or a year and occurs in the text in other places too; confirm the location.",
+    "repeated_word": "The value was found only by ignoring accents, and the document prints that word more than once; "
+                     "confirm which occurrence it is.",
+}
 
 
 def evidence_issues(evidence: dict[str, Evidence]) -> list[dict[str, Any]]:
@@ -405,7 +429,7 @@ def evidence_issues(evidence: dict[str, Evidence]) -> list[dict[str, Any]]:
                 {
                     "field": name,
                     "rule": "weak_evidence",
-                    "message": "The value is a short number or a year and occurs in the text in other places too; confirm the location.",
+                    "message": _WEAK_MESSAGES.get(found.weak_reason or "", _WEAK_MESSAGES["short_number"]),
                 }
             )
     return issues
