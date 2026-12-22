@@ -71,5 +71,5 @@ def test_the_committed_lock_pins_the_default_model() -> None:
     lock = json.loads((SCRIPT.parents[1] / "models.lock.json").read_text(encoding="utf-8"))["models"]
     entry = lock[Settings.model_fields["embedding_model"].default]
     assert entry["source"] and entry["files_sha256"]
-    assert any(name.endswith(".onnx") for name in entry["files_sha256"])
+    assert any(name.endswith(".onnx") for name in entry["files_sha256"]) and "tokenizer.json" in entry["files_sha256"]
     assert all(len(h) == 64 and int(h, 16) >= 0 for h in entry["files_sha256"].values())
