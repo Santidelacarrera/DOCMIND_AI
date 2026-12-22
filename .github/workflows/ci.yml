@@ -16,6 +16,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  ocr-dump:
+    # TEMPORARY (not for merge)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr poppler-utils
+          tesseract --list-langs
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
+      - run: python scripts/ocr_dump.py eval_corpus/pdfs/cl_factura_scan_05.pdf
   backend:
     runs-on: ubuntu-latest
     permissions:
