@@ -16,6 +16,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  locate-list:
+    # TEMPORARY (not for merge): values locate() does not find.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr poppler-utils
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
+      - run: |
+          mkdir -p /tmp/r
+          python -m app.evaluation --output-dir /tmp/r > /dev/null
+          python scripts/pypdf_compare.py /tmp/r/dump.json
+          python scripts/locate_not_found.py /tmp/r/report-baseline.json /tmp/r/dump.json
   backend:
     runs-on: ubuntu-latest
     permissions:
