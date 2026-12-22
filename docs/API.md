@@ -133,7 +133,7 @@ Cada campo de `GET /api/v1/documents/{id}/extraction` incluye:
 
 La respuesta incluye además `method`: `kind`, `text_source` (`embedded_text`, `ocr` o `docx`) y `confidence_calibrated` (`true` solo si esa ejecución usó un mapa de calibración; `result.confidence` conserva siempre lo que informó el modelo).
 
-Limitación: `normalized` significa que el número o la fecha aparece en el documento, no que sea el campo correcto. Un importe puede coincidir con otra línea del mismo documento.
+Limitación: `normalized` significa que el número o la fecha aparece en el documento, no que sea el campo correcto. Un importe puede coincidir con otra línea del mismo documento. Por eso dos coincidencias se marcan como débiles y mandan el campo a revisión con la incidencia `weak_evidence`: un número corto o un año (aparecen en casi cualquier documento) y una sola palabra que solo se encontró ignorando las tildes (`Pago` para `Pagó`) cuando el documento la imprime más de una vez.
 
 
 ## Preguntas, conversaciones y versiones (ADR-005)

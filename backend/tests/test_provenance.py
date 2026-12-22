@@ -441,3 +441,36 @@ def test_a_confidence_already_below_the_threshold_is_flagged_once_by_the_existin
     assert [(i["field"], i["rule"]) for i in existing if i["field"] == "vendor_name"] == [("vendor_name", "low_confidence")]
     capped, extra = ocr_capped_confidence(evidence, {"vendor_name": 0.4}, [0.6], threshold=0.70)
     assert capped == {"vendor_name": 0.4} and extra == []  # no second issue for the same field
+
+
+def test_a_repeated_word_found_only_without_accents_is_weak() -> None:
+    # "Pagó" in the model's answer; the page prints "Pago" twice: either could be the one it read.
+    pages = ["Forma de Pago: transferencia", "Condiciones de Pago: 30 días"]
+    found = locate("Pagó", pages)
+    assert (found.status, found.weak, found.weak_reason) == (NORMALIZED, True, "repeated_word")
+    issues = evidence_issues({"forma_pago": found})
+    assert [i["rule"] for i in issues] == ["weak_evidence"]
+    assert "ignoring accents" in issues[0]["message"]
+
+
+def test_a_word_found_once_without_accents_is_not_weak() -> None:
+    found = locate("Pagó", ["Forma de Pago: transferencia"])
+    assert (found.status, found.weak) == (NORMALIZED, False)
+    assert evidence_issues({"forma_pago": found}) == []
+
+
+def test_several_words_without_accents_are_not_weak_even_if_repeated() -> None:
+    pages = ["Factura Electronica N 1", "Copia: Factura Electronica N 1"]
+    found = locate("Factura Electrónica", pages)
+    assert (found.status, found.weak) == (NORMALIZED, False)
+
+
+def test_an_exact_word_is_not_affected_by_the_accent_rule() -> None:
+    found = locate("Lima", ["Sede Lima", "Envío a Lima"])
+    assert (found.status, found.weak) == (EXACT, False)
+
+
+def test_weak_numbers_keep_their_own_message() -> None:
+    found = locate(15, ["Día 15 del mes"])
+    assert found.weak_reason == "short_number"
+    assert "short number or a year" in evidence_issues({"x": found})[0]["message"]
