@@ -20,14 +20,25 @@ describe("dates in America/Santiago", () => {
     assert.equal(formatDateCL("2026-12-22T15:00:00Z"), "22-12-2026");
   });
 
-  it("shows a date without a time at local midnight in the date-time format", () => {
-    // es-CL may use a 24-hour or a 12-hour clock depending on the ICU data.
-    assert.match(formatDateTimeCL("2026-12-22"), /^22-12-2026,? (00:00|12:00\s?a\.\s?m\.)$/);
-  });
-
   it("still rejects an impossible or malformed date", () => {
     assert.equal(formatDateCL("2026-13-45"), "—");
     assert.equal(formatDateCL("2026-02-30"), "—");
     assert.equal(formatDateCL("22/12/2026x"), "—");
   });
 });
+
+describe("formatDateTimeCL on a date without a time", () => {
+  it("shows the day and invents no time", () => {
+    // It used to show "22-12-2026, 00:00": a midnight nobody wrote (QA note on #150).
+    assert.equal(formatDateTimeCL("2026-12-22"), formatDateCL("2026-12-22"));
+    assert.equal(formatDateTimeCL("2026-12-22"), "22-12-2026");
+  });
+});
+
+describe("formatDateTimeCL on an instant", () => {
+  it("still shows the local time", () => {
+    // es-CL may use a 24-hour or a 12-hour clock depending on the ICU data.
+    assert.match(formatDateTimeCL("2026-12-22T15:30:00Z"), /^22-12-2026,? (12:30|12:30\s?p\.\s?m\.)$/);
+  });
+});
+

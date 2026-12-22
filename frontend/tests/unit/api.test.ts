@@ -26,7 +26,7 @@ g.fetch = async (url: string, init: RequestInit = {}) => {
 };
 process.env.NEXT_PUBLIC_API_URL = "https://api.example.test";
 
-const { api, csrfHeaders } = await import("../../lib/api.ts");
+const { api, apiUrl, csrfHeaders } = await import("../../lib/api.ts");
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -92,3 +92,19 @@ describe("api()", () => {
     assert.deepEqual(csrfHeaders(), {});
   });
 });
+
+describe("apiUrl() keeps the cookie and the CSRF token on the API host", () => {
+  it("accepts a path on the API host", () => {
+    assert.equal(apiUrl("/api/v1/documents?page=2"), "https://api.example.test/api/v1/documents?page=2");
+  });
+
+  for (const path of ["@evil.example/x", "//evil.example/x", "https://evil.example/x", "api/v1/x", "/\\evil.example"]) {
+    it(`refuses ${JSON.stringify(path)} before anything is sent`, async () => {
+      page.cookie = "csrf_token=secret";
+      assert.throws(() => apiUrl(path));
+      await assert.rejects(api(path, { method: "POST", body: "{}" }));
+      assert.equal(calls.length, 0); // no request at all: not the bootstrap, not the call
+    });
+  }
+});
+

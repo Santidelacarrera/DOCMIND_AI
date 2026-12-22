@@ -33,7 +33,7 @@ describe("validateRutCL", () => {
   });
 
   it("rejects a wrong check digit, a short body and garbage", () => {
-    for (const rut of ["12.345.678-4", "10.000.013-0", "12345-6", "", "abc", "123456789012-3"]) {
+    for (const rut of ["12.345.678-4", "10.000.013-0", "12345-6", "", "abc", "123456789012-3", "000000000-0"]) {
       assert.equal(validateRutCL(rut), false, rut);
     }
   });
@@ -104,3 +104,14 @@ describe("labels", () => {
     assert.equal(translateRole(""), "Miembro");
   });
 });
+
+describe("RUT typed with spaces or leading zeros", () => {
+  it("validates and formats it like the plain RUT", () => {
+    for (const rut of ["12 345 678 5", " 12.345.678-5 ", "012.345.678-5", "0012345678-5"]) {
+      assert.equal(validateRutCL(rut), true, rut);
+      assert.equal(formatRutCL(rut), "12.345.678-5", rut);
+    }
+    assert.equal(formatRutCL("0 10.000.013 k"), "10.000.013-K");
+  });
+});
+

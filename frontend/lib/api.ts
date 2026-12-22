@@ -56,7 +56,25 @@ async function ensureCsrfToken(path: string, method: string) {
   }
 }
 
+/**
+ * The URL of an API path. Only a path on the API host is accepted: an absolute URL, a
+ * protocol-relative "//host" or "@host" would send the session cookie and the CSRF token
+ * to another server ("https://api" + "@evil.example/x" reads as user "api" at evil.example).
+ */
+export function apiUrl(path: string): string {
+  const base = new URL(API_URL);
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
+    throw new Error(`API path must start with a single "/": ${path}`);
+  }
+  const url = new URL(`${API_URL}${path}`);
+  if (url.origin !== base.origin) {
+    throw new Error(`API path leaves the API host: ${path}`);
+  }
+  return url.toString();
+}
+
 export async function api(path: string, init: RequestInit = {}) {
+  const target = apiUrl(path); // before anything is fetched, the /auth/me bootstrap included
   const method = (init.method ?? "GET").toUpperCase();
   await ensureCsrfToken(path, method);
   const headers = new Headers(init.headers);
@@ -67,7 +85,7 @@ export async function api(path: string, init: RequestInit = {}) {
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(target, {
     credentials: "include",
     ...init,
     headers,
