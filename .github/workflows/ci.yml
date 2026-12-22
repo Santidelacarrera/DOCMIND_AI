@@ -66,7 +66,12 @@ jobs:
       - name: Static security analysis (bandit)
         run: bandit -r app -ll -q
       - name: Dependency vulnerabilities (pip-audit)
-        run: pip-audit --skip-editable
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): pillow 13.0.0, a crash in ImageMath (INT32_MIN
+        # divided by -1). The fix, pillow 13.1.0, is not on PyPI yet, and nothing we run calls
+        # ImageMath (checked in backend/app and in the installed dependencies, PR description).
+        # Remove this ignore as soon as pillow 13.1.0 is out and the locks move to it. The weekly
+        # security-audit.yml keeps reporting it on purpose, as the reminder.
+        run: pip-audit --skip-editable --ignore-vuln CVE-2026-137940 --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   backend-postgres:
     # Same suite on PostgreSQL: real row locks and constraint behaviour that SQLite cannot show.
