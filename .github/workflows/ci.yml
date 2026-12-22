@@ -16,6 +16,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  pypdf-compare:
+    # TEMPORARY (verification for PR #136, not for merge): pypdf 7.4.1 vs 6.21.4 on the same code.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr poppler-utils
+      - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
+      - name: pypdf 7.4.1
+        run: |
+          mkdir -p /tmp/cmp && python scripts/pypdf_compare.py /tmp/cmp/v7.json
+          python -m app.evaluation --output-dir /tmp/cmp/v7/extraction
+          python -m app.evaluation.rag --output-dir /tmp/cmp/v7/rag
+          python -m app.evaluation.rag --corpus extended --retrieval hybrid --output-dir /tmp/cmp/v7/extended
+          python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative --output-dir /tmp/cmp/v7/generative
+      - name: pypdf 6.21.4 (the version main ships)
+        run: |
+          printf '%s\n' 'pypdf==6.21.4 --hash=sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c --hash=sha256:c8817e3f888d47a087872ded69812c1ef30cacb871d6e053e0c00bbaf0bc2163' > /tmp/pypdf6.txt
+          pip install --require-hashes --no-deps -r /tmp/pypdf6.txt
+          python scripts/pypdf_compare.py /tmp/cmp/v6.json
+          python -m app.evaluation --output-dir /tmp/cmp/v6/extraction
+          python -m app.evaluation.rag --output-dir /tmp/cmp/v6/rag
+          python -m app.evaluation.rag --corpus extended --retrieval hybrid --output-dir /tmp/cmp/v6/extended
+          python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative --output-dir /tmp/cmp/v6/generative
+      - name: Differences
+        run: |
+          python - <<'PY'
+          import json
+          a = json.load(open("/tmp/cmp/v6.json")); b = json.load(open("/tmp/cmp/v7.json"))
+          print("versions", a["pypdf"], b["pypdf"], "docs", len(a["docs"]), len(b["docs"]))
+          diff = [k for k in a["docs"] if a["docs"][k] != b["docs"].get(k)]
+          print("documents with any difference:", len(diff))
+          for k in diff:
+              for f in sorted(set(a["docs"][k]) | set(b["docs"].get(k, {}))):
+                  if a["docs"][k].get(f) != b["docs"][k].get(f):
+                      print(" ", k, f)
+          PY
+          diff -r /tmp/cmp/v6 /tmp/cmp/v7 | head -100 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: pypdf-compare
+          path: /tmp/cmp/
   backend:
     runs-on: ubuntu-latest
     permissions:
