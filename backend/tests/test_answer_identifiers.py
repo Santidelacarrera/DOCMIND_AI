@@ -44,3 +44,9 @@ def test_codes_are_whole_case_insensitive_terms_and_need_a_letter_and_a_digit() 
 def test_a_code_from_another_sentence_does_not_answer() -> None:
     answers = _answer("¿Qué asunto tiene el expediente QK-2290?")
     assert all("ZX-4471" not in sentence for sentence in answers)
+
+
+def test_long_hostile_text_is_split_in_linear_time() -> None:
+    # Strings that make lookahead or nested-quantifier patterns backtrack (CodeQL py/polynomial-redos).
+    for text in ("a" * 200_000, "a" + "-a" * 100_000, "a-" * 100_000 + "!"):
+        assert answering.identifiers(text) == set()

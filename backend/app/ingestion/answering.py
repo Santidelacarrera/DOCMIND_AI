@@ -105,12 +105,25 @@ def terms(text: str) -> set[str]:
 
 # A reference code made of letter and digit groups joined by hyphens (QK-2290, INV-2026-0042). The
 # word tokenizer splits it and drops a short letter part ("QK"), so on its own it cannot tell
-# QK-2290 from any other code ending in 2290. Matched whole, case-insensitive.
-_IDENTIFIER = re.compile(r"(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[^\W\d_])\w+(?:-\w+)+(?![\w-])")
+# QK-2290 from any other code ending in 2290. Matched whole, case-insensitive. Found by splitting on
+# a single character class and plain string checks: no backtracking on long or hostile text.
+_NOT_CODE_CHAR = re.compile(r"[^\w-]+")
+_MAX_CODE_CHARS = 40
+
+
+def _is_code(token: str) -> bool:
+    parts = token.split("-")
+    return (
+        len(parts) > 1
+        and len(token) <= _MAX_CODE_CHARS
+        and all(part and part.isalnum() for part in parts)
+        and any(c.isdigit() for c in token)
+        and any(c.isalpha() for c in token)
+    )
 
 
 def identifiers(text: str) -> set[str]:
-    return {m.group(0).casefold() for m in _IDENTIFIER.finditer(text)}
+    return {token.casefold() for token in _NOT_CODE_CHAR.split(text) if _is_code(token)}
 
 
 def _answer_terms(text: str) -> set[str]:
