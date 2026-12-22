@@ -350,6 +350,8 @@ class _Computed:
     evidence: dict[str, Evidence]
     tables_detected: int = 0
     format_name: str = "pdf"
+    # 1-based pages whose text came from OCR; ``None`` = every page when ``ocr_used`` (full OCR).
+    ocr_page_numbers: set[int] | None = None
 
 
 REPAIRABLE_RULES = ("schema", "cl_rut")
@@ -438,6 +440,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     ocr_used = False
     ocr_confidences: list[float | None] = []
     ocr_low_words: list[set[str]] = []
+    ocr_page_numbers: set[int] | None = None  # only set for a mixed PDF: just these pages were OCR'd
     tables_detected = 0
     pending_ocr_images: list[Any] = []
 
@@ -502,6 +505,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
             except Exception:
                 raise ProcessingError("OCR_FAILED") from None
             ocr_used = True
+            ocr_page_numbers = set(mixed_pages)
             ocr_confidences = [None] * pages
             ocr_low_words = [set() for _ in range(pages)]
             for idx, page_no in enumerate(mixed_pages):
@@ -632,6 +636,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     return _Computed(
         pages_text, ocr_used, ocr_confidences, result, fields, confidence_by_field, issues,
         schema_version_id, usage, evidence, tables_detected=tables_detected, format_name=fmt,
+        ocr_page_numbers=ocr_page_numbers,
     )
 
 
@@ -682,7 +687,8 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
                     document_id=document.id,
                     page_number=number,
                     text=page_text,
-                    ocr_used=computed.ocr_used,
+                    ocr_used=computed.ocr_used
+                    and (computed.ocr_page_numbers is None or number in computed.ocr_page_numbers),
                     ocr_confidence=(
                         computed.ocr_confidences[number - 1]
                         if number - 1 < len(computed.ocr_confidences)
