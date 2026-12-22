@@ -40,7 +40,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm \
   api python scripts/fetch_models.py --verify-only
 ```
 
-Los dos pasos comprueban los archivos del modelo contra `backend/models.lock.json`. Además, la API y el worker vuelven a comprobar el modelo de embeddings la primera vez que lo cargan en cada proceso, según `MODEL_LOCK_POLICY`: `warn` (por defecto) deja un error en el log si no coincide, `enforce` no carga el embedder y `off` no comprueba. Cuando `--verify-only` pase en el entorno, conviene poner `MODEL_LOCK_POLICY=enforce`.
+Los dos pasos comprueban los archivos del modelo contra `backend/models.lock.json`. Además, la API y el worker vuelven a comprobar el modelo de embeddings la primera vez que lo cargan en cada proceso, según `MODEL_LOCK_POLICY`: `warn` (por defecto) deja un error en el log si no coincide, `enforce` no carga el embedder y `off` no comprueba. Cuando `--verify-only` pase en el entorno, conviene poner `MODEL_LOCK_POLICY=enforce`. La comprobación mira la carpeta `EMBEDDING_CACHE_DIR` o, si no está definida, la que usaría fastembed (`FASTEMBED_CACHE_PATH` o `fastembed_cache` en la carpeta temporal del sistema). Un `models.lock.json` que no se puede leer cuenta como no coincidente: con `warn` el embedder carga igual y queda el error en el log. Con `EMBEDDING_LOCAL_FILES_ONLY=false` y la caché vacía, el modelo se descarga primero y se comprueba justo después; con `enforce`, si lo descargado no coincide, el embedder no queda disponible.
 
 ---
 

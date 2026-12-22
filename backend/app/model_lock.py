@@ -8,7 +8,9 @@ runs is the model CI measured, not just the one that was downloaded at some poin
 import hashlib
 import json
 import logging
+import os
 import re
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -105,13 +107,36 @@ def load_lock(path: Path = LOCK) -> dict[str, object]:
     return models if isinstance(models, dict) else {}
 
 
+def default_cache_dir() -> Path:
+    """Where fastembed keeps its models when ``EMBEDDING_CACHE_DIR`` is not set: ``FASTEMBED_CACHE_PATH``,
+    else ``fastembed_cache`` in the system's temp directory (as ``fastembed.common.utils.define_cache_dir``)."""
+    return Path(os.getenv("FASTEMBED_CACHE_PATH") or os.path.join(tempfile.gettempdir(), "fastembed_cache"))
+
+
+def is_cached(cache_dir: str, model: str) -> bool:
+    """Whether the cache already holds a snapshot of ``model``. A model the lock does not list (or a lock
+    that cannot be read) counts as cached, so that :func:`verify` runs and reports it."""
+    try:
+        entry = load_lock().get(model)
+    except (OSError, ValueError):
+        return True
+    if not isinstance(entry, dict) or not entry.get("source"):
+        return True
+    snapshots = _model_dir(Path(cache_dir), str(entry["source"])) / "snapshots"
+    return snapshots.is_dir() and any(p.is_dir() for p in snapshots.iterdir())
+
+
 @lru_cache(maxsize=8)
 def verify(cache_dir: str, model: str, policy: str) -> str | None:
     """Check ``model`` in ``cache_dir`` against the lock once per process (hashing the files takes a
-    moment). ``off`` skips it; ``warn`` logs a problem and returns it; ``enforce`` raises."""
+    moment). ``off`` skips it; ``warn`` logs a problem and returns it; ``enforce`` raises. A lock file
+    that cannot be read is such a problem too: with ``warn`` the model still loads."""
     if policy == "off":
         return None
-    problem = check_lock(Path(cache_dir), model, load_lock(), require=True)
+    try:
+        problem = check_lock(Path(cache_dir), model, load_lock(), require=True)
+    except (OSError, TypeError, ValueError) as exc:  # broken JSON, wrong shape, unreadable file
+        problem = f"models.lock.json cannot be read: {exc}"
     if problem is None:
         return None
     if policy == "enforce":
