@@ -932,6 +932,14 @@ def _field_trust(f: ExtractionField, flagged: set[str]) -> str:
     return "automatic_unverified"
 
 
+def _evidence_source(page: int | None, ocr_pages: set[int], text_source: str) -> str | None:
+    if page is None:
+        return None
+    if text_source == "docx":
+        return "docx"
+    return "ocr" if page in ocr_pages else "embedded_text"
+
+
 def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> dict[str, Any]:
     """The extraction view shared by the read and export endpoints. Callers authorize first."""
     document = live_document(db, org_id, document_id)
@@ -940,13 +948,14 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
         db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
     )
     flagged = _flagged_fields(run)
-    ocr_used = bool(
-        db.scalar(
-            select(DocumentPage.id)
-            .where(DocumentPage.document_id == document.id, DocumentPage.ocr_used.is_(True))
-            .limit(1)
-        )
+    ocr_pages = set(
+        db.scalars(
+            select(DocumentPage.page_number).where(
+                DocumentPage.document_id == document.id, DocumentPage.ocr_used.is_(True)
+            )
+        ).all()
     )
+    ocr_used = bool(ocr_pages)
     text_source = (
         "docx" if document.mime_type == DOCX_MIME else ("ocr" if ocr_used else "embedded_text")
     )
@@ -987,6 +996,9 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
                     "document_id": str(document.id),
                     "page": f.page_number,
                     "snippet": f.source_text,
+                    # Where the cited text came from. "ocr": the value matches what the OCR read,
+                    # which shows the model copied the scan, not that the scan was read right.
+                    "source": _evidence_source(f.page_number, ocr_pages, text_source),
                 },
             }
             for f in fields

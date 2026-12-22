@@ -98,6 +98,24 @@ def test_calibration_and_review_routing() -> None:
     assert metrics.percentile([1, 2, 3, 4, 5], 0.5) == 3
 
 
+def test_wrong_values_with_textual_evidence_are_counted_and_must_be_flagged() -> None:
+    o = metrics.Observation
+    observations = [
+        # The two corpus cases (Dec 2026): OCR misreadings copied by the model, both sent to review.
+        o("cl_factura_scan_05", "entidad", False, 0.75, True, evidence="exact", source="ocr"),
+        o("scan_invoice_lowres", "vendor_name", False, 0.55, True, evidence="exact", source="ocr"),
+        o("inv_ambiguous_date_01", "invoice_date", False, 0.6, True, evidence="normalized", source="embedded_text"),
+        o("d", "ok", True, 0.95, False, evidence="exact", source="embedded_text"),
+        o("d", "absent", False, 0.4, True, evidence="not_found"),  # not supported: not counted here
+    ]
+    caught = metrics.wrong_evidence(observations)
+    assert (caught["n"], caught["auto_accepted"]) == (3, 0)
+    assert [(c["doc"], c["field"], c["source"]) for c in caught["cases"][:2]] == [
+        ("cl_factura_scan_05", "entidad", "ocr"), ("scan_invoice_lowres", "vendor_name", "ocr")]
+    observations[0] = o("cl_factura_scan_05", "entidad", False, 0.95, False, evidence="exact", source="ocr")
+    assert metrics.wrong_evidence(observations)["auto_accepted"] == 1
+
+
 # ------------------------------------------------------------------------- baseline parsing
 def test_baseline_parsers_handle_regional_formats() -> None:
     assert parse_amount("1.089,00 €") == 1089.00 and parse_amount("$4,536.00") == 4536.00
@@ -230,6 +248,9 @@ def test_report_is_complete_and_the_review_pass_improves_accuracy(report) -> Non
     assert report["prompt_injection"][0]["values_unchanged"] is True
     markdown = runner.to_markdown(runner.strip_internal(report))
     assert "## Review, correction and export" in markdown and "ocr_misread" in markdown
+    assert report["wrong_evidence"]["auto_accepted"] == 0
+    assert len(report["field_evidence"]) == report["evidence"]["n"]
+    assert "### Evidence per field" in markdown
 
 
 @needs_ocr_stack

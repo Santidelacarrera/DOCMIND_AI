@@ -182,6 +182,7 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
                 m.Observation(
                     r["id"], name, correct, f["confidence"] if f else None, bool(f and f["needs_review"]),
                     evidence=(f or {}).get("evidence", {}).get("status") if f else None,
+                    source=(f or {}).get("evidence", {}).get("source") if f else None,
                 )
             )
             oracle_ok = m.values_match(expected, r["oracle_fields"].get(name))
@@ -280,6 +281,12 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
         ),
         "review_routing": m.review_routing(observations),
         "evidence": m.evidence_breakdown(observations),
+        "wrong_evidence": m.wrong_evidence(observations),
+        "field_evidence": [
+            {"doc": o.doc_id, "field": o.field, "evidence": o.evidence, "source": o.source,
+             "correct": o.correct, "flagged": o.flagged}
+            for o in observations
+        ],
         "rejections": {
             "correct": sum(r["ok"] for r in rejection_rows), "total": len(rejection_rows), "documents": rejection_rows,
         },
@@ -492,6 +499,23 @@ def to_markdown(report: dict[str, Any]) -> str:
         for status, row in ev["by_status"].items():
             lines.append(f"| {status} | {row['n']} | {row['correct']} | {row['wrong']} | "
                          f"{pct(row['precision'])} | {row['flagged']} |")
+    we = report.get("wrong_evidence")
+    if we:
+        lines += ["", "### Wrong values that the text seems to support", "",
+                  _p(f"**{we['n']}** wrong values are `exact`/`normalized`; **{we['auto_accepted']}** of them ",
+                     "would be accepted without review (the gate requires 0).")]
+        if we["cases"]:
+            lines += ["", "| Document | Field | Evidence | Source | Flagged |", "|---|---|---|---|---|"]
+            for c in we["cases"]:
+                lines.append(f"| {c['doc']} | {c['field']} | {c['evidence']} | {c['source'] or '-'} | "
+                             f"{'yes' if c['flagged'] else 'NO'} |")
+    fe = report.get("field_evidence")
+    if fe:
+        lines += ["", "### Evidence per field", "",
+                  "| Document | Field | Evidence | Source | Correct | Flagged |", "|---|---|---|---|---|---|"]
+        for row in fe:
+            lines.append(f"| {row['doc']} | {row['field']} | {row['evidence'] or '-'} | {row['source'] or '-'} | "
+                         f"{'yes' if row['correct'] else 'no'} | {'yes' if row['flagged'] else 'no'} |")
 
     rej = report["rejections"]
     lines += ["", "## Invalid inputs", "",

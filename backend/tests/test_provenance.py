@@ -14,9 +14,11 @@ from app.provenance import (
     NORMALIZED,
     NOT_APPLICABLE,
     NOT_FOUND,
+    Evidence,
     evidence_for,
     evidence_issues,
     locate,
+    ocr_capped_confidence,
 )
 
 PAGES = [
@@ -134,6 +136,7 @@ def test_supported_values_carry_page_snippet_and_trust(register, client, monkeyp
         "document_id": upload["document_id"],
         "page": 1,
         "snippet": "Invoice TEST-001 (test_document)",
+        "source": "ocr",
     }
     assert fields["customer_name"]["evidence"]["page"] == 2
     assert fields["total_amount"]["evidence"]["status"] == "normalized"
@@ -336,3 +339,105 @@ def test_short_values_and_ocr_misreadings_stay_strict() -> None:
     # An OCR error is not an accent difference: "Eiemplo" does not support "Ejemplo".
     assert locate("Ferreteria Ejemplo Centro SpA", SCAN_05_OCR).status == NOT_FOUND
     assert locate("Electrónica", ["Electrónicamente"]).status == NOT_FOUND  # still whole words only
+
+
+# --- a value copied from a misread scan is not strong support (QA ticket, Dec 2026) ----------------
+
+
+def test_ocr_evidence_caps_the_confidence_at_the_page_ocr_confidence() -> None:
+    evidence = {
+        # cl_factura_scan_05: the model copied the OCR's "Eiemplo"; the page reads with 0.90.
+        "entidad": Evidence(EXACT, 1, matched="Ferreteria Eiemplo Centro SpA"),
+        # scan_invoice_lowres: low-resolution scan, page OCR confidence 0.55.
+        "vendor_name": Evidence(EXACT, 2, matched="7 Pacitic Marino suit: 60:"),
+        "total": Evidence(NORMALIZED, 3, matched="2.380.000"),  # text-layer page: no OCR confidence
+        "missing": Evidence(NOT_FOUND),
+        "already_low": Evidence(EXACT, 1, matched="x"),
+    }
+    stated = {"entidad": 0.95, "vendor_name": 0.9, "total": 0.99, "missing": 0.99, "already_low": 0.4}
+    capped, issues = ocr_capped_confidence(evidence, stated, [0.90, 0.55, None], threshold=0.70)
+
+    assert capped == {"entidad": 0.90, "vendor_name": 0.55, "total": 0.99, "missing": 0.99, "already_low": 0.4}
+    assert [(i["field"], i["rule"]) for i in issues] == [("vendor_name", "low_confidence")]
+    assert stated["entidad"] == 0.95  # the caller's mapping is not modified
+
+
+def test_one_badly_scanned_page_sends_only_its_values_to_review(register, client, monkeypatch) -> None:
+    class OCR:
+        def __init__(self) -> None:
+            self.last_confidences = [0.99, 0.99, 0.6]  # mean 0.86: the document-wide check passes
+            self.last_low_words: list[set[str]] = [set(), set(), set()]
+
+        def extract_pages(self, content: bytes) -> list[str]:
+            return ["Invoice TEST-001 (test_document)", "Nothing here", "Customer: Juan Pérez"]
+
+    monkeypatch.setattr(worker, "TesseractProvider", OCR)
+    acct = register()
+    from tests.conftest import make_pdf
+
+    upload = acct.upload(acct.project(), make_pdf(3)).json()
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    data = client.get(
+        f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+        headers=acct.headers,
+    ).json()
+    fields = {f["name"]: f for f in data["fields"]}
+    assert fields["customer_name"]["evidence"]["source"] == "ocr"
+    assert fields["customer_name"]["confidence"] <= 0.6
+    assert fields["customer_name"]["needs_review"] is True
+    assert fields["invoice_number"]["evidence"]["page"] == 1
+    assert fields["invoice_number"]["needs_review"] is False
+
+
+def test_mixed_pdf_aligns_ocr_confidence_with_the_scanned_page_only(register, client, monkeypatch) -> None:
+    """Page 2 is scanned (OCR confidence 0.85); pages 1 and 3 carry embedded text (no OCR confidence).
+
+    0.85 keeps the document-wide OCR check (mean of the scanned pages, 0.80) quiet, so the test shows
+    the per-page alignment alone: only the value found on page 2 is capped."""
+    from app.evaluation.pdfgen import digital_pdf
+
+    asked: list[list[int] | None] = []
+
+    class OCR:
+        def __init__(self) -> None:
+            self.last_confidences: list[float | None] = []
+            self.last_low_words: list[set[str]] = []
+
+        def extract_pages(self, content: bytes, page_numbers: list[int] | None = None) -> list[str]:
+            asked.append(page_numbers)
+            self.last_confidences = [0.85]
+            self.last_low_words = [set()]
+            return ["Customer: Juan Pérez"]
+
+    monkeypatch.setattr(worker, "TesseractProvider", OCR)
+    pdf = digital_pdf([
+        ["Invoice TEST-001 (test_document)", "This first page has embedded text."],
+        [],
+        ["Closing page, also with embedded text that is long enough."],
+    ])
+    acct = register()
+    upload = acct.upload(acct.project(), pdf).json()
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    data = client.get(
+        f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+        headers=acct.headers,
+    ).json()
+    fields = {f["name"]: f for f in data["fields"]}
+
+    assert asked == [[2]]  # only the page without text went to OCR
+    assert (fields["customer_name"]["evidence"]["page"], fields["customer_name"]["evidence"]["source"]) == (2, "ocr")
+    assert fields["customer_name"]["confidence"] == 0.85  # the model said 0.93
+    # Page 1 is embedded text: its confidence is the model's own, untouched by page 2's scan.
+    assert (fields["invoice_number"]["evidence"]["page"], fields["invoice_number"]["evidence"]["source"]) == (
+        1, "embedded_text")
+    assert fields["invoice_number"]["confidence"] == 0.99 and fields["invoice_number"]["needs_review"] is False
+
+
+def test_a_confidence_already_below_the_threshold_is_flagged_once_by_the_existing_rule() -> None:
+    from app.validation import validate_fields
+
+    evidence = {"vendor_name": Evidence(EXACT, 1, matched="Acme")}
+    existing = validate_fields(None, {"vendor_name": "Acme"}, {"vendor_name": 0.4})
+    assert [(i["field"], i["rule"]) for i in existing if i["field"] == "vendor_name"] == [("vendor_name", "low_confidence")]
+    capped, extra = ocr_capped_confidence(evidence, {"vendor_name": 0.4}, [0.6], threshold=0.70)
+    assert capped == {"vendor_name": 0.4} and extra == []  # no second issue for the same field
