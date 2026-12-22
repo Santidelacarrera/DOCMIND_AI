@@ -318,3 +318,27 @@ def test_a_scanned_value_ends_capped_and_in_review_even_with_a_map_at_0_98(regis
     assert fields["customer_name"]["confidence"] == 0.60  # the scan's OCR confidence, not the map's 0.98
     assert fields["customer_name"]["needs_review"] is True
 
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_fit_never_leaves_a_step_under_min_block(seed) -> None:
+    """QA on #167: the worker refuses a map with a step under MIN_BLOCK, so fit() must never write one,
+    whatever the data (ties, runs of the same answer, a short tail at either end)."""
+    import random
+
+    rng = random.Random(seed)
+    size = rng.randint(calibration.MIN_BLOCK, 400)
+    levels = [round(rng.random(), rng.choice([1, 2, 3])) for _ in range(rng.randint(1, 25))]  # many ties
+    pairs = [(c, rng.random() < c) for c in (rng.choice(levels) for _ in range(size))]
+    fitted = calibration.fit(pairs, "openai", "gpt-4o-mini")
+    assert sum(fitted.counts) == fitted.n == size
+    assert len(fitted.counts) == len(fitted.values) == len(fitted.upper_bounds)
+    assert min(fitted.counts) >= calibration.MIN_BLOCK
+    assert list(fitted.values) == sorted(fitted.values) and list(fitted.upper_bounds) == sorted(fitted.upper_bounds)
+    assert calibration.Calibration.from_json(fitted.to_json()) == fitted  # the worker can read it back
+
+
+def test_fit_on_fewer_values_than_one_step_gives_one_step() -> None:
+    pairs = [(0.2, False), (0.5, True), (0.9, True)]
+    fitted = calibration.fit(pairs, "openai")
+    assert fitted.counts == (3,) and fitted.n == 3  # below MIN_VALUES, so the worker would not use it anyway
