@@ -389,7 +389,11 @@ def locate(value: Any, pages: list[str], *, folded_pages: _FoldedPages | None = 
     Only the first occurrence is returned (pages in order). A value printed on several pages, such
     as a total repeated in a summary, points at the first page that shows it.
     """
-    folded_pages = folded_pages or _FoldedPages(pages)
+    if folded_pages is None:
+        folded_pages = _FoldedPages(pages)
+    elif folded_pages.pages is not pages:
+        # Folded text of another document would quote it as this one's evidence.
+        raise ValueError("folded_pages belongs to other pages")
     if value is None or isinstance(value, bool):
         return Evidence(NOT_APPLICABLE)
     if isinstance(value, (list, dict)):

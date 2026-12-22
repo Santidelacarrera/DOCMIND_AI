@@ -73,3 +73,21 @@ def test_the_committed_lock_pins_the_default_model() -> None:
     assert entry["source"] and entry["files_sha256"]
     assert any(name.endswith(".onnx") for name in entry["files_sha256"]) and "tokenizer.json" in entry["files_sha256"]
     assert all(len(h) == 64 and int(h, 16) >= 0 for h in entry["files_sha256"].values())
+
+
+def test_only_the_snapshot_refs_main_points_at_is_checked(tmp_path) -> None:
+    fm = _script()
+    cache = _cache(tmp_path, b"model v1")
+    root = tmp_path / ("models--" + SOURCE.replace("/", "--"))
+    old = root / "snapshots" / "old"
+    old.mkdir()
+    (old / "model_optimized.onnx").write_bytes(b"tampered")
+    (old / "tokenizer.json").write_bytes(b"tokenizer v1")
+    # Two revisions and nothing saying which is current: refused, not compared by name.
+    problem = fm.check_lock(cache, MODEL, _lock(b"model v1"))
+    assert problem and "2 snapshots" in problem
+    (root / "refs").mkdir()
+    (root / "refs" / "main").write_text("abc")
+    assert fm.check_lock(cache, MODEL, _lock(b"model v1")) is None  # the current one matches
+    (root / "refs" / "main").write_text("old")
+    assert "differ from the lock" in fm.check_lock(cache, MODEL, _lock(b"model v1"))

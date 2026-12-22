@@ -485,6 +485,16 @@ def test_each_page_is_folded_once_per_call_and_nothing_is_kept() -> None:
     assert not hasattr(provenance, "_folded_page")
 
 
+def test_folded_text_of_other_pages_is_refused() -> None:
+    import pytest
+
+    from app import provenance
+
+    folded = provenance._FoldedPages(["Forma de Pago: transferencia"])
+    with pytest.raises(ValueError, match="other pages"):
+        locate("Pagó", ["Glosa: Envío"], folded_pages=folded)
+
+
 def test_several_words_without_accents_are_not_weak_even_if_repeated() -> None:
     pages = ["Factura Electronica N 1", "Copia: Factura Electronica N 1"]
     found = locate("Factura Electrónica", pages)
