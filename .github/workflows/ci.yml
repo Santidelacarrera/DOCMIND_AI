@@ -45,7 +45,11 @@ jobs:
       - run: mypy app
       - run: pytest --cov=app --cov-report=term-missing --cov-fail-under=75
       - name: Extraction quality gate (reference corpus, offline baseline)
-        run: python -m app.evaluation --min-f1 0.89 --max-wrong-evidenced-auto 0 --output-dir eval_reports
+        # --fit-calibration reports the holdout ECE of a confidence calibration on every run (a demonstration
+        # map for the baseline provider, never applied; docs/EVALUATION.md, "Calibrating confidence").
+        run: >-
+          python -m app.evaluation --min-f1 0.89 --max-wrong-evidenced-auto 0 --output-dir eval_reports
+          --fit-calibration eval_reports/calibration-baseline.json
       - name: RAG quality gate (retrieval, citations, abstention, tenant leaks)
         run: >-
           python -m app.evaluation.rag --output-dir eval_reports

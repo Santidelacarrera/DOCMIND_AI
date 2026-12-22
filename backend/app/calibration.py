@@ -6,17 +6,27 @@ share of values that were right (isotonic regression, pool-adjacent-violators). 
 only when ``CONFIDENCE_CALIBRATION_FILE`` points at a fitted map, and the API then reports
 ``confidence_calibrated: true``. The run's ``result.confidence`` keeps what the model said.
 
-A map is only valid for the provider and model it was fitted on, and only as good as the labelled
+A map is only valid for the provider *and model* it was fitted on, and only as good as the labelled
 documents behind it: fit it on real, representative documents (``docs/EVALUATION.md``), never ship
-one fitted on the synthetic corpus.
+one fitted on the synthetic corpus. So :func:`active` uses a map only when its provider and model
+match the running ones and it was fitted on at least :data:`MIN_VALUES` values; a missing or broken
+file is logged once and the worker carries on uncalibrated. :func:`load` caches the file, so a new
+map takes effect when the worker restarts.
 """
 
 import json
+import logging
 from bisect import bisect_left
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger("docmind.calibration")
+
+MIN_BLOCK = 10  # labelled values per step: a step fitted on 2 or 3 values is noise, not accuracy
+CLIP = (0.02, 0.98)  # never claim a value is certainly wrong or certainly right
+MIN_VALUES = 200  # a map fitted on fewer labelled values is not used
 
 
 @dataclass(frozen=True)
@@ -25,6 +35,7 @@ class Calibration:
     upper_bounds: tuple[float, ...]  # ascending: block i covers stated confidence <= upper_bounds[i]
     values: tuple[float, ...]  # non-decreasing accuracy of each block
     n: int  # labelled values the map was fitted on
+    model: str = ""  # the model it was fitted on ("" for a provider without one, such as the mock)
 
     def apply(self, confidence: float | None) -> float | None:
         if confidence is None or not self.values:
@@ -33,7 +44,7 @@ class Calibration:
         return self.values[min(i, len(self.values) - 1)]
 
     def to_json(self) -> dict[str, Any]:
-        return {"provider": self.provider, "upper_bounds": list(self.upper_bounds),
+        return {"provider": self.provider, "model": self.model, "upper_bounds": list(self.upper_bounds),
                 "values": list(self.values), "n": self.n}
 
     @classmethod
@@ -44,13 +55,18 @@ class Calibration:
             raise ValueError("CALIBRATION_INVALID")
         if any(not 0.0 <= v <= 1.0 for v in (*bounds, *values)):
             raise ValueError("CALIBRATION_INVALID")
-        return cls(str(data.get("provider", "")), bounds, values, int(data.get("n", 0)))
+        n = int(data.get("n", 0))
+        if n < 0:
+            raise ValueError("CALIBRATION_INVALID")
+        return cls(str(data.get("provider", "")), bounds, values, n, str(data.get("model") or ""))
 
 
-def fit(pairs: list[tuple[float, bool]], provider: str) -> Calibration:
+def fit(pairs: list[tuple[float, bool]], provider: str, model: str = "", *, min_block: int = MIN_BLOCK) -> Calibration:
     """Isotonic fit of correctness on stated confidence (pool adjacent violators).
 
-    ``pairs`` are (stated confidence, value was correct). Ties in confidence share one block."""
+    ``pairs`` are (stated confidence, value was correct). Ties in confidence share one block. Blocks
+    with fewer than ``min_block`` values are pooled with a neighbour (pooling adjacent blocks of a
+    monotone fit keeps it monotone), and every value is clipped to :data:`CLIP`."""
     points = sorted((c, 1.0 if ok else 0.0) for c, ok in pairs)
     # Each block: [upper confidence, sum of correctness, count]
     blocks: list[list[float]] = []
@@ -63,11 +79,20 @@ def fit(pairs: list[tuple[float, bool]], provider: str) -> Calibration:
         while len(blocks) > 1 and blocks[-2][1] / blocks[-2][2] > blocks[-1][1] / blocks[-1][2]:
             upper, total, count = blocks.pop()
             blocks[-1] = [upper, blocks[-1][1] + total, blocks[-1][2] + count]
+    while len(blocks) > 1:
+        small = next((i for i, b in enumerate(blocks) if b[2] < min_block), None)
+        if small is None:
+            break
+        i = small if small < len(blocks) - 1 else small - 1  # pool with the next block, the last with the previous
+        upper, total, count = blocks.pop(i + 1)
+        blocks[i] = [upper, blocks[i][1] + total, blocks[i][2] + count]
+    low, high = CLIP
     return Calibration(
         provider,
         tuple(b[0] for b in blocks),
-        tuple(round(b[1] / b[2], 4) for b in blocks),
+        tuple(round(min(max(b[1] / b[2], low), high), 4) for b in blocks),
         len(points),
+        model,
     )
 
 
@@ -76,12 +101,30 @@ def load(path: str) -> Calibration:
     return Calibration.from_json(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def active(provider: str) -> Calibration | None:
-    """The configured map, if any and if it was fitted for ``provider`` (otherwise it is not used)."""
+@lru_cache(maxsize=4)
+def _usable(path: str) -> Calibration | None:
+    """The map at ``path``, or None (logged once per path) when it cannot be read or is too small."""
+    try:
+        calibration = load(path)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.error("confidence calibration file unusable, confidence stays uncalibrated",
+                     extra={"path": path, "error": type(exc).__name__})
+        return None
+    if calibration.n < MIN_VALUES:
+        logger.error("confidence calibration fitted on too few values, confidence stays uncalibrated",
+                     extra={"path": path, "n": calibration.n, "min_values": MIN_VALUES})
+        return None
+    return calibration
+
+
+def active(provider: str, model: str | None) -> Calibration | None:
+    """The configured map, if it is usable and was fitted for this provider and model."""
     from app.core import settings
 
     path = settings().confidence_calibration_file
     if not path:
         return None
-    calibration = load(path)
-    return calibration if calibration.provider == provider else None
+    calibration = _usable(path)
+    if calibration is None or (calibration.provider, calibration.model) != (provider, model or ""):
+        return None
+    return calibration

@@ -13,13 +13,14 @@ from app.evaluation.__main__ import _fit_calibration
 
 def test_isotonic_fit_is_monotone_and_pools_violators() -> None:
     fitted = calibration.fit(
-        [(0.3, False), (0.5, False), (0.6, True), (0.9, True), (0.9, True), (0.95, False), (0.99, True)], "openai"
+        [(0.3, False), (0.5, False), (0.6, True), (0.9, True), (0.9, True), (0.95, False), (0.99, True)], "openai",
+        "gpt-4o-mini", min_block=1,
     )
     assert list(fitted.values) == sorted(fitted.values)
     assert fitted.n == 7
     # 0.95 was wrong while 0.6 and 0.9 were right: pooled into one block of 3/4.
     assert fitted.apply(0.6) == fitted.apply(0.9) == fitted.apply(0.95) == 0.75
-    assert fitted.apply(0.1) == 0.0 and fitted.apply(1.0) == 1.0  # below/above the fitted range
+    assert fitted.apply(0.1) == 0.02 and fitted.apply(1.0) == 0.98  # clipped: never certain either way
     assert fitted.apply(None) is None
     assert calibration.Calibration.from_json(fitted.to_json()) == fitted
 
@@ -38,28 +39,77 @@ def test_an_invalid_map_is_refused(data: dict) -> None:
         calibration.Calibration.from_json(data)
 
 
-def _use_map(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider: str, values: list[float]) -> None:
+def _use_map(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider: str, values: list[float], *,
+             model: str = "", n: int = calibration.MIN_VALUES) -> None:
     path = tmp_path / "calibration.json"
     bounds = [0.5, 1.0][: len(values)]
-    path.write_text(json.dumps({"provider": provider, "upper_bounds": bounds, "values": values, "n": 50}))
+    path.write_text(json.dumps({"provider": provider, "model": model, "upper_bounds": bounds, "values": values,
+                                "n": n}))
     monkeypatch.setenv("CONFIDENCE_CALIBRATION_FILE", str(path))
     settings.cache_clear()
     calibration.load.cache_clear()
+    calibration._usable.cache_clear()
 
 
-def test_a_map_for_another_provider_is_not_used(monkeypatch, tmp_path) -> None:
-    _use_map(monkeypatch, tmp_path, "openai", [0.5])
+def test_a_map_for_another_provider_or_model_is_not_used(monkeypatch, tmp_path) -> None:
+    _use_map(monkeypatch, tmp_path, "openai", [0.5], model="gpt-4o-mini")
     try:
-        assert calibration.active("mock") is None
-        assert calibration.active("openai") is not None
+        assert calibration.active("mock", None) is None
+        assert calibration.active("openai", "gpt-4.1") is None  # same provider, another model
+        assert calibration.active("openai", None) is None
+        assert calibration.active("openai", "gpt-4o-mini") is not None
     finally:
         settings.cache_clear()
+
+
+def test_a_map_fitted_on_too_few_values_is_not_used(monkeypatch, tmp_path, caplog) -> None:
+    _use_map(monkeypatch, tmp_path, "openai", [0.5], model="gpt-4o-mini", n=calibration.MIN_VALUES - 1)
+    try:
+        with caplog.at_level("ERROR", logger="docmind.calibration"):
+            assert calibration.active("openai", "gpt-4o-mini") is None
+            assert calibration.active("openai", "gpt-4o-mini") is None
+    finally:
+        settings.cache_clear()
+    assert len([r for r in caplog.records if "too few values" in r.getMessage()]) == 1  # logged once
+
+
+@pytest.mark.parametrize("content", [None, "{not json", '{"provider": "openai"}',
+                                     '{"provider": "openai", "upper_bounds": [0.9, 0.5], "values": [0.1, 0.2]}'])
+def test_a_missing_or_broken_file_leaves_confidence_uncalibrated(monkeypatch, tmp_path, caplog, content) -> None:
+    path = tmp_path / "calibration.json"
+    if content is not None:
+        path.write_text(content)
+    monkeypatch.setenv("CONFIDENCE_CALIBRATION_FILE", str(path))
+    settings.cache_clear()
+    calibration.load.cache_clear()
+    calibration._usable.cache_clear()
+    try:
+        with caplog.at_level("ERROR", logger="docmind.calibration"):
+            assert calibration.active("openai", "gpt-4o-mini") is None
+            assert calibration.active("openai", "gpt-4o-mini") is None
+    finally:
+        settings.cache_clear()
+    assert len([r for r in caplog.records if "unusable" in r.getMessage()]) == 1  # logged once, no crash
+
+
+def test_small_steps_are_pooled_and_the_fit_stays_monotone() -> None:
+    # 3 wrong values at 0.4, then 12 right at 0.6 and 2 wrong at 0.95: the 3 and the 2 are too few
+    # to be a step of their own.
+    pairs = [(0.4, False)] * 3 + [(0.6, True)] * 12 + [(0.95, False)] * 2
+    fitted = calibration.fit(pairs, "openai", "gpt-4o-mini")
+    assert list(fitted.values) == sorted(fitted.values)
+    assert len(fitted.values) == 1  # everything pooled: no step had 10 values on its own after PAV
+    assert fitted.values[0] == round(12 / 17, 4)
+    many = [(0.3, False)] * 10 + [(0.3, True)] * 2 + [(0.9, True)] * 20
+    two = calibration.fit(many, "openai", "gpt-4o-mini")
+    assert two.values == (round(2 / 12, 4), 0.98)  # two steps of 10+ values; the top one clipped
+    assert two.model == "gpt-4o-mini"
 
 
 def test_without_a_map_confidence_is_the_models_own(monkeypatch) -> None:
     monkeypatch.delenv("CONFIDENCE_CALIBRATION_FILE", raising=False)
     settings.cache_clear()
-    assert calibration.active("mock") is None
+    assert calibration.active("mock", None) is None
 
 
 def test_the_worker_reviews_against_calibrated_confidence(register, client, monkeypatch, tmp_path) -> None:
@@ -93,9 +143,46 @@ def test_the_evaluation_fits_on_development_documents_and_measures_on_the_rest(t
         + [o(dev, "abstained", True, 0.0, False, evidence="not_applicable")]  # not fitted on
     )
     out = tmp_path / "map.json"
-    _fit_calibration(observations, "openai", out)
+    _fit_calibration(observations, "openai", out, "gpt-4o-mini")
     data = json.loads(out.read_text())
-    assert data["provider"] == "openai" and data["n"] == 10
+    assert data["provider"] == "openai" and data["model"] == "gpt-4o-mini" and data["n"] == 10
+    assert data["usable"] is False  # 10 values: the worker would not apply this map
     assert data["values"] == [0.5]
     assert data["holdout"]["n"] == 10
     assert data["holdout"]["ece_before"] == pytest.approx(0.45) and data["holdout"]["ece_after"] == 0.0
+
+
+def test_the_worker_records_which_map_it_used(register, client, monkeypatch, tmp_path) -> None:
+    _use_map(monkeypatch, tmp_path, "mock", [0.5, 0.5])
+    try:
+        acct = register()
+        upload = acct.upload(acct.project()).json()
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+        data = client.get(
+            f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+            headers=acct.headers,
+        ).json()
+    finally:
+        settings.cache_clear()
+    assert data["result"]["confidence_calibration"] == {"provider": "mock", "model": "", "n": calibration.MIN_VALUES}
+
+
+def test_a_broken_map_does_not_stop_the_worker(register, client, monkeypatch, tmp_path) -> None:
+    path = tmp_path / "calibration.json"
+    path.write_text("{not json")
+    monkeypatch.setenv("CONFIDENCE_CALIBRATION_FILE", str(path))
+    settings.cache_clear()
+    calibration.load.cache_clear()
+    calibration._usable.cache_clear()
+    try:
+        acct = register()
+        upload = acct.upload(acct.project()).json()
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+        data = client.get(
+            f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+            headers=acct.headers,
+        ).json()
+    finally:
+        settings.cache_clear()
+    assert data["method"]["confidence_calibrated"] is False
+    assert data["result"]["confidence"]["invoice_number"] == 0.99

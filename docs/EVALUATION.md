@@ -97,17 +97,27 @@ and review the diff like code. The scanned-document checks need `tesseract-ocr` 
 2. `python -m app.evaluation.corpus && python -m app.evaluation --provider openai`.
 3. Annotate **what a reviewer wants exported** (ISO dates, plain numbers). Annotate absent fields as `null` — hallucinations only show up if you do.
 
-## Calibrar la confianza
+## Calibrating confidence
 
-La confianza de cada campo es la que informa el modelo. Para que signifique "probabilidad de que el valor sea correcto", se ajusta un mapa con una evaluación etiquetada:
+Each field's confidence is what the model reports. To make it mean "probability that the value is right", fit a map on a labelled evaluation:
 
 ```
 cd backend && python -m app.evaluation --provider openai --fit-calibration calibration-openai.json
 ```
 
-El ajuste es una regresión isotónica (mapa monótono por tramos) sobre los valores afirmados de los documentos de desarrollo, y se mide en los documentos agregados después, que el ajuste no ve: el comando imprime el ECE antes y después en ese conjunto. Para usarlo, `CONFIDENCE_CALIBRATION_FILE=calibration-openai.json`. El worker solo lo aplica si `LLM_PROVIDER` coincide con el proveedor del mapa, y la API responde entonces `confidence_calibrated: true`.
+The fit is an isotonic regression (a monotone step map) over the asserted values of the development documents. Steps with fewer than 10 values are pooled with a neighbour, and every value is clipped to [0.02, 0.98], so the map never claims a value is certainly right or certainly wrong. It is measured on the documents added later, which the fit never sees: the command prints the expected calibration error (ECE) before and after on that holdout. CI runs the same fit on the offline baseline (`eval_reports/calibration-baseline.json` in the evaluation artifact) so the holdout ECE is reported on every run; that map is a demonstration and is never applied.
 
-Límites: un mapa vale para el proveedor y el modelo con que se ajustó (cambiar de modelo obliga a ajustarlo de nuevo), y solo es tan bueno como los documentos etiquetados. Con el corpus sintético el resultado es una demostración: el mapa de producción se ajusta con documentos reales anonimizados. El extractor de reglas (`--provider baseline`) produce un mapa con proveedor `baseline`, que la aplicación nunca usa.
+To use a map, set `CONFIDENCE_CALIBRATION_FILE=calibration-openai.json` and restart the worker: the file is read once and cached. The worker applies it only when all of this holds, and the API then answers `confidence_calibrated: true`:
+
+* the map's provider and model match `LLM_PROVIDER` and the model that provider runs (`OPENAI_MODEL`, `GEMINI_MODEL`, `VERTEX_MODEL`);
+* it was fitted on at least 200 labelled values (the fit writes `"usable": false` below that);
+* the file exists and is a valid map. A missing or broken file is logged once and the worker carries on uncalibrated (`confidence_calibrated: false`); it never stops processing.
+
+Before activating a map in staging or production:
+
+* fit it only on real, anonymised documents that look like the production traffic. The synthetic corpus produces a demonstration, and the rule-based extractor (`--provider baseline`) a map for provider `baseline`, which the application never uses;
+* review the map's JSON diff like code before setting the variable in Railway. A map can take fields out of review: a step mapped above `CONFIDENCE_REVIEW_THRESHOLD` stops sending those fields to a person;
+* fit it again whenever the provider or the model changes. The old map stops applying by itself, because its model no longer matches.
 
 ## Limitations
 
