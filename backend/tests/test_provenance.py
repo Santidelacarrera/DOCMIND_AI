@@ -463,6 +463,28 @@ def test_a_word_found_once_without_accents_is_not_weak() -> None:
     assert evidence_issues({"forma_pago": found}) == []
 
 
+def test_an_exact_accented_word_wins_over_its_unaccented_twin() -> None:
+    # The page prints both "Pagó" and "Pago": the exact spelling is the evidence, not a weak guess.
+    pages = ["Estado: Pagó el 3 de marzo", "Forma de Pago: transferencia"]
+    found = locate("Pagó", pages)
+    assert (found.status, found.page, found.weak) == (EXACT, 1, False)
+    assert evidence_issues({"estado": found}) == []
+    unaccented = locate("Pago", pages)
+    assert (unaccented.status, unaccented.page, unaccented.weak) == (EXACT, 2, False)
+
+
+def test_each_page_is_folded_once_per_call_and_nothing_is_kept() -> None:
+    from app import provenance
+
+    pages = ["Forma de Pago: transferencia", "Condiciones de Pago: 30 días", "Glosa: Envío"]
+    folded = provenance._FoldedPages(pages)
+    for value in ("Pagó", "Envio", "Condiciónes"):
+        locate(value, pages, folded_pages=folded)
+    assert folded.folds == len(pages)  # every later search of a page reuses its folded text
+    # No process-wide cache: a call builds its own and drops it, so no document text outlives the job.
+    assert not hasattr(provenance, "_folded_page")
+
+
 def test_several_words_without_accents_are_not_weak_even_if_repeated() -> None:
     pages = ["Factura Electronica N 1", "Copia: Factura Electronica N 1"]
     found = locate("Factura Electrónica", pages)

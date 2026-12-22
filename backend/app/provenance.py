@@ -231,29 +231,49 @@ def _fold(text: str) -> tuple[str, list[int]]:
     return "".join(out), index
 
 
-def _find_folded(needle: str, pages: list[str]) -> Evidence | None:
+class _FoldedPages:
+    """The accent-folded text of each page, made when first needed and kept for one ``evidence_for``
+    call only. Every field of a document searches the same pages, so each page is folded once per
+    call instead of once per field; nothing outlives the call, so no document text stays in memory
+    after the job (a process-wide cache would keep other organizations' pages around)."""
+
+    def __init__(self, pages: list[str]) -> None:
+        self.pages = pages
+        self._done: dict[int, tuple[str, str, list[int]]] = {}
+        self.folds = 0  # pages folded so far (tests)
+
+    def get(self, number: int) -> tuple[str, str, list[int]]:
+        """Page ``number`` (0-based) as NFKC text, that text without accents, and the index map."""
+        if number not in self._done:
+            text = _nfkc(self.pages[number])
+            folded, index = _fold(text)
+            self._done[number] = (text, folded, index)
+            self.folds += 1
+        return self._done[number]
+
+
+def _find_folded(needle: str, folded_pages: _FoldedPages) -> Evidence | None:
     folded_needle, _ = _fold(_nfkc(needle))
     pattern = _word_pattern(folded_needle)
     if pattern is None:
         return None
-    for number, page in enumerate(pages, start=1):
-        text = _nfkc(page)
-        folded, index = _fold(text)
+    for number in range(1, len(folded_pages.pages) + 1):
+        text, folded, index = folded_pages.get(number - 1)
         match = pattern.search(folded)
         if match:
             start, end = index[match.start()], index[match.end() - 1] + 1
             found = Evidence(NORMALIZED, number, _snippet(text, start, end), matched=text[start:end])
-            if len(folded_needle.split()) == 1 and _occurrences(pattern, pages) > 1:
+            if len(folded_needle.split()) == 1 and _occurrences(pattern, folded_pages) > 1:
                 return dataclasses.replace(found, weak=True, weak_reason="repeated_word")
             return found
     return None
 
 
-def _occurrences(pattern: re.Pattern[str], pages: list[str]) -> int:
+def _occurrences(pattern: re.Pattern[str], folded_pages: _FoldedPages) -> int:
     """How many times ``pattern`` matches the accent-folded text of all pages (stops counting at 2)."""
     count = 0
-    for page in pages:
-        for _ in pattern.finditer(_fold(_nfkc(page))[0]):
+    for number in range(len(folded_pages.pages)):
+        for _ in pattern.finditer(folded_pages.get(number)[1]):
             count += 1
             if count > 1:
                 return count
@@ -316,7 +336,7 @@ def _find_currency(code: str, pages: list[str]) -> Evidence | None:
     return None
 
 
-def _locate(value: Any, pages: list[str]) -> Evidence:
+def _locate(value: Any, pages: list[str], folded_pages: _FoldedPages) -> Evidence:
     text = str(value).strip()
     found = _find_exact(text, pages)
     if found:
@@ -341,7 +361,7 @@ def _locate(value: Any, pages: list[str]) -> Evidence:
         if found:
             return found
     if isinstance(value, str) and len(text) >= _FOLD_MIN_CHARS and target_number is None:
-        found = _find_folded(text, pages)
+        found = _find_folded(text, folded_pages)
         if found:
             return found
     return Evidence(NOT_FOUND)
@@ -363,12 +383,13 @@ def _flatten_scalars(value: Any, *, limit: int = 25) -> list[Any]:
     return out
 
 
-def locate(value: Any, pages: list[str]) -> Evidence:
+def locate(value: Any, pages: list[str], *, folded_pages: _FoldedPages | None = None) -> Evidence:
     """Find ``value`` in the extracted page texts (1-based page numbers).
 
     Only the first occurrence is returned (pages in order). A value printed on several pages, such
     as a total repeated in a summary, points at the first page that shows it.
     """
+    folded_pages = folded_pages or _FoldedPages(pages)
     if value is None or isinstance(value, bool):
         return Evidence(NOT_APPLICABLE)
     if isinstance(value, (list, dict)):
@@ -377,7 +398,7 @@ def locate(value: Any, pages: list[str]) -> Evidence:
         scalars = _flatten_scalars(value)
         if not scalars:
             return Evidence(NOT_APPLICABLE)
-        located = [_locate(item, pages) for item in scalars]
+        located = [_locate(item, pages, folded_pages) for item in scalars]
         supported = [ev for ev in located if ev.status in (EXACT, NORMALIZED)]
         if not supported:
             return Evidence(NOT_FOUND)
@@ -387,14 +408,15 @@ def locate(value: Any, pages: list[str]) -> Evidence:
         return best
     if not str(value).strip():
         return Evidence(NOT_APPLICABLE)
-    found = _locate(value, pages)
+    found = _locate(value, pages, folded_pages)
     if found.status in (EXACT, NORMALIZED) and _is_weak_number(value):
         return dataclasses.replace(found, weak=True, weak_reason="short_number")
     return found
 
 
 def evidence_for(fields: dict[str, Any], pages: list[str]) -> dict[str, Evidence]:
-    return {name: locate(value, pages) for name, value in fields.items()}
+    folded_pages = _FoldedPages(pages)  # shared by this document's fields, gone when this returns
+    return {name: locate(value, pages, folded_pages=folded_pages) for name, value in fields.items()}
 
 
 _WEAK_MESSAGES = {
