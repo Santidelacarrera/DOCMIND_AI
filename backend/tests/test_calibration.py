@@ -43,8 +43,10 @@ def _use_map(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, provider: str, val
              model: str = "", n: int = calibration.MIN_VALUES) -> None:
     path = tmp_path / "calibration.json"
     bounds = [0.5, 1.0][: len(values)]
+    counts = [n // len(values)] * len(values)
+    counts[-1] += n - sum(counts)
     path.write_text(json.dumps({"provider": provider, "model": model, "upper_bounds": bounds, "values": values,
-                                "n": n}))
+                                "counts": counts, "n": n}))
     monkeypatch.setenv("CONFIDENCE_CALIBRATION_FILE", str(path))
     settings.cache_clear()
     calibration.load.cache_clear()
@@ -244,3 +246,75 @@ def test_the_ocr_cap_applies_after_calibration() -> None:
     capped, issues = ocr_capped_confidence(evidence, stated, [0.55], threshold=0.70)
     assert stated["total"] == 0.98 and capped["total"] == 0.55
     assert [i["rule"] for i in issues] == ["low_confidence"]  # the bad scan still sends it to review
+
+
+def _write_map(monkeypatch, tmp_path: Path, data: dict) -> None:
+    path = tmp_path / "calibration.json"
+    path.write_text(json.dumps(data))
+    monkeypatch.setenv("CONFIDENCE_CALIBRATION_FILE", str(path))
+    settings.cache_clear()
+    calibration.load.cache_clear()
+    calibration._usable.cache_clear()
+
+
+def test_a_map_without_counts_is_used_only_for_the_mock(monkeypatch, tmp_path, caplog) -> None:
+    base = {"upper_bounds": [1.0], "values": [0.5], "n": calibration.MIN_VALUES}
+    try:
+        _write_map(monkeypatch, tmp_path, {**base, "provider": "openai", "model": "gpt-4o-mini"})
+        with caplog.at_level("ERROR", logger="docmind.calibration"):
+            assert calibration.active("openai", "gpt-4o-mini") is None
+        assert any("no per-step counts" in r.getMessage() for r in caplog.records)
+        _write_map(monkeypatch, tmp_path, {**base, "provider": "mock", "model": ""})
+        assert calibration.active("mock", None) is not None  # the first maps (#145) were for the mock
+    finally:
+        settings.cache_clear()
+
+
+def test_a_map_with_a_step_under_min_block_is_not_used(monkeypatch, tmp_path, caplog) -> None:
+    n = calibration.MIN_VALUES
+    data = {"provider": "openai", "model": "gpt-4o-mini", "upper_bounds": [0.5, 1.0], "values": [0.4, 0.9],
+            "counts": [calibration.MIN_BLOCK - 1, n - calibration.MIN_BLOCK + 1], "n": n}
+    try:
+        _write_map(monkeypatch, tmp_path, data)
+        with caplog.at_level("ERROR", logger="docmind.calibration"):
+            assert calibration.active("openai", "gpt-4o-mini") is None
+        assert any("step fitted on too few values" in r.getMessage() for r in caplog.records)
+    finally:
+        settings.cache_clear()
+
+
+def test_a_scanned_value_ends_capped_and_in_review_even_with_a_map_at_0_98(register, client, monkeypatch, tmp_path) -> None:
+    from app.evaluation.pdfgen import digital_pdf
+
+    class OCR:
+        def __init__(self) -> None:
+            self.last_confidences: list[float | None] = []
+            self.last_low_words: list[set[str]] = []
+
+        def extract_pages(self, content: bytes, page_numbers: list[int] | None = None) -> list[str]:
+            self.last_confidences = [0.60]
+            self.last_low_words = [set()]
+            return ["Customer: Juan Pérez"]
+
+    monkeypatch.setattr(worker, "TesseractProvider", OCR)
+    _use_map(monkeypatch, tmp_path, "mock", [0.98, 0.98])
+    pdf = digital_pdf([
+        ["Invoice TEST-001 (test_document)", "This first page has embedded text."],
+        [],
+        ["Closing page, also with embedded text that is long enough."],
+    ])
+    try:
+        acct = register()
+        upload = acct.upload(acct.project(), pdf).json()
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+        data = client.get(
+            f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+            headers=acct.headers,
+        ).json()
+    finally:
+        settings.cache_clear()
+    fields = {f["name"]: f for f in data["fields"]}
+    assert data["method"]["confidence_calibrated"] is True
+    assert fields["customer_name"]["confidence"] == 0.60  # the scan's OCR confidence, not the map's 0.98
+    assert fields["customer_name"]["needs_review"] is True
+

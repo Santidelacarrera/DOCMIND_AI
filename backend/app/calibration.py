@@ -110,7 +110,8 @@ def load(path: str) -> Calibration:
 
 @lru_cache(maxsize=4)
 def _usable(path: str) -> Calibration | None:
-    """The map at ``path``, or None (logged once per path) when it cannot be read or is too small."""
+    """The map at ``path``, or None (logged once per path) when it cannot be read, is too small, or
+    lacks the per-step counts (required for every provider but the mock)."""
     try:
         calibration = load(path)
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -120,6 +121,17 @@ def _usable(path: str) -> Calibration | None:
     if calibration.n < MIN_VALUES:
         logger.error("confidence calibration fitted on too few values, confidence stays uncalibrated",
                      extra={"path": path, "n": calibration.n, "min_values": MIN_VALUES})
+        return None
+    # counts and n are what the file says: these checks catch a map that contradicts itself or was
+    # edited by hand, not one that lies consistently. Reviewing the map against the fit's own output
+    # before it is configured (docs/EVALUATION.md) stays the real control.
+    if not calibration.counts and calibration.provider != "mock":
+        logger.error("confidence calibration has no per-step counts (fit it again), confidence stays uncalibrated",
+                     extra={"path": path, "provider": calibration.provider})
+        return None
+    if len(calibration.counts) > 1 and min(calibration.counts) < MIN_BLOCK:
+        logger.error("confidence calibration has a step fitted on too few values, confidence stays uncalibrated",
+                     extra={"path": path, "smallest_step": min(calibration.counts), "min_block": MIN_BLOCK})
         return None
     return calibration
 
