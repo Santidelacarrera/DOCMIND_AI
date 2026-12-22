@@ -103,6 +103,21 @@ def terms(text: str) -> set[str]:
     return set(tokens(text))
 
 
+# A reference code made of letter and digit groups joined by hyphens (QK-2290, INV-2026-0042). The
+# word tokenizer splits it and drops a short letter part ("QK"), so on its own it cannot tell
+# QK-2290 from any other code ending in 2290. Matched whole, case-insensitive.
+_IDENTIFIER = re.compile(r"(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[^\W\d_])\w+(?:-\w+)+(?![\w-])")
+
+
+def identifiers(text: str) -> set[str]:
+    return {m.group(0).casefold() for m in _IDENTIFIER.finditer(text)}
+
+
+def _answer_terms(text: str) -> set[str]:
+    """Terms that decide whether a sentence answers: content-word stems plus whole reference codes."""
+    return terms(text) | identifiers(text)
+
+
 def _best_sentences(
     question: str, hits: Sequence[dict[str, Any]], limit: int = 2, min_coverage: float = 0.0,
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -117,20 +132,20 @@ def _best_sentences(
     in no retrieved chunk keeps the highest weight, so a question about something the documents
     never mention cannot be "answered" by a sentence that only shares a generic word.
     """
-    wanted = terms(question)
-    per_chunk = [terms(str(h.get("text", ""))) for h in hits]
+    wanted = _answer_terms(question)
+    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
     weight = {t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) for t in wanted}
     total = sum(weight.values())
 
     def coverage(sentence: str) -> float:
-        return sum(weight[t] for t in wanted & terms(sentence)) / total if total else 0.0
+        return sum(weight[t] for t in wanted & _answer_terms(sentence)) / total if total else 0.0
 
     scored: list[tuple[float, int, str, dict[str, Any]]] = []
     for rank, hit in enumerate(hits):
         for sentence in (s.strip() for s in _SENTENCE.split(str(hit.get("text", "")))):
             if len(sentence) <= 15 or has_active_content(sentence):
                 continue
-            overlap = sum(weight[t] for t in wanted & terms(sentence))
+            overlap = sum(weight[t] for t in wanted & _answer_terms(sentence))
             if overlap:
                 scored.append((overlap + 0.1 * float(hit.get("score", 0.0)), -rank, sentence, hit))
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
@@ -192,11 +207,11 @@ def _best_sentences_semantic(
 
 def _coverage(question: str, hits: Sequence[dict[str, Any]], sentence: str) -> float:
     """Share of the question's rarity-weighted terms that ``sentence`` contains (see _best_sentences)."""
-    wanted = terms(question)
-    per_chunk = [terms(str(h.get("text", ""))) for h in hits]
+    wanted = _answer_terms(question)
+    per_chunk = [_answer_terms(str(h.get("text", ""))) for h in hits]
     weight = {t: math.log(1 + len(hits) / max(1, sum(t in c for c in per_chunk))) for t in wanted}
     total = sum(weight.values())
-    return sum(weight[t] for t in wanted & terms(sentence)) / total if total else 0.0
+    return sum(weight[t] for t in wanted & _answer_terms(sentence)) / total if total else 0.0
 
 
 def answer(
