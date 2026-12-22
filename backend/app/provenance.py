@@ -5,7 +5,9 @@ normalised one (``2026-04-03`` for ``3 April 2026``). This module checks the val
 the text the pipeline really extracted, page by page, and records what it found:
 
 * ``exact``          -- the value occurs as whole words (case-insensitive, whitespace-tolerant);
-* ``normalized``     -- a number or date occurs in a different notation (``1.234,50`` for 1234.5);
+* ``normalized``     -- a number or date occurs in a different notation (``1.234,50`` for 1234.5), a
+  Chilean RUT is written with or without dots (``77.654.321-7`` for ``77654321-7``), or a text of
+  four or more characters differs only in accents (``FACTURA ELECTRONICA`` for ``Factura Electrónica``);
 * ``not_found``      -- nothing in the text supports the value;
 * ``not_applicable`` -- booleans, nulls, lists and objects are not located.
 
@@ -85,6 +87,13 @@ _MONTH_FIRST = re.compile(r"([A-Za-zÀ-ÿ]{3,10})\.?\s+(\d{1,2})(?:st|nd|rd|th)?
 _CURRENCY_SYMBOLS = {"EUR": "€", "GBP": "£", "JPY": "¥"}
 # A number token: thousands groups need exactly three digits after the separator, so "1 2024" is two
 # numbers, not one; a plain run of digits with an optional decimal part is the other alternative.
+# A Chilean RUT: body of 7-8 digits (dotted in groups of three or plain), optional hyphen, check digit.
+_RUT_VALUE = re.compile(r"(\d{1,2}(?:\.\d{3}){2}|\d{7,8})\s*-?\s*([0-9kK])")
+# In page text the RUT must stand alone: no digit or dot right before it, no word character after it,
+# so it never matches inside a longer number (``177.654.321-7`` is not ``77.654.321-7``).
+_RUT_TEXT = re.compile(r"(?<![\d.])(\d{1,2}(?:\.\d{3}){2}|\d{7,8})\s*-?\s*([0-9kK])(?!\w)")
+# Accent-insensitive matching is only tried for texts at least this long: short values stay strict.
+_FOLD_MIN_CHARS = 4
 _NUMBER = re.compile(r"\d{1,3}(?:[.,'  ]\d{3}(?!\d))+(?:[.,]\d+)?|\d+(?:[.,]\d+)?")
 
 
@@ -186,6 +195,54 @@ def _find_exact(needle: str, pages: list[str]) -> Evidence | None:
     return None
 
 
+def _canonical_rut(body: str, check: str) -> str:
+    return body.replace(".", "") + "-" + check.upper()
+
+
+def _rut_value(value: Any) -> str | None:
+    """Canonical form of a RUT value; a bare run of digits is a number, not a RUT."""
+    if not isinstance(value, str) or _nfkc(value).strip().isdigit():
+        return None
+    match = _RUT_VALUE.fullmatch(_nfkc(value).strip())
+    return _canonical_rut(match[1], match[2]) if match else None
+
+
+def _find_rut(target: str, pages: list[str]) -> Evidence | None:
+    for number, page in enumerate(pages, start=1):
+        text = _nfkc(page)
+        for match in _RUT_TEXT.finditer(text):
+            if _canonical_rut(match[1], match[2]) == target:
+                return Evidence(NORMALIZED, number, _snippet(text, match.start(), match.end()), matched=match.group())
+    return None
+
+
+def _fold(text: str) -> tuple[str, list[int]]:
+    """``text`` without accents, plus the index in ``text`` of every character of the result."""
+    out: list[str] = []
+    index: list[int] = []
+    for at, char in enumerate(text):
+        for part in unicodedata.normalize("NFKD", char):
+            if not unicodedata.combining(part):
+                out.append(part)
+                index.append(at)
+    return "".join(out), index
+
+
+def _find_folded(needle: str, pages: list[str]) -> Evidence | None:
+    folded_needle, _ = _fold(_nfkc(needle))
+    pattern = _word_pattern(folded_needle)
+    if pattern is None:
+        return None
+    for number, page in enumerate(pages, start=1):
+        text = _nfkc(page)
+        folded, index = _fold(text)
+        match = pattern.search(folded)
+        if match:
+            start, end = index[match.start()], index[match.end() - 1] + 1
+            return Evidence(NORMALIZED, number, _snippet(text, start, end), matched=text[start:end])
+    return None
+
+
 def _find_number(target: float, pages: list[str]) -> Evidence | None:
     for number, page in enumerate(pages, start=1):
         text = _nfkc(page)
@@ -247,6 +304,11 @@ def _locate(value: Any, pages: list[str]) -> Evidence:
     found = _find_exact(text, pages)
     if found:
         return found
+    rut = _rut_value(value)
+    if rut:
+        found = _find_rut(rut, pages)
+        if found:
+            return found
     target_date = _iso_date(value)
     if target_date:
         found = _find_date(target_date, pages)
@@ -259,6 +321,10 @@ def _locate(value: Any, pages: list[str]) -> Evidence:
     target_number = _as_number(value)
     if target_number is not None:
         found = _find_number(target_number, pages)
+        if found:
+            return found
+    if isinstance(value, str) and len(text) >= _FOLD_MIN_CHARS and target_number is None:
+        found = _find_folded(text, pages)
         if found:
             return found
     return Evidence(NOT_FOUND)

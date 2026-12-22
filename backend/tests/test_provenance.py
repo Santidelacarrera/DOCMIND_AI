@@ -280,3 +280,59 @@ def test_end_to_end_a_vendor_name_inside_a_longer_name_goes_to_review(
     assert ("customer_name", "value_not_in_document") in {
         (i["field"], i["rule"]) for i in data["validation_issues"]
     }
+
+
+# Regression cases from the evaluation corpus (QA, Dec 2026): values that are in the document but were
+# reported as not found. The page lines are the real extracted text (OCR for the scanned invoice).
+SCAN_05_OCR = [
+    (
+        "Ferreteria Eiemplo Centro SpA\nRUT: 76.123.456-0\n\nFACTURA ELECTRONICA\n\nFolio: 9034\n\n"
+        "Fecha de emision: 21-08-2025\n\nSenor(es): Inmobiliaria Ejemplo Costa Ltda.\n"
+        "RUT receptor: 77.654.321-7\n\nTotal: $ 2.380.000"
+    )
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "pages", "matched"),
+    [
+        ("77654321-7", ["RUT receptor: 77.654.321-7"], "77.654.321-7"),  # cl_factura_01 (text layer)
+        ("10000013-K", ["RUT: 10.000.013-K"], "10.000.013-K"),  # cl_nota_credito_03 (text layer)
+        ("77654321-7", SCAN_05_OCR, "77.654.321-7"),  # cl_factura_scan_05 (OCR)
+        ("77.654.321-7", ["RUT 77654321-7"], "77654321-7"),  # dotted value, plain text
+        ("10000013-k", ["RUT: 10.000.013-K"], "10.000.013-K"),  # check digit case
+        ("77654321-7", ["RUT 776543217"], "776543217"),  # no hyphen in the text
+    ],
+)
+def test_rut_is_found_whatever_its_dots_hyphen_or_check_digit_case(value, pages, matched) -> None:
+    evidence = locate(value, pages)
+    assert (evidence.status, evidence.page, evidence.matched) == (NORMALIZED, 1, matched)
+
+
+@pytest.mark.parametrize(
+    ("value", "pages"),
+    [
+        ("77654321-5", ["RUT receptor: 77.654.321-7"]),  # same body, other check digit
+        ("76543210-K", ["RUT: 76.543.210-1"]),
+        ("7654321-7", ["Cuenta 177.654.321-7"]),  # never inside a longer number
+        ("77654321-7", ["Pedido 77.654.321-75"]),
+        ("776543217", ["RUT 77.654.321-7"]),  # a bare run of digits is a number, not a RUT
+    ],
+)
+def test_a_different_or_embedded_rut_is_not_found(value, pages) -> None:
+    assert locate(value, pages).status == NOT_FOUND
+
+
+def test_ocr_text_without_accents_is_normalized_evidence_never_exact() -> None:
+    evidence = locate("Factura Electrónica", SCAN_05_OCR)  # cl_factura_scan_05 tipo_documento
+    assert (evidence.status, evidence.page, evidence.matched) == (NORMALIZED, 1, "FACTURA ELECTRONICA")
+    assert "FACTURA ELECTRONICA" in (evidence.snippet or "")
+    accented_text = locate("Senor Perez", ["Señor Pérez, presente"])
+    assert (accented_text.status, accented_text.matched) == (NORMALIZED, "Señor Pérez")
+
+
+def test_short_values_and_ocr_misreadings_stay_strict() -> None:
+    assert locate("Mía", ["MIA"]).status == NOT_FOUND  # under four characters: no accent folding
+    # An OCR error is not an accent difference: "Eiemplo" does not support "Ejemplo".
+    assert locate("Ferreteria Ejemplo Centro SpA", SCAN_05_OCR).status == NOT_FOUND
+    assert locate("Electrónica", ["Electrónicamente"]).status == NOT_FOUND  # still whole words only
