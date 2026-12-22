@@ -186,3 +186,61 @@ def test_a_broken_map_does_not_stop_the_worker(register, client, monkeypatch, tm
         settings.cache_clear()
     assert data["method"]["confidence_calibrated"] is False
     assert data["result"]["confidence"]["invoice_number"] == 0.99
+
+
+def test_the_block_counts_must_add_up_to_n() -> None:
+    fitted = calibration.fit([(0.4 + i / 100, i % 3 != 0) for i in range(30)], "openai", "gpt-4o-mini")
+    assert sum(fitted.counts) == fitted.n == 30
+    data = fitted.to_json()
+    assert calibration.Calibration.from_json(data) == fitted
+    with pytest.raises(ValueError, match="CALIBRATION_INVALID"):
+        calibration.Calibration.from_json({**data, "n": 300})  # claims more values than it was fitted on
+    with pytest.raises(ValueError, match="CALIBRATION_INVALID"):
+        calibration.Calibration.from_json({**data, "counts": [*data["counts"], 5]})
+    # A map written before the counts existed still loads; its n cannot be checked.
+    older = {k: v for k, v in data.items() if k != "counts"}
+    assert calibration.Calibration.from_json(older).counts == ()
+
+
+def test_a_map_for_another_model_says_why_once(monkeypatch, tmp_path, caplog) -> None:
+    _use_map(monkeypatch, tmp_path, "openai", [0.5], model="gpt-4o-mini")
+    calibration._log_mismatch.cache_clear()
+    try:
+        with caplog.at_level("WARNING", logger="docmind.calibration"):
+            assert calibration.active("openai", "gpt-4.1") is None
+            assert calibration.active("openai", "gpt-4.1") is None
+    finally:
+        settings.cache_clear()
+    mismatches = [r for r in caplog.records if "another provider or model" in r.getMessage()]
+    assert len(mismatches) == 1
+    assert (mismatches[0].fitted_model, mismatches[0].model) == ("gpt-4o-mini", "gpt-4.1")  # type: ignore[attr-defined]
+
+
+def test_mandatory_review_fields_go_to_review_even_when_the_map_says_0_98(register, client, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("ALWAYS_REVIEW_FIELDS", "invoice_number")
+    _use_map(monkeypatch, tmp_path, "mock", [0.98, 0.98])
+    try:
+        acct = register()
+        upload = acct.upload(acct.project()).json()
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+        data = client.get(
+            f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+            headers=acct.headers,
+        ).json()
+    finally:
+        settings.cache_clear()
+    fields = {f["name"]: f for f in data["fields"]}
+    assert data["method"]["confidence_calibrated"] is True
+    assert fields["invoice_number"]["confidence"] == 0.98
+    assert fields["invoice_number"]["needs_review"] is True  # always confirmed by a person
+
+
+def test_the_ocr_cap_applies_after_calibration() -> None:
+    from app.provenance import Evidence, ocr_capped_confidence
+
+    fitted = calibration.Calibration("mock", (1.0,), (0.98,), calibration.MIN_VALUES)
+    stated = {"total": fitted.apply(0.99)}
+    evidence = {"total": Evidence(status="exact", page=1, start=0, end=5, excerpt="1.000")}
+    capped, issues = ocr_capped_confidence(evidence, stated, [0.55], threshold=0.70)
+    assert stated["total"] == 0.98 and capped["total"] == 0.55
+    assert [i["rule"] for i in issues] == ["low_confidence"]  # the bad scan still sends it to review
