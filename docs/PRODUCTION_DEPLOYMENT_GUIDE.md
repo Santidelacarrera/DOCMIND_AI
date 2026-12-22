@@ -40,6 +40,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm \
   api python scripts/fetch_models.py --verify-only
 ```
 
+Los dos pasos comprueban los archivos del modelo contra `backend/models.lock.json`. Además, la API y el worker vuelven a comprobar el modelo de embeddings la primera vez que lo cargan en cada proceso, según `MODEL_LOCK_POLICY`: `warn` (por defecto) deja un error en el log si no coincide, `enforce` no carga el embedder y `off` no comprueba. Cuando `--verify-only` pase en el entorno, conviene poner `MODEL_LOCK_POLICY=enforce`.
+
 ---
 
 ## 3. Gestión y rotación de `CONVERSATION_ENCRYPTION_KEY`

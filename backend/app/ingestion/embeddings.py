@@ -142,6 +142,13 @@ def build_embedder(cfg: Settings) -> Embedder:
             raise EmbedderUnavailable("EMBEDDING_PROVIDER=hashing is for development only")
         return HashingEmbedder()
     if provider == "local":
+        if cfg.embedding_cache_dir is not None:
+            from app import model_lock
+
+            try:
+                model_lock.verify(str(cfg.embedding_cache_dir), cfg.embedding_model, cfg.model_lock_policy)
+            except ValueError as exc:  # MODEL_LOCK_POLICY=enforce and the files differ from the lock
+                raise EmbedderUnavailable(str(exc)) from exc
         return LocalEmbedder(
             cfg.embedding_model,
             cache_dir=str(cfg.embedding_cache_dir) if cfg.embedding_cache_dir else None,

@@ -125,6 +125,10 @@ class Settings(BaseSettings):
     embedding_cache_dir: Path | None = None
     # Local models may never download at runtime unless this is switched off (air-gap by default).
     embedding_local_files_only: bool = True
+    # The local embedding model is checked against backend/models.lock.json the first time it is built
+    # in a process (app.model_lock): "warn" logs a mismatch, "enforce" refuses to build the embedder,
+    # "off" skips the check. Turn on "enforce" once the deployed cache is known to match the lock.
+    model_lock_policy: Literal["warn", "enforce", "off"] = "warn"
     # External embedding APIs receive (masked) document text: opt in explicitly, and only to listed hosts.
     embedding_allow_external: bool = False
     embedding_base_url: str = "https://api.openai.com/v1"
