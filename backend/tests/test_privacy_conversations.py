@@ -13,7 +13,14 @@ from sqlalchemy import func, select
 from app import conversations
 from app.core import settings
 from app.db import SessionLocal
-from app.models import Conversation, ConversationMessage, User
+from app.models import (
+    Conversation,
+    ConversationMessage,
+    OrganizationMember,
+    QueryHistory,
+    Role,
+    User,
+)
 
 KEY = SecretStr("privacy-test-conversation-secret-2026")
 
@@ -123,3 +130,55 @@ def test_an_api_key_cannot_export_or_erase_a_persons_data(register: Any, client:
 
     assert exported.status_code == 403 and "USER_SESSION_REQUIRED" in exported.text
     assert erased.status_code == 403 and "USER_SESSION_REQUIRED" in erased.text
+
+
+def _join(org: uuid.UUID, user: uuid.UUID) -> None:
+    with SessionLocal.begin() as db:
+        db.add(OrganizationMember(organization_id=org, user_id=user, role=Role.member))
+
+
+def _seed_query(org: uuid.UUID, user: uuid.UUID, question: str) -> None:
+    with SessionLocal.begin() as db:
+        db.add(QueryHistory(organization_id=org, user_id=user, question=question, answer_preview="",
+                            abstained=False, mode="generative", citations=[], document_ids=[]))
+
+
+def _queries(org: uuid.UUID, user: uuid.UUID) -> int:
+    with SessionLocal() as db:
+        return int(db.scalar(select(func.count()).select_from(QueryHistory)
+                             .where(QueryHistory.organization_id == org, QueryHistory.user_id == user)) or 0)
+
+
+def test_two_members_of_one_organization_export_and_erase_only_their_own(register: Any, client: Any, monkeypatch: Any) -> None:
+    """Security and QA on #170: across organizations the organization filter alone would pass; two
+    members of the same organization are where a missing filter on the user would show."""
+    monkeypatch.setattr(settings(), "conversation_encryption_key", KEY)
+    owner, colleague = register(), register()
+    org = uuid.UUID(owner.org)
+    owner_id, colleague_id = _user_id(owner.email), _user_id(colleague.email)
+    _join(org, colleague_id)
+    owners_conv = _seed_conversation(org, owner_id, [("user", "pregunta del dueño")])
+    colleagues_conv = _seed_conversation(org, colleague_id, [("user", "pregunta de la colega")])
+    _seed_query(org, owner_id, "historial del dueño")
+    _seed_query(org, colleague_id, "historial de la colega")
+    colleague_headers = {"Authorization": f"Bearer {colleague.token}"}
+
+    for acct, mine, theirs in [(owner, owners_conv, colleagues_conv), (colleague, colleagues_conv, owners_conv)]:
+        res = client.get(f"/api/v1/privacy/me/export?organization_id={owner.org}",
+                         headers={"Authorization": f"Bearer {acct.token}"})
+        assert res.status_code == 200
+        body = res.json()
+        ids = {c["id"] for c in body["conversations"]}
+        assert str(mine) in ids and str(theirs) not in ids
+        assert len(body["query_history"]) == 1  # the owner, an admin, does not get the member's either
+
+    assert "pregunta del dueño" not in client.get(
+        f"/api/v1/privacy/me/export?organization_id={owner.org}", headers=colleague_headers).text
+
+    erased = client.delete(f"/api/v1/privacy/me/history?organization_id={owner.org}", headers=colleague_headers)
+
+    assert erased.status_code == 200
+    assert erased.json()["conversations_deleted"] == 1 and erased.json()["queries_deleted"] == 1
+    assert _count(Conversation, colleagues_conv) == 0 and _queries(org, colleague_id) == 0
+    assert _count(Conversation, owners_conv) == 1 and _count(ConversationMessage, owners_conv) == 1
+    assert _queries(org, owner_id) == 1
