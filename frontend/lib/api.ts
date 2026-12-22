@@ -1,4 +1,4 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 const CSRF_STORAGE_KEY = "docmind_csrf";
 
@@ -46,7 +46,7 @@ async function ensureCsrfToken(path: string, method: string) {
   if (!isMutation && !isBootstrap) return;
   if (path.startsWith("/api/v1/auth/login") || path.startsWith("/api/v1/auth/register")) return;
   try {
-    const me = await fetch(`${API_URL}/api/v1/auth/me`, { credentials: "include" });
+    const me = await fetch(apiUrl("/api/v1/auth/me"), { credentials: "include" });
     if (me.ok) {
       const body = (await me.json()) as { csrf_token?: string };
       storeCsrf(body.csrf_token);
@@ -71,6 +71,20 @@ export function apiUrl(path: string): string {
     throw new Error(`API path leaves the API host: ${path}`);
   }
   return url.toString();
+}
+
+/**
+ * apiUrl() for a link drawn on the page (href). A path it refuses, or a malformed
+ * NEXT_PUBLIC_API_URL, must not take the whole page down while it renders: the link points
+ * nowhere ("#") and the reason goes to the console. Requests keep using apiUrl(), which throws.
+ */
+export function apiHref(path: string): string {
+  try {
+    return apiUrl(path);
+  } catch (error) {
+    console.error(error);
+    return "#";
+  }
 }
 
 export async function api(path: string, init: RequestInit = {}) {
