@@ -139,3 +139,21 @@ def test_the_system_abstains_when_only_another_code_with_the_same_number_is_inde
             assert not found.abstained and "ZX-2290" in found.text, mode
     finally:
         lexical.invalidate()
+
+
+def test_a_spaced_code_keeps_its_letter_suffix_but_an_identity_label_does_not_join() -> None:
+    # Mejora 23: «QK 2290-A» was read as the code 2290-A, so it never met QK-2290-A in a document.
+    assert answering.identifiers("expediente QK 2290-A") == answering.identifiers("expediente QK-2290-A") == {"qk2290a"}
+    # An identity label before the number stays a label: the RUT is 12345678-K, not RUT12345678K.
+    assert answering.identifiers("RUT 12.345.678-K") == {"12345678k"}
+    assert answering.identifiers("DNI 1234567-X") == {"1234567x"}
+    # Known limits, on the safe side: lower case and an abbreviation with a space are not codes here.
+    assert answering.identifiers("expediente qk 2290") == set()
+    assert answering.identifiers("el art. 12 del reglamento") == set()
+
+
+def test_a_question_with_a_spaced_suffixed_code_finds_its_sentence() -> None:
+    hits = [{"text": "El expediente QK-2290-A corresponde a la ampliación del local de la calle Mayor.", "score": 0.9},
+            {"text": "El expediente QK-2290-B corresponde a la reforma de la fachada.", "score": 0.8}]
+    picked = [s for s, _ in answering._best_sentences("¿Qué asunto tiene el expediente QK 2290-A?", hits, min_coverage=0.5)]
+    assert picked == ["El expediente QK-2290-A corresponde a la ampliación del local de la calle Mayor."]

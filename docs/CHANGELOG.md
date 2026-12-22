@@ -10,7 +10,7 @@
 - En un PDF mixto, la incidencia `low_ocr_confidence` trae `fields` con los campos leídos de páginas escaneadas, y solo esos van a revisión (#156). Un campo que también aparece en una página escaneada sigue en el alcance. Si ninguno se leyó de esas páginas, la incidencia queda con `fields: []` como registro y no manda el documento a revisión. Un cliente que lea `validation_issues` debe mirar `fields` antes de marcar todo el documento.
 
 ### Asistente (`/ask`)
-- Un código de referencia cuenta como el mismo código en cualquier escritura: QK-2290, QK2290, QK 2290 y QK.2290 (#157). QK-22901 sigue siendo otro código, y si los documentos solo tienen otro código con el mismo número (ZX-2290) el asistente se abstiene. Un RUT con dígito K (12345678-K) cuenta como código; uno solo de dígitos no. Todavía no cuentan como el mismo código: minúsculas («qk 2290»), un sufijo de letra («QK 2290-A»), abreviaturas ni artículos con espacio («art. 12»).
+- Un código de referencia cuenta como el mismo código en cualquier escritura: QK-2290, QK2290, QK 2290 y QK.2290 (#157). QK-22901 sigue siendo otro código, y si los documentos solo tienen otro código con el mismo número (ZX-2290) el asistente se abstiene. Un RUT con dígito K (12345678-K) cuenta como código; uno solo de dígitos no. «QK 2290-A» también cuenta como QK-2290-A; tras una etiqueta de identidad (RUT, DNI, NIF…) el número sigue siendo su propio código. Todavía no cuentan como el mismo código: minúsculas («qk 2290») ni artículos con espacio («art. 12»).
 
 ### Interfaz web
 - Una fecha sin hora («2026-12-22», como las fechas de factura o de contrato) se muestra como ese mismo día; antes salía el día anterior en Chile (#150), y en formato fecha y hora ya no muestra un «00:00» inventado (#160).
