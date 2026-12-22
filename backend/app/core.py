@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     clamav_host: str = "localhost"
     clamav_port: int = 3310
     confidence_review_threshold: float = 0.70
+    # Fitted map from stated to calibrated confidence (app.calibration). Empty = off: confidence is the
+    # model's own. Used only for the provider it was fitted on.
+    confidence_calibration_file: str = ""
     # Fields a human must always confirm, whatever confidence the model reports: the
     # evaluation showed the model is confidently wrong on these in contracts.
     always_review_fields: str = "governing_law,counterparty"

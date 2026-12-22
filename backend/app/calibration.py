@@ -1,0 +1,87 @@
+"""Calibrated field confidence: map the model's self-reported confidence to observed accuracy.
+
+The model's ``confidence`` is a ranking hint, not a probability (``docs/API.md``). Given a labelled
+evaluation run, :func:`fit` learns a monotone, piecewise-constant map from stated confidence to the
+share of values that were right (isotonic regression, pool-adjacent-violators). The worker applies it
+only when ``CONFIDENCE_CALIBRATION_FILE`` points at a fitted map, and the API then reports
+``confidence_calibrated: true``. The run's ``result.confidence`` keeps what the model said.
+
+A map is only valid for the provider and model it was fitted on, and only as good as the labelled
+documents behind it: fit it on real, representative documents (``docs/EVALUATION.md``), never ship
+one fitted on the synthetic corpus.
+"""
+
+import json
+from bisect import bisect_left
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Calibration:
+    provider: str
+    upper_bounds: tuple[float, ...]  # ascending: block i covers stated confidence <= upper_bounds[i]
+    values: tuple[float, ...]  # non-decreasing accuracy of each block
+    n: int  # labelled values the map was fitted on
+
+    def apply(self, confidence: float | None) -> float | None:
+        if confidence is None or not self.values:
+            return confidence
+        i = bisect_left(self.upper_bounds, confidence)
+        return self.values[min(i, len(self.values) - 1)]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"provider": self.provider, "upper_bounds": list(self.upper_bounds),
+                "values": list(self.values), "n": self.n}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> "Calibration":
+        bounds = tuple(float(b) for b in data["upper_bounds"])
+        values = tuple(float(v) for v in data["values"])
+        if len(bounds) != len(values) or list(bounds) != sorted(bounds) or list(values) != sorted(values):
+            raise ValueError("CALIBRATION_INVALID")
+        if any(not 0.0 <= v <= 1.0 for v in (*bounds, *values)):
+            raise ValueError("CALIBRATION_INVALID")
+        return cls(str(data.get("provider", "")), bounds, values, int(data.get("n", 0)))
+
+
+def fit(pairs: list[tuple[float, bool]], provider: str) -> Calibration:
+    """Isotonic fit of correctness on stated confidence (pool adjacent violators).
+
+    ``pairs`` are (stated confidence, value was correct). Ties in confidence share one block."""
+    points = sorted((c, 1.0 if ok else 0.0) for c, ok in pairs)
+    # Each block: [upper confidence, sum of correctness, count]
+    blocks: list[list[float]] = []
+    for conf, ok in points:
+        if blocks and blocks[-1][0] == conf:
+            blocks[-1][1] += ok
+            blocks[-1][2] += 1
+        else:
+            blocks.append([conf, ok, 1.0])
+        while len(blocks) > 1 and blocks[-2][1] / blocks[-2][2] > blocks[-1][1] / blocks[-1][2]:
+            upper, total, count = blocks.pop()
+            blocks[-1] = [upper, blocks[-1][1] + total, blocks[-1][2] + count]
+    return Calibration(
+        provider,
+        tuple(b[0] for b in blocks),
+        tuple(round(b[1] / b[2], 4) for b in blocks),
+        len(points),
+    )
+
+
+@lru_cache(maxsize=4)
+def load(path: str) -> Calibration:
+    return Calibration.from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def active(provider: str) -> Calibration | None:
+    """The configured map, if any and if it was fitted for ``provider`` (otherwise it is not used)."""
+    from app.core import settings
+
+    path = settings().confidence_calibration_file
+    if not path:
+        return None
+    calibration = load(path)
+    return calibration if calibration.provider == provider else None

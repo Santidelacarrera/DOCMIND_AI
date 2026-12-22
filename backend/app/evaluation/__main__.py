@@ -1,6 +1,7 @@
 """``python -m app.evaluation`` -- run the reference corpus and write a report."""
 
 import argparse
+import dataclasses
 import os
 import sys
 import tempfile
@@ -18,6 +19,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update-expected", action="store_true",
                         help="rewrite eval_corpus/baseline_expected.json from this run (baseline only)")
     parser.add_argument("--min-f1", type=float, default=None, help="exit 1 if micro F1 is below this")
+    parser.add_argument("--fit-calibration", type=Path, default=None,
+                        help="fit a confidence calibration on the development documents, report its ECE on "
+                             "the documents added later, and write the map here (see app.calibration)")
     parser.add_argument("--max-wrong-evidenced-auto", type=int, default=None,
                         help="exit 1 if more wrong values than this are exact/normalized and not flagged for review")
     args = parser.parse_args(argv)
@@ -66,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
         report = runner.run_evaluation(client, provider, review=not args.no_review, provider_name=name)
     runner.write_reports(report, args.output_dir, f"report-{args.provider}")
     micro = report["extraction"]["micro"]
+    if args.fit_calibration is not None:
+        _fit_calibration(report["_observations"], args.provider, args.fit_calibration)
     if args.update_expected:
         import json
 
@@ -86,6 +92,32 @@ def main(argv: list[str] | None = None) -> int:
               f"(allowed: {args.max_wrong_evidenced_auto})", file=sys.stderr)
         return 1
     return 0
+
+
+def _fit_calibration(observations: list[Any], provider: str, path: Path) -> None:
+    """Fit on the development documents, measure on the ones added later (never seen by the fit)."""
+    import json
+
+    from app import calibration
+    from app.evaluation import corpus, metrics
+
+    asserted = [o for o in observations if o.confidence is not None and o.evidence != "not_applicable"]
+    train = [o for o in asserted if o.doc_id in corpus.DEVELOPMENT_IDS]
+    test = [o for o in asserted if o.doc_id not in corpus.DEVELOPMENT_IDS]
+    fitted = calibration.fit([(o.confidence, o.correct) for o in train], provider)
+    calibrated = [dataclasses.replace(o, confidence=fitted.apply(o.confidence)) for o in test]
+    summary = {
+        **fitted.to_json(),
+        "fitted_on": f"{len(train)} values of the development documents",
+        "holdout": {
+            "n": len(test),
+            "ece_before": metrics.calibration(test)["ece"],
+            "ece_after": metrics.calibration(calibrated)["ece"],
+        },
+    }
+    path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"calibration for {provider!r} written to {path}: holdout ECE "
+          f"{summary['holdout']['ece_before']} -> {summary['holdout']['ece_after']} (n={len(test)})")
 
 
 if __name__ == "__main__":

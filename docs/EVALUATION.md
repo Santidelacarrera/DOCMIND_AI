@@ -97,6 +97,18 @@ and review the diff like code. The scanned-document checks need `tesseract-ocr` 
 2. `python -m app.evaluation.corpus && python -m app.evaluation --provider openai`.
 3. Annotate **what a reviewer wants exported** (ISO dates, plain numbers). Annotate absent fields as `null` — hallucinations only show up if you do.
 
+## Calibrar la confianza
+
+La confianza de cada campo es la que informa el modelo. Para que signifique "probabilidad de que el valor sea correcto", se ajusta un mapa con una evaluación etiquetada:
+
+```
+cd backend && python -m app.evaluation --provider openai --fit-calibration calibration-openai.json
+```
+
+El ajuste es una regresión isotónica (mapa monótono por tramos) sobre los valores afirmados de los documentos de desarrollo, y se mide en los documentos agregados después, que el ajuste no ve: el comando imprime el ECE antes y después en ese conjunto. Para usarlo, `CONFIDENCE_CALIBRATION_FILE=calibration-openai.json`. El worker solo lo aplica si `LLM_PROVIDER` coincide con el proveedor del mapa, y la API responde entonces `confidence_calibrated: true`.
+
+Límites: un mapa vale para el proveedor y el modelo con que se ajustó (cambiar de modelo obliga a ajustarlo de nuevo), y solo es tan bueno como los documentos etiquetados. Con el corpus sintético el resultado es una demostración: el mapa de producción se ajusta con documentos reales anonimizados. El extractor de reglas (`--provider baseline`) produce un mapa con proveedor `baseline`, que la aplicación nunca usa.
+
 ## Limitations
 
 * Synthetic, 19 documents, English/Spanish/German text: use it to detect regressions, not to forecast accuracy on your data. Build a held-out set of real (consented, redacted) documents before making accuracy claims to customers.
