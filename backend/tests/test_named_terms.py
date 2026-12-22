@@ -51,4 +51,35 @@ def test_an_alias_resolves_only_when_its_entity_is_in_the_evidence() -> None:
     declaration = 'Industrias Valdivia S.A. (en adelante, "IVSA") suministra equipos médicos.'
     assert missing_terms("¿Qué suministra IVSA?", ["Industrias Valdivia S.A. suministra bombas.", declaration]) == []
     # The declaration alone mentions the entity, so the alias resolves; without any declaration it does not.
+    assert missing_terms("¿Qué suministra IVSA?", [declaration]) == []
     assert missing_terms("¿Qué suministra IVSA?", ["Equipos médicos de otro proveedor."]) == ["IVSA"]
+
+
+def test_a_name_that_opens_the_question_counts_when_grammar_does_not_explain_it() -> None:
+    # QA on #169: a name opening the question was read as grammar.
+    assert named_terms("¿Quorvia guarda logs?") == ["Quorvia"]
+    assert named_terms("Quorvia, ¿cuánto guarda?") == ["Quorvia"]
+    assert named_terms("Bueno, ¿y Quorvia?") == ["Quorvia"]
+    assert missing_terms("¿Quorvia guarda logs?", ["Halxanx guarda los logs 400 días."]) == ["Quorvia"]
+    # Interrogatives, prepositions, frequent verbs and greetings open sentences for grammar's sake.
+    for question in ["¿Cuánto guarda Halxanx?", "¿Existen contratos vencidos?", "Hola, ¿qué plazo tiene?",
+                     "¿Con cuánto tiempo hay que pedir los días libres?", "¿Desde qué importe hay que informar?"]:
+        assert named_terms(question) in ([], ["Halxanx"]), question
+    # Known limit: a first word with neither "¿" nor a comma is still read as grammar.
+    assert named_terms("Quorvia keeps logs for how long?") == []
+
+
+def test_the_evaluation_questions_gain_no_named_term_from_their_first_word() -> None:
+    """Every question of the RAG corpus opens with an interrogative or a preposition: none of them may turn
+    into an abstention because of this rule."""
+    import json
+    from pathlib import Path
+
+    corpus = Path(__file__).resolve().parents[1] / "eval_corpus"
+    for name in ["rag_questions.json", "rag_questions_extended.json", "rag_questions_paraphrases.json"]:
+        data = json.loads((corpus / name).read_text(encoding="utf-8"))
+        items = data if isinstance(data, list) else data.get("questions", [])
+        for item in items:
+            question = item["question"]
+            first = question.lstrip("¿¡ ").split()[0].strip(",")
+            assert first not in named_terms(question), question
