@@ -99,6 +99,14 @@ def test_production_without_a_webhook_secret_verifies_nothing(monkeypatch) -> No
     (_event(organization_id=None, data=["a", "list"]), "INVALID_WEBHOOK_PAYLOAD"),
     (_event(data={"metadata": ["a", "list"]}), "INVALID_WEBHOOK_PAYLOAD"),
     (_event(data={"amount_cents": "a lot"}), "INVALID_WEBHOOK_PAYLOAD"),
+    # Mejora 46 (security and QA on #175): refused, never coerced.
+    (_event(data={"amount_cents": True}), "INVALID_WEBHOOK_PAYLOAD"),
+    (_event(data={"amount_cents": 15.9}), "INVALID_WEBHOOK_PAYLOAD"),
+    (_event(data={"amount_cents": 1500.0}), "INVALID_WEBHOOK_PAYLOAD"),
+    (_event(data={"amount_cents": "1500"}), "INVALID_WEBHOOK_PAYLOAD"),
+    (_event(data={"amount_cents": -1500}), "INVALID_WEBHOOK_PAYLOAD"),
+    (_event(event_type="payment.refunded", data={"amount_cents": -1500}), "INVALID_WEBHOOK_PAYLOAD"),
+    (_event(data={"amount_cents": 2_147_483_648}), "INVALID_WEBHOOK_PAYLOAD"),
 ])
 def test_a_signed_body_that_is_not_a_valid_event_is_refused(payload, code) -> None:
     with pytest.raises(bp.WebhookSignatureError, match=code):
@@ -184,3 +192,11 @@ def test_a_simulated_outage_sends_nothing() -> None:
     with pytest.raises(bp.PaymentProviderError, match="temporarily unreachable"):
         _call(adapter)
     assert seen == []
+
+
+def test_an_absent_or_zero_amount_is_zero_and_a_refund_keeps_its_positive_amount() -> None:
+    assert _parse(_event(data={"status": "active"})).amount_cents == 0
+    assert _parse(_event(data={"amount_cents": None})).amount_cents == 0
+    assert _parse(_event(data={"amount_cents": 0})).amount_cents == 0
+    assert _parse(_event(event_type="payment.refunded", data={"amount_cents": 1500})).amount_cents == 1500
+    assert _parse(_event(data={"amount_cents": 2_147_483_647})).amount_cents == 2_147_483_647

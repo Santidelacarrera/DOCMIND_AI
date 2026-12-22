@@ -260,6 +260,20 @@ def verify_hmac_signature(
     return ts
 
 
+_MAX_AMOUNT_CENTS = 2_147_483_647  # billing_transactions.amount_cents is a 32-bit integer column
+
+
+def _amount_cents(raw: Any) -> int:
+    """The event's amount in cents: absent means 0; otherwise a whole, non-negative JSON integer that fits the
+    column. A boolean (``true`` reads as 1), a fraction (15.9 would be cut to 15), a string or a negative amount is
+    refused, not coerced: a refund is a ``payment.refunded`` event with a positive amount, never a negative one."""
+    if raw is None:
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= _MAX_AMOUNT_CENTS:
+        raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
+    return raw
+
+
 def _parse_common_event(provider: str, payload: bytes, status_map: dict[str, SubscriptionStatus]) -> NormalizedWebhookEvent:
     try:
         body = json.loads(payload.decode("utf-8"))
@@ -290,10 +304,7 @@ def _parse_common_event(provider: str, payload: bytes, status_map: dict[str, Sub
     if not isinstance(raw_meta, dict):
         raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
     meta = dict(raw_meta)
-    try:
-        amount_cents = int(data.get("amount_cents") or 0)
-    except (TypeError, ValueError):
-        raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD") from None
+    amount_cents = _amount_cents(data.get("amount_cents"))
     if normalized_status:
         meta["normalized_status"] = normalized_status
 
