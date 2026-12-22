@@ -10,7 +10,7 @@ A map is only valid for the provider *and model* it was fitted on, and only as g
 documents behind it: fit it on real, representative documents (``docs/EVALUATION.md``), never ship
 one fitted on the synthetic corpus. So :func:`active` uses a map only when its provider and model
 match the running ones and it was fitted on at least :data:`MIN_VALUES` values; a missing or broken
-file is logged once and the worker carries on uncalibrated. :func:`load` caches the file, so a new
+file, or one fitted for another provider or model, is logged once and the worker carries on uncalibrated. :func:`load` caches the file, so a new
 map takes effect when the worker restarts.
 """
 
@@ -36,6 +36,7 @@ class Calibration:
     values: tuple[float, ...]  # non-decreasing accuracy of each block
     n: int  # labelled values the map was fitted on
     model: str = ""  # the model it was fitted on ("" for a provider without one, such as the mock)
+    counts: tuple[int, ...] = ()  # labelled values in each block; they add up to ``n`` (older maps: none)
 
     def apply(self, confidence: float | None) -> float | None:
         if confidence is None or not self.values:
@@ -45,7 +46,7 @@ class Calibration:
 
     def to_json(self) -> dict[str, Any]:
         return {"provider": self.provider, "model": self.model, "upper_bounds": list(self.upper_bounds),
-                "values": list(self.values), "n": self.n}
+                "values": list(self.values), "counts": list(self.counts), "n": self.n}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "Calibration":
@@ -58,7 +59,12 @@ class Calibration:
         n = int(data.get("n", 0))
         if n < 0:
             raise ValueError("CALIBRATION_INVALID")
-        return cls(str(data.get("provider", "")), bounds, values, n, str(data.get("model") or ""))
+        # The per-block counts, when present, must add up to n: a map edited by hand to claim more
+        # labelled values than it was fitted on is refused, not trusted.
+        counts = tuple(int(c) for c in data.get("counts") or ())
+        if counts and (len(counts) != len(values) or any(c <= 0 for c in counts) or sum(counts) != n):
+            raise ValueError("CALIBRATION_INVALID")
+        return cls(str(data.get("provider", "")), bounds, values, n, str(data.get("model") or ""), counts)
 
 
 def fit(pairs: list[tuple[float, bool]], provider: str, model: str = "", *, min_block: int = MIN_BLOCK) -> Calibration:
@@ -93,6 +99,7 @@ def fit(pairs: list[tuple[float, bool]], provider: str, model: str = "", *, min_
         tuple(round(min(max(b[1] / b[2], low), high), 4) for b in blocks),
         len(points),
         model,
+        tuple(int(b[2]) for b in blocks),
     )
 
 
@@ -125,6 +132,17 @@ def active(provider: str, model: str | None) -> Calibration | None:
     if not path:
         return None
     calibration = _usable(path)
-    if calibration is None or (calibration.provider, calibration.model) != (provider, model or ""):
+    if calibration is None:
+        return None
+    if (calibration.provider, calibration.model) != (provider, model or ""):
+        _log_mismatch(path, calibration.provider, calibration.model, provider, model or "")
         return None
     return calibration
+
+
+@lru_cache(maxsize=16)
+def _log_mismatch(path: str, fitted_provider: str, fitted_model: str, provider: str, model: str) -> None:
+    """Say once, per map and running model, why a configured map is not applied."""
+    logger.warning("confidence calibration fitted for another provider or model, confidence stays uncalibrated",
+                   extra={"path": path, "fitted_provider": fitted_provider, "fitted_model": fitted_model,
+                          "provider": provider, "model": model})

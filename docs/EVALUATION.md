@@ -109,14 +109,16 @@ The fit is an isotonic regression (a monotone step map) over the asserted values
 
 To use a map, set `CONFIDENCE_CALIBRATION_FILE=calibration-openai.json` and restart the worker: the file is read once and cached. The worker applies it only when all of this holds, and the API then answers `confidence_calibrated: true`:
 
-* the map's provider and model match `LLM_PROVIDER` and the model that provider runs (`OPENAI_MODEL`, `GEMINI_MODEL`, `VERTEX_MODEL`);
-* it was fitted on at least 200 labelled values (the fit writes `"usable": false` below that);
+* the map's provider and model match `LLM_PROVIDER` and the model that provider runs (`OPENAI_MODEL`, `GEMINI_MODEL`, `VERTEX_MODEL`). A map for another provider or model is logged once, with both, and not applied. A map written before the `model` key existed (the first ones, from #145) has model `""`, so it only matches the `mock` provider;
+* it was fitted on at least 200 labelled values (the fit writes `"usable": false` below that). The fit also writes `counts`, the labelled values behind each step; when they are present they must add up to `n`, or the map is refused as broken;
 * the file exists and is a valid map. A missing or broken file is logged once and the worker carries on uncalibrated (`confidence_calibrated: false`); it never stops processing.
+
+A map changes confidence only. Fields in `ALWAYS_REVIEW_FIELDS` still go to a person, and a value read from a scanned page is still capped at that page's OCR confidence after calibration, however high the map puts it (`tests/test_calibration.py`).
 
 Before activating a map in staging or production:
 
 * fit it only on real, anonymised documents that look like the production traffic. The synthetic corpus produces a demonstration, and the rule-based extractor (`--provider baseline`) a map for provider `baseline`, which the application never uses;
-* review the map's JSON diff like code before setting the variable in Railway. A map can take fields out of review: a step mapped above `CONFIDENCE_REVIEW_THRESHOLD` stops sending those fields to a person;
+* review the map's JSON diff like code before setting the variable in Railway. A map can take fields out of review: a step mapped above `CONFIDENCE_REVIEW_THRESHOLD` stops sending those fields to a person. Check that `n` and `counts` are the ones the fit printed, that `usable` is true, and that the holdout ECE after the fit is lower than before;
 * fit it again whenever the provider or the model changes. The old map stops applying by itself, because its model no longer matches.
 
 ## Limitations
