@@ -133,6 +133,8 @@ Cada campo de `GET /api/v1/documents/{id}/extraction` incluye:
 
 La respuesta incluye además `method`: `kind`, `text_source` (`embedded_text`, `ocr` o `docx`) y `confidence_calibrated` (`true` solo si esa ejecución usó un mapa de calibración; `result.confidence` conserva siempre lo que informó el modelo).
 
+Documentos procesados antes del 22-12-2026 (#143): en un PDF mixto (unas páginas con texto embebido y otras escaneadas), esas ejecuciones marcaron todas las páginas como leídas por OCR. Por eso su `evidence.source` dice `ocr` también en páginas que tenían texto propio, hasta que el documento se reprocesa. El valor y la página citada son correctos; solo la etiqueta del origen es más conservadora de lo que corresponde. Con #154, esos mismos campos salen además como `trust: automatic_evidenced_ocr` en vez de `automatic_evidenced`. No hay migración que lo corrija: reprocesar el documento basta. Los PDFs que son todo escaneo o todo texto embebido no cambian.
+
 Limitación: `normalized` significa que el número o la fecha aparece en el documento, no que sea el campo correcto. Un importe puede coincidir con otra línea del mismo documento. Por eso dos coincidencias se marcan como débiles y mandan el campo a revisión con la incidencia `weak_evidence`: un número corto o un año (aparecen en casi cualquier documento) y una sola palabra que solo se encontró ignorando las tildes (`Pago` para `Pagó`) cuando el documento la imprime más de una vez.
 
 
