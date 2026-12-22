@@ -268,9 +268,12 @@ def _parse_common_event(provider: str, payload: bytes, status_map: dict[str, Sub
     if not isinstance(body, dict):
         raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
 
+    raw_data = body.get("data")
+    if raw_data is not None and not isinstance(raw_data, dict):
+        raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")  # signed, but not an event: a 400, not a 500
     event_id = str(body.get("event_id") or body.get("id") or "").strip()
     event_type = str(body.get("event_type") or body.get("type") or "").strip()
-    org_id = str(body.get("organization_id") or (body.get("data") or {}).get("organization_id") or "").strip()
+    org_id = str(body.get("organization_id") or (raw_data or {}).get("organization_id") or "").strip()
     if not event_id or len(event_id) > 128:
         raise WebhookSignatureError("MISSING_EVENT_ID")
     if event_type not in WEBHOOK_EVENT_TYPES:
@@ -280,11 +283,17 @@ def _parse_common_event(provider: str, payload: bytes, status_map: dict[str, Sub
     except ValueError:
         raise WebhookSignatureError("INVALID_ORGANIZATION_ID") from None
 
-    raw_data = body.get("data")
     data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else body
     raw_status = str(data.get("status") or "") if data.get("status") else None
     normalized_status = status_map.get(raw_status, None) if raw_status else None
-    meta = dict(data.get("metadata") or {})
+    raw_meta = data.get("metadata") or {}
+    if not isinstance(raw_meta, dict):
+        raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
+    meta = dict(raw_meta)
+    try:
+        amount_cents = int(data.get("amount_cents") or 0)
+    except (TypeError, ValueError):
+        raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD") from None
     if normalized_status:
         meta["normalized_status"] = normalized_status
 
@@ -298,7 +307,7 @@ def _parse_common_event(provider: str, payload: bytes, status_map: dict[str, Sub
         external_customer_id=str(data["customer_id"]) if data.get("customer_id") else None,
         external_subscription_id=str(data["subscription_id"]) if data.get("subscription_id") else None,
         external_tx_id=str(data["transaction_id"]) if data.get("transaction_id") else f"tx_{event_id[:24]}",
-        amount_cents=int(data.get("amount_cents") or 0),
+        amount_cents=amount_cents,
         currency=str(data.get("currency") or "USD").upper()[:8],
         raw_status=raw_status,
         metadata=meta,
