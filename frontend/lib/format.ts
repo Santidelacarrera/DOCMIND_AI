@@ -73,6 +73,8 @@ export function formatDateCL(value: string | Date | null | undefined): string {
 
 export function formatDateTimeCL(value: string | Date | null | undefined): string {
   if (!value) return "—";
+  // A calendar day has no time: showing "00:00" would invent one.
+  if (typeof value === "string" && DATE_ONLY.test(value.trim())) return formatDateCL(value);
   const d = toDate(value);
   if (Number.isNaN(d.getTime())) return "—";
   return DATETIME_FORMATTER.format(d);
@@ -86,8 +88,13 @@ export function formatBytesCL(bytes: number | null | undefined): string {
   return `${val >= 10 ? val.toFixed(0) : val.toFixed(1).replace(".", ",")} ${units[idx]}`;
 }
 
+/** Digits and check letter only, without separators, spaces or leading zeros ("0 12.345.678-k" -> "12345678K"). */
+function cleanRut(raw: string): string {
+  return raw.replace(/[^0-9kK]/g, "").toUpperCase().replace(/^0+(?=.)/, "");
+}
+
 export function formatRutCL(raw: string): string {
-  const clean = raw.replace(/[^0-9kK]/g, "").toUpperCase();
+  const clean = cleanRut(raw);
   if (clean.length < 2) return clean;
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);
@@ -96,7 +103,7 @@ export function formatRutCL(raw: string): string {
 }
 
 export function validateRutCL(raw: string): boolean {
-  const clean = raw.replace(/[^0-9kK]/g, "").toUpperCase();
+  const clean = cleanRut(raw);
   if (!/^\d{7,8}[0-9K]$/.test(clean)) return false;
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);

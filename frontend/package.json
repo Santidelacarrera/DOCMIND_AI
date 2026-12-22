@@ -1,6 +1,9 @@
 {
   "name": "docmind-web",
   "private": true,
+  "engines": {
+    "node": ">=22.18.0 <23 || >=23.6.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
