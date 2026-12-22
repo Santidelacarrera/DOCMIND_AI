@@ -29,10 +29,6 @@ def _is_identifier(word: str) -> bool:
     return any(ch.isdigit() for ch in word) and any(ch.isalpha() for ch in word)
 
 
-# Inside a name ("Código de Procedimiento Civil") versus between two names ("Alfa y Beta": coordination, two entities).
-_CONNECTORS = frozenset(["de", "del", "la", "las", "los", "of", "the"])
-
-
 def _classify(question: str) -> list[tuple[str, bool]]:
     """(word, is_named) for every word of the question; connectors are kept so phrases can span them."""
     out: list[tuple[str, bool]] = []
@@ -58,32 +54,6 @@ def named_terms(question: str) -> list[str]:
         if named and word not in terms:
             terms.append(word)
     return terms
-
-
-def named_phrases(question: str) -> list[str]:
-    """Named terms joined into entity phrases: "Industrias Valdivia S.A" is one phrase, not three words. A connector
-    ("de", "y") joins two named words only when it sits between them."""
-    phrases: list[str] = []
-    run: list[str] = []
-    pending: list[str] = []
-
-    def flush() -> None:
-        if run and " ".join(run) not in phrases:
-            phrases.append(" ".join(run))
-        run.clear()
-        pending.clear()
-
-    for word, named in _classify(question):
-        if named:
-            run.extend(pending)
-            pending.clear()
-            run.append(word)
-        elif run and word.lower() in _CONNECTORS:
-            pending.append(word)
-        else:
-            flush()
-    flush()
-    return phrases
 
 
 def _variants(token: str) -> set[str]:
