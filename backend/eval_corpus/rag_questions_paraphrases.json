@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "note": "Fictitious. The base corpus documents (rag_questions.json) asked in other words: each answerable question shares few or no content words with its answer, and two must abstain (one asks Orion for a fact only Aurora has). Run with a semantic embedder: python -m app.evaluation.rag --embedder local --corpus paraphrases.",
+  "documents_from": "rag_questions.json",
+  "questions": [
+    {
+      "tenant": "aurora",
+      "category": "paraphrase",
+      "question": "¿Con cuánto tiempo hay que pedir los días libres?",
+      "relevant": [
+        [
+          "politica_vacaciones.docx",
+          2
+        ]
+      ],
+      "contains": "15 días"
+    },
+    {
+      "tenant": "aurora",
+      "category": "paraphrase",
+      "question": "¿Cuántos días libres que no se usaron pueden pasar al próximo año?",
+      "relevant": [
+        [
+          "politica_vacaciones.docx",
+          3
+        ]
+      ],
+      "contains": "5 días"
+    },
+    {
+      "tenant": "aurora",
+      "category": "paraphrase",
+      "question": "¿En qué plazo hay que avisar de un ciberataque?",
+      "relevant": [
+        [
+          "manual_seguridad.pdf",
+          2
+        ]
+      ],
+      "contains": "24 horas"
+    },
+    {
+      "tenant": "aurora",
+      "category": "paraphrase",
+      "question": "¿Qué jueces resuelven las disputas sobre el acuerdo con el cliente?",
+      "relevant": [
+        [
+          "contrato_servicios.pdf",
+          4
+        ]
+      ],
+      "contains": "tribunales de Madrid"
+    },
+    {
+      "tenant": "aurora",
+      "category": "paraphrase",
+      "question": "¿Quién autoriza las adquisiciones de mayor importe?",
+      "relevant": [
+        [
+          "procedimiento_compras.pdf",
+          3
+        ]
+      ],
+      "contains": "director financiero"
+    },
+    {
+      "tenant": "aurora",
+      "category": "paraphrase",
+      "question": "¿En cuánto tiempo se abonan las facturas a los suministradores?",
+      "relevant": [
+        [
+          "procedimiento_compras.pdf",
+          2
+        ]
+      ],
+      "contains": "45 días"
+    },
+    {
+      "tenant": "orion",
+      "category": "paraphrase",
+      "question": "¿Cuántas jornadas a la semana se puede trabajar desde casa?",
+      "relevant": [
+        [
+          "codigo_conducta.docx",
+          2
+        ]
+      ],
+      "contains": "3 días"
+    },
+    {
+      "tenant": "orion",
+      "category": "paraphrase",
+      "question": "¿Desde qué importe hay que informar de un obsequio recibido?",
+      "relevant": [
+        [
+          "codigo_conducta.docx",
+          1
+        ]
+      ],
+      "contains": "50 euros"
+    },
+    {
+      "tenant": "aurora",
+      "category": "unanswerable",
+      "question": "¿Cuántos días de permiso por paternidad corresponden?",
+      "relevant": [],
+      "contains": ""
+    },
+    {
+      "tenant": "orion",
+      "category": "cross_tenant",
+      "question": "¿Cada cuánto se renuevan las claves de acceso?",
+      "relevant": [],
+      "contains": ""
+    }
+  ]
+}

@@ -6,6 +6,12 @@ Downloads ``EMBEDDING_MODEL`` (when ``EMBEDDING_PROVIDER=local``) and ``RERANK_M
 ``EMBEDDING_CACHE_DIR``, verifies free disk space before downloading, removes incomplete ``.tmp``/``.part``
 artifacts, loads each model with ``local_files_only=True``, and writes/verifies ``models_manifest.json``
 with SHA-256 checksums of all ONNX artifacts.
+
+``models.lock.json`` (next to this script's parent, ``backend/``) pins each model by the SHA-256 of its
+ONNX files. They are checked on every run, also when the files came from a cache, so a model that
+changed upstream or a cache that was tampered with stops here instead of moving the evaluation gates.
+Exit codes: 0 ok, 1 a model does not load, 2 no cache directory, 3 low disk space, 4 the download
+failed (network or hub: re-run, this is not a quality regression), 5 the files differ from the lock.
 """
 
 import argparse
@@ -16,6 +22,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+LOCK = Path(__file__).resolve().parent.parent / "models.lock.json"
 
 
 def _sha256_file(path: Path) -> str:
@@ -45,10 +53,33 @@ def _build_manifest(cache_path: Path) -> dict[str, dict[str, object]]:
     return entries
 
 
+def _model_dir(cache_path: Path, source: str) -> Path:
+    """Where the Hugging Face hub cache keeps ``source`` (``Qdrant/x`` -> ``models--Qdrant--x``)."""
+    return cache_path / ("models--" + source.replace("/", "--"))
+
+
+def check_lock(cache_path: Path, model: str, lock: dict[str, object]) -> str | None:
+    """None when ``model``'s ONNX files match the lock, else what differs. A model the lock does not
+    list is not checked (the lock is for the models CI and the images use)."""
+    entry = lock.get(model)
+    if not isinstance(entry, dict):
+        return None
+    source = str(entry.get("source", ""))
+    wanted = sorted(str(h) for h in entry.get("onnx_sha256", []))  # type: ignore[union-attr]
+    folder = _model_dir(cache_path, source) if source else cache_path
+    found = sorted(_sha256_file(p) for p in folder.rglob("*.onnx") if p.is_file()) if folder.exists() else []
+    if not wanted:
+        return f"the lock has no hashes for {model}; found {found}"
+    if found != wanted:
+        return f"{model}: ONNX files {found} do not match the lock {wanted}"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--min-free-mb", type=int, default=500, help="minimum free disk space in MB")
     parser.add_argument("--verify-only", action="store_true", help="verify existing manifest and offline load only")
+    parser.add_argument("--lock", type=Path, default=LOCK, help="models pinned by ONNX SHA-256 (default: backend/models.lock.json)")
     args = parser.parse_args()
 
     from app.core import settings
@@ -89,6 +120,7 @@ def main() -> int:
             print("[FAIL] ONNX checksum mismatch against models_manifest.json", file=sys.stderr)
             return 1
 
+    lock = json.loads(args.lock.read_text(encoding="utf-8")).get("models", {}) if args.lock.exists() else {}
     failed = False
     modes = (True,) if args.verify_only else (cfg.embedding_local_files_only, True)
     for kind, model in wanted:
@@ -99,11 +131,23 @@ def main() -> int:
                 else:
                     CrossEncoderReranker(model, cache_dir=cache, local_files_only=offline)
             except (EmbedderUnavailable, RerankerError) as exc:
+                if not offline:
+                    print(f"[FAIL] download of {kind} {model} failed: {exc}. This is a network or model hub "
+                          "problem, not a quality regression: re-run the job.", file=sys.stderr)
+                    return 4
                 print(f"[FAIL] {kind} {model} (offline={offline}): {exc}", file=sys.stderr)
                 failed = True
                 break
         else:
             print(f"[ok] {kind} {model} available offline in {cache}")
+            mismatch = check_lock(cache_path, model, lock)
+            if mismatch:
+                print(f"[FAIL] {mismatch}. If fastembed or the model changed on purpose, update "
+                      f"{args.lock.name} in the same pull request and check the semantic evaluation gates.",
+                      file=sys.stderr)
+                return 5
+            if model in lock:
+                print(f"[ok] {kind} {model} matches {args.lock.name}")
 
     if not failed:
         files = _build_manifest(cache_path)
