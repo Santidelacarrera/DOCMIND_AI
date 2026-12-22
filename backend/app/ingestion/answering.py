@@ -116,11 +116,13 @@ def identifiers(text: str) -> set[str]:
 def _answer_terms(text: str) -> set[str]:
     """Terms that decide whether a sentence answers: content-word stems plus whole reference codes.
 
-    The pieces of a code ("2290" in "QK-2290") are left out, so a code weighs the same however it
-    is spelled: "QK2290" yields no "2290" word, and the code itself already counts once."""
+    A code counts twice, as itself and as its number ("qk2290" and "2290"), so naming it weighs as
+    much as two rare words. Both come from the code's compact form and the word pieces of a code are
+    left out, so every spelling (QK-2290, QK2290, QK 2290) gives the same terms."""
     codes = identifiers(text)
+    numbers = {"".join(re.findall(r"\d", code)) for code in codes}
     words = {t for t in terms(text) if not any(t in code for code in codes)}
-    return words | codes
+    return words | codes | numbers
 
 
 def _best_sentences(
