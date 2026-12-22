@@ -256,6 +256,8 @@ def test_windows_paid_before_a_provider_failure_carry_into_the_retry(client, reg
     # The retry's own calls plus the window the failed attempt already paid for.
     assert run.prompt_tokens == 100 + 50 * provider.calls
     assert run.completion_tokens == 10 + 5 * provider.calls
+    # The completed run carries what the failed attempt paid, so the job no longer does.
+    assert _job(upload["job_id"]).spent_usage is None
 
 
 def test_a_provider_failure_mid_document_records_what_was_paid(client, register, paid, monkeypatch) -> None:

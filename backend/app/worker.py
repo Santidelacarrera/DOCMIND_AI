@@ -679,6 +679,9 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
             job.failure_message = _failure_message("DOCUMENT_DELETED")
             job.completed_at = utcnow()
             return False
+        # What earlier failed attempts paid is now part of this run's tokens and cost (the attempt
+        # started from it): the job owes nothing more, and a later reprocess must not count it again.
+        job.spent_usage = None
         pages = len(computed.pages_text)
         document.page_count = pages
         document.tables_detected = computed.tables_detected
