@@ -170,3 +170,34 @@ def test_the_corpus_validator_catches_mistakes_before_an_evaluation(tmp_path) ->
     assert any("not page 7" in e for e in errors) and any("file not found" in e for e in errors)
     assert any("'contains' does not appear" in w for w in warnings)
     assert _validator().main([str(path)]) == 1
+
+
+def test_the_report_says_whether_the_embedder_is_semantic(report: dict) -> None:
+    lexical = rag.to_markdown(report)
+    assert "lexical hashing, not semantic" in lexical
+    assert "paraphrases with no shared terms are expected to miss" in lexical
+    semantic = rag.to_markdown({**report, "embedder": "local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"})
+    assert "(semantic)" in semantic
+    assert "expected to miss" not in semantic
+    assert "a paraphrase that misses here is a real retrieval failure" in semantic
+
+
+def test_the_local_embedder_uses_the_configured_model_cache(monkeypatch, tmp_path) -> None:
+    from app.core import settings
+    from app.ingestion import embeddings
+
+    seen: dict[str, Any] = {}
+
+    class FakeLocal:
+        def __init__(self, model_name: str, **kwargs: Any) -> None:
+            seen.update(kwargs, model=model_name)
+
+    monkeypatch.setenv("EMBEDDING_CACHE_DIR", str(tmp_path))
+    settings.cache_clear()
+    monkeypatch.setattr(embeddings, "LocalEmbedder", FakeLocal)
+    try:
+        rag._embedder("local", "some/model")
+    finally:
+        settings.cache_clear()
+    assert seen["model"] == "some/model"
+    assert seen["cache_dir"] == str(tmp_path)

@@ -16,6 +16,7 @@ Qué se prueba, cómo ejecutarlo y qué no se omite en CI. Resultados de referen
 | Cola real | `pytest tests/test_celery_redis.py` | Celery + Redis reales; requiere `redis-server` |
 | Calidad de extracción | `python -m app.evaluation --min-f1 0.89` | P/R/F1 por campo (incluye documentos chilenos), CER del OCR, atribución de errores |
 | Calidad RAG | `python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0` | Recall@k, MRR, NDCG, exactitud de citas, fidelidad, abstención y 0 fugas cross-tenant |
+| Calidad RAG semántica | `EMBEDDING_CACHE_DIR=… python -m app.evaluation.rag --embedder local --min-recall-at-5 1.0 --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0` (y con `--corpus extended --retrieval hybrid`) | El embedder de producción (`EMBEDDING_MODEL`) sobre las mismas preguntas, paráfrasis incluidas; en CI el modelo se descarga una vez con `scripts/fetch_models.py` y queda en caché |
 | Demo | `python -m app.ingestion.demo` | 10/10 citas correctas, sin red |
 | Frontend (`frontend/`) | `npm run lint` · `npm run typecheck` · `npm run build` · `npm audit --omit=dev` | ESLint 9, TypeScript estricto, 22 rutas App Router |
 | Navegador (`frontend/`) | `npm run test:e2e` con el stack levantado | Flujos E2E en `es-CL` y viewport móvil `375px` |
