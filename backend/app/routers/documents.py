@@ -917,18 +917,22 @@ def _review_state(run: ExtractionRun, fields: list[ExtractionField]) -> dict[str
     }
 
 
-def _field_trust(f: ExtractionField, flagged: set[str]) -> str:
+def _field_trust(f: ExtractionField, flagged: set[str], source: str | None = None) -> str:
     """What a consumer may assume about a value, strongest first.
 
-    ``human_reviewed``      a person confirmed or corrected it;
-    ``automatic_evidenced`` extracted by the model, found in the document, no open issue;
-    ``automatic_unverified`` extracted by the model without that support (not located in the
-                             text, flagged by validation, or from a run predating provenance).
+    ``human_reviewed``          a person confirmed or corrected it;
+    ``automatic_evidenced``     extracted by the model, found in the document's own text (embedded
+                                text or DOCX), no open issue;
+    ``automatic_evidenced_ocr`` the same, but the text it was found in came from OCR: the value
+                                matches what the OCR read, which does not prove the scan was read
+                                right (an OCR misreading copied by the model matches too);
+    ``automatic_unverified``    extracted by the model without that support (not located in the
+                                text, flagged by validation, or from a run predating provenance).
     """
     if f.manually_verified:
         return "human_reviewed"
     if f.evidence_status in ("exact", "normalized") and f.name not in flagged:
-        return "automatic_evidenced"
+        return "automatic_evidenced_ocr" if source == "ocr" else "automatic_evidenced"
     return "automatic_unverified"
 
 
@@ -990,7 +994,7 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
                 "needs_review": f.name in flagged and not f.manually_verified,
                 "correction_reason": f.correction_reason,
                 "corrected_at": f.corrected_at,
-                "trust": _field_trust(f, flagged),
+                "trust": _field_trust(f, flagged, _evidence_source(f.page_number, ocr_pages, text_source)),
                 "evidence": {
                     "status": f.evidence_status or "unavailable",
                     "document_id": str(document.id),
