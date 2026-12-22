@@ -72,19 +72,6 @@ jobs:
         # Remove this ignore as soon as pillow 13.1.0 is out and the locks move to it. The weekly
         # security-audit.yml keeps reporting it on purpose, as the reminder.
         run: pip-audit --skip-editable --ignore-vuln CVE-2026-137940 --ignore-vuln GHSA-rr9w-vmjp-9cg9
-      - name: TEMP ImageMath usage (removed before review)
-        run: |
-          SP=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
-          echo "site-packages: $SP"
-          for pat in ImageMath lambda_eval unsafe_eval; do
-            echo "== $pat in backend/app"; grep -rn "$pat" app || echo "none"
-            echo "== $pat in site-packages (outside PIL itself)"; grep -rln --include=*.py "$pat" "$SP" | grep -v "/PIL/" || echo "none"
-            for pkg in pdf2image pytesseract fastembed; do
-              d=$(python -c "import importlib.util,os;s=importlib.util.find_spec('$pkg');print(os.path.dirname(s.origin) if s else '')")
-              echo "-- $pkg ($d):"; [ -n "$d" ] && (grep -rn "$pat" "$d" || echo "none") || echo "not installed"
-            done
-          done
-          echo "== PIL files that define or use it"; grep -rln "ImageMath" "$SP/PIL" | sed "s|$SP/||"
 
   backend-postgres:
     # Same suite on PostgreSQL: real row locks and constraint behaviour that SQLite cannot show.
