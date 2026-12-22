@@ -11,6 +11,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import CursorResult, and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app import calibration as calibration_mod
 from app import intelligence, rls
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
@@ -348,6 +349,10 @@ class _Computed:
 REPAIRABLE_RULES = ("schema", "cl_rut")
 
 
+def _calibrated(calibration: "calibration_mod.Calibration | None", value: float | None) -> float | None:
+    return calibration.apply(value) if calibration is not None else value
+
+
 def merge_repair(
     json_schema: dict[str, Any] | None,
     fields: dict[str, Any],
@@ -563,9 +568,15 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     _set_status(claim.job_id, JobStatus.validating)
     log.start("validation")
     fields = result["fields"]
+    # Calibrated when a map fitted for this provider is configured (app.calibration); the review
+    # thresholds below then compare against observed accuracy, not the model's own number.
+    calibration = calibration_mod.active(settings().llm_provider)
     confidence_by_field: dict[str, float | None] = {
-        str(name): clamp_confidence(value) for name, value in (result.get("confidence") or {}).items()
+        str(name): _calibrated(calibration, clamp_confidence(value))
+        for name, value in (result.get("confidence") or {}).items()
     }
+    if calibration is not None:
+        result["confidence_calibration"] = {"provider": calibration.provider, "n": calibration.n}
     known = {name: score for name, score in confidence_by_field.items() if score is not None}
     issues = validate_fields(json_schema, fields, known)
     repairable = [i for i in issues if i["rule"] in ("schema", "cl_rut")]
@@ -599,7 +610,8 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
             add_usage(usage, repaired.pop("usage", None))
         if isinstance(repaired, dict) and not check_envelope(repaired):
             r_conf: dict[str, float | None] = {
-                str(name): clamp_confidence(value) for name, value in (repaired.get("confidence") or {}).items()
+                str(name): _calibrated(calibration, clamp_confidence(value))
+                for name, value in (repaired.get("confidence") or {}).items()
             }
             fields, confidence_by_field, issues, accepted = merge_repair(
                 json_schema, fields, confidence_by_field, issues, repaired["fields"], r_conf

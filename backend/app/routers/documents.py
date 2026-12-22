@@ -957,7 +957,11 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
         "requires_review": run.requires_review,
         "validation_issues": run.validation_issues,
         "review": _review_state(run, fields),
-        "method": {"kind": "llm", "text_source": text_source, "confidence_calibrated": False},
+        "method": {
+            "kind": "llm",
+            "text_source": text_source,
+            "confidence_calibrated": bool((run.result or {}).get("confidence_calibration")),
+        },
         "model": {
             "provider": run.provider,
             "name": run.model,

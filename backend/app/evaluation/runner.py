@@ -302,6 +302,7 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
                     "unless the provider reports usage.",
         },
         "_results": results,  # raw rows for the review pass; removed before writing
+        "_observations": observations,  # for fitting a confidence calibration; removed before writing
     }
 
 

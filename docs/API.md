@@ -129,9 +129,9 @@ Cada campo de `GET /api/v1/documents/{id}/extraction` incluye:
 
 * `trust`: `human_reviewed` (una persona lo confirmó o corrigió), `automatic_evidenced` (el valor aparece en el texto extraído y no tiene incidencias abiertas) o `automatic_unverified` (no se localizó, tiene incidencias, o es de una ejecución anterior a esta función).
 * `evidence`: `status` (`exact`, `normalized`, `not_found`, `not_applicable`, `unavailable`), `document_id`, `page` y `snippet` (fragmento literal del texto extraído).
-* `confidence`: autoinformada por el modelo y **no calibrada**; es una pista para ordenar, no una probabilidad.
+* `confidence`: autoinformada por el modelo y **no calibrada** salvo que el servidor tenga configurado `CONFIDENCE_CALIBRATION_FILE` con un mapa ajustado para ese proveedor (ver `docs/EVALUATION.md`, «Calibrar la confianza»); sin calibrar es una pista para ordenar, no una probabilidad.
 
-La respuesta incluye además `method`: `kind`, `text_source` (`embedded_text`, `ocr` o `docx`) y `confidence_calibrated: false`.
+La respuesta incluye además `method`: `kind`, `text_source` (`embedded_text`, `ocr` o `docx`) y `confidence_calibrated` (`true` solo si esa ejecución usó un mapa de calibración; `result.confidence` conserva siempre lo que informó el modelo).
 
 Limitación: `normalized` significa que el número o la fecha aparece en el documento, no que sea el campo correcto. Un importe puede coincidir con otra línea del mismo documento.
 
