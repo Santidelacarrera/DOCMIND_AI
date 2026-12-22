@@ -32,6 +32,8 @@ describe("formatDateTimeCL on a date without a time", () => {
     // It used to show "22-12-2026, 00:00": a midnight nobody wrote (QA note on #150).
     assert.equal(formatDateTimeCL("2026-12-22"), formatDateCL("2026-12-22"));
     assert.equal(formatDateTimeCL("2026-12-22"), "22-12-2026");
+    assert.equal(formatDateTimeCL("2026-13-45"), "—"); // an impossible day stays invalid
+    assert.equal(formatDateTimeCL("2026-02-30"), "—");
   });
 });
 

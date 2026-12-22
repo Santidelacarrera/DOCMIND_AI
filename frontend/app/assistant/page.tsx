@@ -5,7 +5,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { IconMic, IconPaperclip, IconVolume } from "../../components/Icons";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
-import { API_URL, api, csrfHeaders } from "../../lib/api";
+import { api, apiUrl, csrfHeaders } from "../../lib/api";
 import { formatDateTimeCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 
@@ -319,7 +319,7 @@ export default function AssistantPage() {
       if (projectScope) payload.project_id = projectScope;
       if (selectedDocIds.length > 0) payload.document_ids = selectedDocIds;
 
-      const res = await fetch(`${API_URL}/api/v1/assistant/chat/stream?organization_id=${orgId}`, {
+      const res = await fetch(apiUrl(`/api/v1/assistant/chat/stream?organization_id=${encodeURIComponent(orgId)}`), {
         method: "POST",
         credentials: "include",
         headers: {

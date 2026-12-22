@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import { AlertBanner } from "../../components/ui";
-import { API_URL, api } from "../../lib/api";
+import { api, apiUrl } from "../../lib/api";
 import { setStoredOrgId } from "../../lib/workspace";
 
 function LoginForm() {
@@ -133,7 +133,7 @@ function LoginForm() {
 
         {oidcEnabled && (
           <a
-            href={`${API_URL}/api/v1/auth/sso/oidc/start`}
+            href={apiUrl("/api/v1/auth/sso/oidc/start")}
             className="btn btn-secondary"
             style={{ width: "100%", textAlign: "center" }}
           >

@@ -24,7 +24,7 @@ Serve the web app and API from the same registrable domain (for example `app.exa
 
 When the web app and the API are on different sites, the front end cannot read the API's `csrf_token` cookie. It then keeps the token that `login`, `register` and `/auth/me` return in `sessionStorage` (`frontend/lib/api.ts`), and drops it on logout. The token is not a credential on its own: the session lives in the HttpOnly cookie, and the token only proves that a request comes from the app's own pages. Script running in the page could read it, so the Content-Security-Policy in `frontend/next.config.mjs` is what keeps that out: scripts only from the app's own origin, `connect-src` limited to the app and the API, no plugins, and no framing by other sites. Next.js still needs `'unsafe-inline'` for its bootstrap scripts until a nonce pipeline is added.
 
-`api()` only sends requests to a path on the configured API host. An absolute URL, a `//host` or an `@host` path is refused before anything is sent, so neither the cookie nor the token can be pointed at another server (`frontend/tests/unit/api.test.ts`).
+`api()` only sends requests to a path on the configured API host. An absolute URL, a `//host` or an `@host` path is refused before anything is sent, so neither the cookie nor the token can be pointed at another server (`frontend/tests/unit/api.test.ts`). The URLs the app builds outside `api()` (the SSO link, the assistant's streaming request, document downloads and exports) go through the same `apiUrl()` check.
 
 ## Rate limiting
 
