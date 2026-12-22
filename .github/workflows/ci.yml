@@ -64,8 +64,10 @@ jobs:
           --output-dir eval_reports/generative --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0
       # The hashing embedder above matches words, so paraphrased questions miss by design. These steps
       # measure the embedder that staging and production use (EMBEDDING_MODEL, fastembed ONNX) on the
-      # same questions. The model files are cached between runs; on a miss they are downloaded once and
-      # checked by scripts/fetch_models.py, and the evaluation itself then loads them offline.
+      # same questions. The model files are cached between runs; on a miss they are downloaded once.
+      # scripts/fetch_models.py checks them against backend/models.lock.json on every run, cached or not,
+      # and the evaluation itself then loads them offline. With every gate at 1.0, a Dependabot update of
+      # fastembed or a new model fails here on purpose: update the lock and review the reports in that PR.
       # First measurement (Dec 22): base corpus 28 questions, extended 12; recall@5, citations and
       # abstention all 1.0 on both (hashing: base citations 0.85, its 3 misses are paraphrases), so
       # every gate here is 1.0: any paraphrase or citation this model loses is a regression.
@@ -73,14 +75,21 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.cache/docmind-models
-          key: models-paraphrase-multilingual-MiniLM-L12-v2-${{ hashFiles('backend/requirements-lock.txt') }}
+          key: models-paraphrase-multilingual-MiniLM-L12-v2-${{ hashFiles('backend/models.lock.json', 'backend/requirements-lock.txt', 'backend/requirements-dev-lock.txt') }}
       - name: Fetch the semantic embedding model
         env:
           EMBEDDING_PROVIDER: local
           EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
           EMBEDDING_LOCAL_FILES_ONLY: "false"
-        run: python scripts/fetch_models.py
-      - name: RAG quality gate, semantic embedder (paraphrases)
+        # Exit 4 is a failed download (network or hub), retried twice; exit 5 means the files differ from
+        # models.lock.json or the model is not in it, which a retry cannot fix. Both stop here, before any quality gate runs.
+        run: |
+          for attempt in 1 2 3; do
+            code=0; python scripts/fetch_models.py --require-lock || code=$?
+            if [ "$code" -ne 4 ] || [ "$attempt" -eq 3 ]; then exit "$code"; fi
+            echo "::warning::model download failed (attempt $attempt), retrying"; sleep $((attempt * 15))
+          done
+      - name: RAG quality gate, semantic embedder, base corpus
         env:
           EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
         run: >-
@@ -93,6 +102,17 @@ jobs:
           python -m app.evaluation.rag --embedder local --corpus extended --retrieval hybrid
           --output-dir eval_reports/semantic-extended
           --min-recall-at-5 1.0 --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0
+      # First measurement (Dec 22): retrieval finds every answer (recall@3 1.0) and nothing is answered
+      # that should abstain, but the answer step abstains on 4 of 8 paraphrases and quotes the wrong
+      # sentence on 1 (citations 3/8, wrong_citations 1). The floors are that measurement, to tighten as
+      # it improves; wrong_citations should reach 0 (docs/RAG_EVALUATION_REPORT.md, section 2.3).
+      - name: RAG quality gate, semantic embedder, paraphrases
+        env:
+          EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
+        run: >-
+          python -m app.evaluation.rag --embedder local --corpus paraphrases --retrieval hybrid
+          --output-dir eval_reports/semantic-paraphrases
+          --min-recall-at-5 1.0 --min-citation-accuracy 0.375 --min-abstention-accuracy 1.0 --max-wrong-citations 1
       - name: Keep the evaluation report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

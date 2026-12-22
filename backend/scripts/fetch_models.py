@@ -6,6 +6,13 @@ Downloads ``EMBEDDING_MODEL`` (when ``EMBEDDING_PROVIDER=local``) and ``RERANK_M
 ``EMBEDDING_CACHE_DIR``, verifies free disk space before downloading, removes incomplete ``.tmp``/``.part``
 artifacts, loads each model with ``local_files_only=True``, and writes/verifies ``models_manifest.json``
 with SHA-256 checksums of all ONNX artifacts.
+
+``models.lock.json`` (next to this script's parent, ``backend/``) pins each model by the SHA-256 of all
+its files (weights, tokenizer, configuration). They are checked on every run, also when the files came from a cache, so a model that
+changed upstream or a cache that was tampered with stops here instead of moving the evaluation gates.
+Exit codes: 0 ok, 1 a model does not load, 2 no cache directory, 3 low disk space, 4 the download
+failed (network or hub: re-run, this is not a quality regression), 5 the files differ from the lock
+(or, with ``--require-lock``, a model is not in it). Without it, an unlisted model only gets a warning.
 """
 
 import argparse
@@ -16,6 +23,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+LOCK = Path(__file__).resolve().parent.parent / "models.lock.json"
 
 
 def _sha256_file(path: Path) -> str:
@@ -45,10 +54,48 @@ def _build_manifest(cache_path: Path) -> dict[str, dict[str, object]]:
     return entries
 
 
+def _model_dir(cache_path: Path, source: str) -> Path:
+    """Where the Hugging Face hub cache keeps ``source`` (``Qdrant/x`` -> ``models--Qdrant--x``)."""
+    return cache_path / ("models--" + source.replace("/", "--"))
+
+
+def _model_files(cache_path: Path, source: str) -> dict[str, str]:
+    """SHA-256 of every file of ``source`` in the hub cache, by its name in the snapshot
+    (``model_optimized.onnx``, ``tokenizer.json``, ``config.json``...). The tokenizer and the config
+    change the vectors as much as the weights do, so all of them are pinned."""
+    snapshots = _model_dir(cache_path, source) / "snapshots"
+    files: dict[str, str] = {}
+    if snapshots.is_dir():
+        for path in sorted(snapshots.rglob("*")):
+            if path.is_file():  # the hub links snapshot files to blobs: is_file follows the link
+                rel = path.relative_to(snapshots).as_posix().split("/", 1)[-1]  # drop the revision folder
+                files[rel] = _sha256_file(path)
+    return files
+
+
+def check_lock(cache_path: Path, model: str, lock: dict[str, object], *, require: bool = False) -> str | None:
+    """None when ``model``'s files match the lock, else what differs. A model the lock does not list
+    fails with ``require`` (CI) and is otherwise reported by the caller as unchecked."""
+    entry = lock.get(model)
+    if not isinstance(entry, dict):
+        return f"{model} is not in the lock" if require else None
+    source = str(entry.get("source", ""))
+    wanted = {str(k): str(v) for k, v in dict(entry.get("files_sha256") or {}).items()}
+    found = _model_files(cache_path, source) if source else {}
+    if not wanted:
+        return f"the lock has no hashes for {model}; found {json.dumps(found, sort_keys=True)}"
+    if found != wanted:
+        changed = sorted(set(found) ^ set(wanted) | {k for k in found.keys() & wanted.keys() if found[k] != wanted[k]})
+        return f"{model}: files {changed} differ from the lock; found {json.dumps(found, sort_keys=True)}"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--min-free-mb", type=int, default=500, help="minimum free disk space in MB")
     parser.add_argument("--verify-only", action="store_true", help="verify existing manifest and offline load only")
+    parser.add_argument("--lock", type=Path, default=LOCK, help="models pinned by file SHA-256 (default: backend/models.lock.json)")
+    parser.add_argument("--require-lock", action="store_true", help="fail when a model is not in the lock (CI)")
     args = parser.parse_args()
 
     from app.core import settings
@@ -89,6 +136,7 @@ def main() -> int:
             print("[FAIL] ONNX checksum mismatch against models_manifest.json", file=sys.stderr)
             return 1
 
+    lock = json.loads(args.lock.read_text(encoding="utf-8")).get("models", {}) if args.lock.exists() else {}
     failed = False
     modes = (True,) if args.verify_only else (cfg.embedding_local_files_only, True)
     for kind, model in wanted:
@@ -99,11 +147,25 @@ def main() -> int:
                 else:
                     CrossEncoderReranker(model, cache_dir=cache, local_files_only=offline)
             except (EmbedderUnavailable, RerankerError) as exc:
+                if not offline:
+                    print(f"[FAIL] download of {kind} {model} failed: {exc}. This is a network or model hub "
+                          "problem, not a quality regression: re-run the job.", file=sys.stderr)
+                    return 4
                 print(f"[FAIL] {kind} {model} (offline={offline}): {exc}", file=sys.stderr)
                 failed = True
                 break
         else:
             print(f"[ok] {kind} {model} available offline in {cache}")
+            mismatch = check_lock(cache_path, model, lock, require=args.require_lock)
+            if mismatch:
+                print(f"[FAIL] {mismatch}. If fastembed or the model changed on purpose, update "
+                      f"{args.lock.name} in the same pull request and check the semantic evaluation gates.",
+                      file=sys.stderr)
+                return 5
+            if model in lock:
+                print(f"[ok] {kind} {model} matches {args.lock.name}")
+            else:
+                print(f"[warn] {kind} {model} is not in {args.lock.name}: its files are not pinned", file=sys.stderr)
 
     if not failed:
         files = _build_manifest(cache_path)

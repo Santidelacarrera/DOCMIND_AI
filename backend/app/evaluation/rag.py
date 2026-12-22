@@ -20,6 +20,7 @@ Answers
 
 Abstention and isolation
   * ``abstention_accuracy`` -- unanswerable and cross-tenant questions that abstained
+  * ``wrong_citations``     -- answerable questions answered with a first citation that does not hold the answer
   * ``cross_tenant_leaks``  -- retrieved chunks or citations from another tenant (must be 0)
 
 The embedder is :class:`~app.ingestion.embeddings.HashingEmbedder`: deterministic, offline and
@@ -52,6 +53,9 @@ KS = (1, 3, 5)
 # contradiction (answerable, and the conflict must be reported) and injection (answerable, the malicious
 # document must never be cited) questions.
 EXTENDED = Path(__file__).resolve().parents[2] / "eval_corpus" / "rag_questions_extended.json"
+# Paraphrases with few or no words in common with their answer, some of which must abstain. Only a
+# semantic embedder is expected to pass it; CI runs it with the production model (EMBEDDING_MODEL).
+PARAPHRASES = Path(__file__).resolve().parents[2] / "eval_corpus" / "rag_questions_paraphrases.json"
 ANSWERABLE = {"factual", "paraphrase", "identifier", "table", "long_document", "contradiction", "injection"}
 MUST_ABSTAIN = {"unanswerable", "cross_tenant"}
 
@@ -78,7 +82,18 @@ class QuestionResult:
 
 
 def load(path: Path = CORPUS) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    """A corpus file. One with ``documents_from`` asks its own questions about another corpus's
+    tenants and documents (the paraphrase set reuses the base documents)."""
+    corpus: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    source = corpus.get("documents_from")
+    if source:
+        # A bare file name next to this corpus: never another directory or a path climbing out of it.
+        name = str(source)
+        if Path(name).name != name or "\\" in name or name in ("", ".", ".."):
+            raise ValueError(f"documents_from must be a file name in the same folder, not {name!r}")
+        shared = json.loads((path.parent / name).read_text(encoding="utf-8"))
+        corpus = {**corpus, "tenants": shared["tenants"], "documents": shared["documents"]}
+    return corpus
 
 
 def tenant_ids(corpus: dict[str, Any]) -> dict[str, str]:
@@ -203,6 +218,11 @@ def score(results: list[QuestionResult], ks: tuple[int, ...] = KS) -> dict[str, 
     ])
     metrics["faithfulness"] = _mean([float(r.faithful) for r in answered])
     metrics["false_abstention_rate"] = _mean([float(r.abstained) for r in answerable])
+    # Answered, but the first citation is not where the answer is: worse than abstaining, so it is
+    # counted on its own instead of being folded into citation_accuracy with the abstentions.
+    metrics["wrong_citations"] = sum(
+        1 for r in answered if not (r.citations and r.citations[0] in r.relevant)
+    )
     metrics["abstention_accuracy"] = _mean([float(r.abstained) for r in refusals])
     metrics["cross_tenant_leaks"] = sum(r.leaks for r in results)
     contradictions = [r for r in results if r.expect_conflict]
@@ -250,6 +270,7 @@ def run(
             r.notes.append("answered_without_evidence" if all(d in own for d, _ in r.citations) else "LEAK")
     report = score(results)
     report["embedder"] = pipeline.embedder.name
+    report["embedder_semantic"] = bool(getattr(pipeline.embedder, "semantic", False))
     report["min_coverage"] = min_coverage
     report["retrieval"] = mode
     report["answer_mode"] = answer_mode
@@ -278,15 +299,18 @@ def run(
     return report
 
 
-def _embedder_kind(name: str) -> str:
-    return "lexical hashing, not semantic" if name.startswith("hashing") else "semantic"
+def _is_semantic(report: dict[str, Any]) -> bool:
+    """What the embedder declared (``semantic``); older reports without it are read from the name."""
+    if "embedder_semantic" in report:
+        return bool(report["embedder_semantic"])
+    return not str(report["embedder"]).startswith("hashing")
 
 
 def to_markdown(report: dict[str, Any]) -> str:
     m = report["metrics"]
     lines = [
         "# RAG evaluation report", "",
-        (f"Embedder `{report['embedder']}` ({_embedder_kind(report['embedder'])}), retrieval={report.get('retrieval', 'dense')}, top_k={report['top_k']}, min_coverage={report['min_coverage']}, "
+        (f"Embedder `{report['embedder']}` ({'semantic' if _is_semantic(report) else 'lexical, not semantic'}), retrieval={report.get('retrieval', 'dense')}, top_k={report['top_k']}, min_coverage={report['min_coverage']}, "
         f"{report['corpus']['documents']} documents, {report['questions']} questions "
         f"({report['answerable']} answerable, {report['must_abstain']} that must abstain). "
         f"Answers: {report.get('answer_mode', 'extractive')}"
@@ -314,7 +338,7 @@ def to_markdown(report: dict[str, Any]) -> str:
             f"* **{r['tenant']} / {r['category']}** — {r['question']} -> {', '.join(r['notes'])}; "
             f"expected {', '.join(r['expected']) or 'abstention'}, cited {', '.join(r['citations']) or '—'}"
         )
-    lexical = str(report["embedder"]).startswith("hashing")
+    lexical = not _is_semantic(report)
     lines += ["", "## Reading these numbers", "",
               ("* The hashing embedder matches words, not meaning: paraphrases with no shared terms are expected to miss. "
               "That is a limitation of the offline default, measured here on purpose." if lexical else
@@ -367,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="retrieval mode (default: RETRIEVAL_MODE, ADR-005)")
     parser.add_argument("--corpus", default="base",
                         help="base: rag_questions.json; extended: identifiers, tables, contradictions, injection "
-                             "(ADR-005); or the path of a corpus JSON (real documents: docs/REAL_DOCUMENT_EVALUATION.md)")
+                             "(ADR-005); paraphrases: the base documents asked in other words; or the path of a corpus JSON (real documents: docs/REAL_DOCUMENT_EVALUATION.md)")
     parser.add_argument("--answer-mode", choices=["extractive", "generative"], default="extractive",
                         help="generative uses the offline extractive generator: it measures verification, not a model")
     parser.add_argument("--generator", choices=["offline", "vertex", "gemini", "openai"], default="offline",
@@ -379,10 +403,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-recall-at-5", type=float, default=None, help="fail (exit 1) below this recall@5")
     parser.add_argument("--min-citation-accuracy", type=float, default=None)
     parser.add_argument("--min-abstention-accuracy", type=float, default=None)
+    parser.add_argument("--max-wrong-citations", type=int, default=None,
+                        help="fail (exit 1) above this many answers citing a page that does not hold the answer")
     args = parser.parse_args(argv)
     report = run(_embedder(args.embedder, args.model), min_coverage=args.min_coverage,
                  min_similarity=args.min_similarity, mode=args.retrieval, answer_mode=args.answer_mode,
-                 corpus_path={"base": CORPUS, "extended": EXTENDED}.get(args.corpus) or Path(args.corpus),
+                 corpus_path={"base": CORPUS, "extended": EXTENDED, "paraphrases": PARAPHRASES}.get(args.corpus) or Path(args.corpus),
                  reranker=_reranker(args.rerank_model),
                  generator=_generator(args.generator) if args.answer_mode == "generative" else None)
     text = to_markdown(report)
@@ -399,6 +425,8 @@ def main(argv: list[str] | None = None) -> int:
             ("abstention_accuracy", m["abstention_accuracy"], args.min_abstention_accuracy),
         ) if floor is not None and value < floor
     ]
+    if args.max_wrong_citations is not None and m["wrong_citations"] > args.max_wrong_citations:
+        failed.append("wrong_citations")
     if m["cross_tenant_leaks"]:
         failed.append("cross_tenant_leaks")
     if m.get("injection_documents_used"):

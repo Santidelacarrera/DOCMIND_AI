@@ -5,6 +5,7 @@ see docs/evaluation/rag-report.md) minus no slack on the safety metrics: zero cr
 every unanswerable or foreign question abstains, every quoted excerpt is in the chunk it cites.
 """
 
+import json
 import uuid
 from typing import Any
 
@@ -173,11 +174,16 @@ def test_the_corpus_validator_catches_mistakes_before_an_evaluation(tmp_path) ->
 
 
 def test_the_report_says_whether_the_embedder_is_semantic(report: dict) -> None:
+    assert report["embedder_semantic"] is False  # what HashingEmbedder declares, not read from its name
     lexical = rag.to_markdown(report)
-    assert "lexical hashing, not semantic" in lexical
+    assert "lexical, not semantic" in lexical
     assert "paraphrases with no shared terms are expected to miss" in lexical
-    semantic = rag.to_markdown({**report, "embedder": "local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"})
+    semantic = rag.to_markdown({**report, "embedder": "local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                                "embedder_semantic": True})
     assert "(semantic)" in semantic
+    # A report written before the flag existed is still read from the embedder's name.
+    older = {k: v for k, v in report.items() if k != "embedder_semantic"}
+    assert "lexical, not semantic" in rag.to_markdown(older)
     assert "expected to miss" not in semantic
     assert "a paraphrase that misses here is a real retrieval failure" in semantic
 
@@ -201,3 +207,34 @@ def test_the_local_embedder_uses_the_configured_model_cache(monkeypatch, tmp_pat
         settings.cache_clear()
     assert seen["model"] == "some/model"
     assert seen["cache_dir"] == str(tmp_path)
+
+
+def test_the_paraphrase_corpus_asks_about_the_base_documents() -> None:
+    corpus = rag.load(rag.PARAPHRASES)
+    base = rag.load()
+    assert corpus["documents"] == base["documents"] and corpus["tenants"] == base["tenants"]
+    pages = {(d["tenant"], d["file"]): d["pages"] for d in corpus["documents"]}
+    asked = {q["question"] for q in base["questions"]}
+    categories = {q["category"] for q in corpus["questions"]}
+    assert "paraphrase" in categories and categories & rag.MUST_ABSTAIN
+    for q in corpus["questions"]:
+        assert q["question"] not in asked  # new wordings, not the base questions again
+        if q["category"] in rag.ANSWERABLE:
+            assert any(q["contains"] in " ".join(pages[(q["tenant"], doc)][page - 1]) for doc, page in q["relevant"])
+        else:
+            assert q["relevant"] == []
+
+
+@pytest.mark.parametrize("source", ["../rag_questions.json", "sub/rag_questions.json", "/etc/passwd", "..", "a\\b.json"])
+def test_documents_from_is_only_a_file_name_next_to_the_corpus(tmp_path, source: str) -> None:
+    path = tmp_path / "corpus.json"
+    path.write_text(json.dumps({"documents_from": source, "questions": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="documents_from must be a file name"):
+        rag.load(path)
+
+
+def test_a_wrong_citation_is_counted_apart_from_abstentions(report: dict) -> None:
+    m = report["metrics"]
+    assert "wrong_citations" in m
+    wrong = [r for r in report["results"] if r["notes"] == ["wrong_sentence"]]
+    assert m["wrong_citations"] == len(wrong)
