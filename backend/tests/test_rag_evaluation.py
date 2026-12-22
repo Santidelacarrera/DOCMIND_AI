@@ -5,6 +5,7 @@ see docs/evaluation/rag-report.md) minus no slack on the safety metrics: zero cr
 every unanswerable or foreign question abstains, every quoted excerpt is in the chunk it cites.
 """
 
+import json
 import uuid
 from typing import Any
 
@@ -222,3 +223,18 @@ def test_the_paraphrase_corpus_asks_about_the_base_documents() -> None:
             assert any(q["contains"] in " ".join(pages[(q["tenant"], doc)][page - 1]) for doc, page in q["relevant"])
         else:
             assert q["relevant"] == []
+
+
+@pytest.mark.parametrize("source", ["../rag_questions.json", "sub/rag_questions.json", "/etc/passwd", "..", "a\\b.json"])
+def test_documents_from_is_only_a_file_name_next_to_the_corpus(tmp_path, source: str) -> None:
+    path = tmp_path / "corpus.json"
+    path.write_text(json.dumps({"documents_from": source, "questions": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="documents_from must be a file name"):
+        rag.load(path)
+
+
+def test_a_wrong_citation_is_counted_apart_from_abstentions(report: dict) -> None:
+    m = report["metrics"]
+    assert "wrong_citations" in m
+    wrong = [r for r in report["results"] if r["notes"] == ["wrong_sentence"]]
+    assert m["wrong_citations"] == len(wrong)

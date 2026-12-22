@@ -1,12 +1,12 @@
 {
-  "note": "Local ONNX models pinned by the SHA-256 of their files (scripts/fetch_models.py checks them on every run, cache included). Update only together with fastembed or EMBEDDING_MODEL, and re-check the semantic evaluation gates in the same pull request.",
+  "note": "Local models pinned by the SHA-256 of every file of their hub snapshot (weights, tokenizer, configuration); scripts/fetch_models.py checks them on every run, cache included, and CI fails on a model missing here. Update only together with fastembed, EMBEDDING_MODEL or RERANK_MODEL, and re-check the semantic evaluation gates in the same pull request.",
   "models": {
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {
       "source": "Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q",
       "fastembed": "0.10.0",
-      "onnx_sha256": [
-        "634d0f66c29dc934c8fa72b8a4fe91dd4d420a22f1d82a241058d4316e659a99"
-      ]
+      "files_sha256": {
+        "model_optimized.onnx": "634d0f66c29dc934c8fa72b8a4fe91dd4d420a22f1d82a241058d4316e659a99"
+      }
     }
   }
 }

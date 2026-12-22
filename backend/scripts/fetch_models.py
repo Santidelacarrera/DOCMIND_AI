@@ -7,11 +7,12 @@ Downloads ``EMBEDDING_MODEL`` (when ``EMBEDDING_PROVIDER=local``) and ``RERANK_M
 artifacts, loads each model with ``local_files_only=True``, and writes/verifies ``models_manifest.json``
 with SHA-256 checksums of all ONNX artifacts.
 
-``models.lock.json`` (next to this script's parent, ``backend/``) pins each model by the SHA-256 of its
-ONNX files. They are checked on every run, also when the files came from a cache, so a model that
+``models.lock.json`` (next to this script's parent, ``backend/``) pins each model by the SHA-256 of all
+its files (weights, tokenizer, configuration). They are checked on every run, also when the files came from a cache, so a model that
 changed upstream or a cache that was tampered with stops here instead of moving the evaluation gates.
 Exit codes: 0 ok, 1 a model does not load, 2 no cache directory, 3 low disk space, 4 the download
-failed (network or hub: re-run, this is not a quality regression), 5 the files differ from the lock.
+failed (network or hub: re-run, this is not a quality regression), 5 the files differ from the lock
+(or, with ``--require-lock``, a model is not in it). Without it, an unlisted model only gets a warning.
 """
 
 import argparse
@@ -58,20 +59,34 @@ def _model_dir(cache_path: Path, source: str) -> Path:
     return cache_path / ("models--" + source.replace("/", "--"))
 
 
-def check_lock(cache_path: Path, model: str, lock: dict[str, object]) -> str | None:
-    """None when ``model``'s ONNX files match the lock, else what differs. A model the lock does not
-    list is not checked (the lock is for the models CI and the images use)."""
+def _model_files(cache_path: Path, source: str) -> dict[str, str]:
+    """SHA-256 of every file of ``source`` in the hub cache, by its name in the snapshot
+    (``model_optimized.onnx``, ``tokenizer.json``, ``config.json``...). The tokenizer and the config
+    change the vectors as much as the weights do, so all of them are pinned."""
+    snapshots = _model_dir(cache_path, source) / "snapshots"
+    files: dict[str, str] = {}
+    if snapshots.is_dir():
+        for path in sorted(snapshots.rglob("*")):
+            if path.is_file():  # the hub links snapshot files to blobs: is_file follows the link
+                rel = path.relative_to(snapshots).as_posix().split("/", 1)[-1]  # drop the revision folder
+                files[rel] = _sha256_file(path)
+    return files
+
+
+def check_lock(cache_path: Path, model: str, lock: dict[str, object], *, require: bool = False) -> str | None:
+    """None when ``model``'s files match the lock, else what differs. A model the lock does not list
+    fails with ``require`` (CI) and is otherwise reported by the caller as unchecked."""
     entry = lock.get(model)
     if not isinstance(entry, dict):
-        return None
+        return f"{model} is not in the lock" if require else None
     source = str(entry.get("source", ""))
-    wanted = sorted(str(h) for h in entry.get("onnx_sha256", []))  # type: ignore[union-attr]
-    folder = _model_dir(cache_path, source) if source else cache_path
-    found = sorted(_sha256_file(p) for p in folder.rglob("*.onnx") if p.is_file()) if folder.exists() else []
+    wanted = {str(k): str(v) for k, v in dict(entry.get("files_sha256") or {}).items()}
+    found = _model_files(cache_path, source) if source else {}
     if not wanted:
-        return f"the lock has no hashes for {model}; found {found}"
+        return f"the lock has no hashes for {model}; found {json.dumps(found, sort_keys=True)}"
     if found != wanted:
-        return f"{model}: ONNX files {found} do not match the lock {wanted}"
+        changed = sorted(set(found) ^ set(wanted) | {k for k in found.keys() & wanted.keys() if found[k] != wanted[k]})
+        return f"{model}: files {changed} differ from the lock; found {json.dumps(found, sort_keys=True)}"
     return None
 
 
@@ -79,7 +94,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--min-free-mb", type=int, default=500, help="minimum free disk space in MB")
     parser.add_argument("--verify-only", action="store_true", help="verify existing manifest and offline load only")
-    parser.add_argument("--lock", type=Path, default=LOCK, help="models pinned by ONNX SHA-256 (default: backend/models.lock.json)")
+    parser.add_argument("--lock", type=Path, default=LOCK, help="models pinned by file SHA-256 (default: backend/models.lock.json)")
+    parser.add_argument("--require-lock", action="store_true", help="fail when a model is not in the lock (CI)")
     args = parser.parse_args()
 
     from app.core import settings
@@ -140,7 +156,7 @@ def main() -> int:
                 break
         else:
             print(f"[ok] {kind} {model} available offline in {cache}")
-            mismatch = check_lock(cache_path, model, lock)
+            mismatch = check_lock(cache_path, model, lock, require=args.require_lock)
             if mismatch:
                 print(f"[FAIL] {mismatch}. If fastembed or the model changed on purpose, update "
                       f"{args.lock.name} in the same pull request and check the semantic evaluation gates.",
@@ -148,6 +164,8 @@ def main() -> int:
                 return 5
             if model in lock:
                 print(f"[ok] {kind} {model} matches {args.lock.name}")
+            else:
+                print(f"[warn] {kind} {model} is not in {args.lock.name}: its files are not pinned", file=sys.stderr)
 
     if not failed:
         files = _build_manifest(cache_path)

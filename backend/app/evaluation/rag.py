@@ -20,6 +20,7 @@ Answers
 
 Abstention and isolation
   * ``abstention_accuracy`` -- unanswerable and cross-tenant questions that abstained
+  * ``wrong_citations``     -- answerable questions answered with a first citation that does not hold the answer
   * ``cross_tenant_leaks``  -- retrieved chunks or citations from another tenant (must be 0)
 
 The embedder is :class:`~app.ingestion.embeddings.HashingEmbedder`: deterministic, offline and
@@ -86,7 +87,11 @@ def load(path: Path = CORPUS) -> dict[str, Any]:
     corpus: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     source = corpus.get("documents_from")
     if source:
-        shared = json.loads((path.parent / str(source)).read_text(encoding="utf-8"))
+        # A bare file name next to this corpus: never another directory or a path climbing out of it.
+        name = str(source)
+        if Path(name).name != name or "\\" in name or name in ("", ".", ".."):
+            raise ValueError(f"documents_from must be a file name in the same folder, not {name!r}")
+        shared = json.loads((path.parent / name).read_text(encoding="utf-8"))
         corpus = {**corpus, "tenants": shared["tenants"], "documents": shared["documents"]}
     return corpus
 
@@ -213,6 +218,11 @@ def score(results: list[QuestionResult], ks: tuple[int, ...] = KS) -> dict[str, 
     ])
     metrics["faithfulness"] = _mean([float(r.faithful) for r in answered])
     metrics["false_abstention_rate"] = _mean([float(r.abstained) for r in answerable])
+    # Answered, but the first citation is not where the answer is: worse than abstaining, so it is
+    # counted on its own instead of being folded into citation_accuracy with the abstentions.
+    metrics["wrong_citations"] = sum(
+        1 for r in answered if not (r.citations and r.citations[0] in r.relevant)
+    )
     metrics["abstention_accuracy"] = _mean([float(r.abstained) for r in refusals])
     metrics["cross_tenant_leaks"] = sum(r.leaks for r in results)
     contradictions = [r for r in results if r.expect_conflict]
@@ -393,6 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-recall-at-5", type=float, default=None, help="fail (exit 1) below this recall@5")
     parser.add_argument("--min-citation-accuracy", type=float, default=None)
     parser.add_argument("--min-abstention-accuracy", type=float, default=None)
+    parser.add_argument("--max-wrong-citations", type=int, default=None,
+                        help="fail (exit 1) above this many answers citing a page that does not hold the answer")
     args = parser.parse_args(argv)
     report = run(_embedder(args.embedder, args.model), min_coverage=args.min_coverage,
                  min_similarity=args.min_similarity, mode=args.retrieval, answer_mode=args.answer_mode,
@@ -413,6 +425,8 @@ def main(argv: list[str] | None = None) -> int:
             ("abstention_accuracy", m["abstention_accuracy"], args.min_abstention_accuracy),
         ) if floor is not None and value < floor
     ]
+    if args.max_wrong_citations is not None and m["wrong_citations"] > args.max_wrong_citations:
+        failed.append("wrong_citations")
     if m["cross_tenant_leaks"]:
         failed.append("cross_tenant_leaks")
     if m.get("injection_documents_used"):

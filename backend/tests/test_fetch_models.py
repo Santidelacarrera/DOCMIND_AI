@@ -1,4 +1,4 @@
-"""scripts/fetch_models.py checks the ONNX files against models.lock.json (mejora 16, QA and security
+"""scripts/fetch_models.py checks every model file against models.lock.json (mejora 16, QA and security
 notes on #146): a model that changed upstream or a tampered cache stops before the evaluation gates."""
 
 import hashlib
@@ -19,15 +19,21 @@ def _script():
     return module
 
 
-def _cache(tmp_path: Path, content: bytes) -> Path:
-    onnx = tmp_path / ("models--" + SOURCE.replace("/", "--")) / "snapshots" / "abc" / "model_optimized.onnx"
-    onnx.parent.mkdir(parents=True)
-    onnx.write_bytes(content)
+def _cache(tmp_path: Path, weights: bytes, tokenizer: bytes = b"tokenizer v1") -> Path:
+    snapshot = tmp_path / ("models--" + SOURCE.replace("/", "--")) / "snapshots" / "abc"
+    snapshot.mkdir(parents=True)
+    (snapshot / "model_optimized.onnx").write_bytes(weights)
+    (snapshot / "tokenizer.json").write_bytes(tokenizer)
     return tmp_path
 
 
-def _lock(content: bytes) -> dict:
-    return {MODEL: {"source": SOURCE, "onnx_sha256": [hashlib.sha256(content).hexdigest()]}}
+def _sha(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _lock(weights: bytes, tokenizer: bytes = b"tokenizer v1") -> dict:
+    return {MODEL: {"source": SOURCE, "files_sha256": {
+        "model_optimized.onnx": _sha(weights), "tokenizer.json": _sha(tokenizer)}}}
 
 
 def test_matching_files_pass_and_changed_files_fail(tmp_path) -> None:
@@ -35,20 +41,28 @@ def test_matching_files_pass_and_changed_files_fail(tmp_path) -> None:
     cache = _cache(tmp_path, b"model v1")
     assert fm.check_lock(cache, MODEL, _lock(b"model v1")) is None
     problem = fm.check_lock(cache, MODEL, _lock(b"model v2"))
-    assert problem and "do not match the lock" in problem
+    assert problem and "model_optimized.onnx" in problem and "differ from the lock" in problem
 
 
-def test_a_missing_model_folder_fails_and_an_unlisted_model_is_not_checked(tmp_path) -> None:
+def test_a_changed_tokenizer_fails_like_changed_weights(tmp_path) -> None:
     fm = _script()
-    assert "do not match" in fm.check_lock(tmp_path, MODEL, _lock(b"model v1"))
-    assert fm.check_lock(tmp_path, "some/other-model", _lock(b"model v1")) is None
+    cache = _cache(tmp_path, b"model v1", tokenizer=b"tokenizer v2")
+    problem = fm.check_lock(cache, MODEL, _lock(b"model v1"))
+    assert problem and "tokenizer.json" in problem
+
+
+def test_a_missing_model_folder_fails_and_an_unlisted_model_needs_require(tmp_path) -> None:
+    fm = _script()
+    assert "differ from the lock" in fm.check_lock(tmp_path, MODEL, _lock(b"model v1"))
+    assert fm.check_lock(tmp_path, "BAAI/bge-reranker-v2-m3-int8", _lock(b"model v1")) is None
+    assert "not in the lock" in fm.check_lock(tmp_path, "BAAI/bge-reranker-v2-m3-int8", _lock(b"model v1"), require=True)
 
 
 def test_a_lock_without_hashes_fails_and_shows_what_was_found(tmp_path) -> None:
     fm = _script()
     cache = _cache(tmp_path, b"model v1")
-    problem = fm.check_lock(cache, MODEL, {MODEL: {"source": SOURCE, "onnx_sha256": []}})
-    assert problem and hashlib.sha256(b"model v1").hexdigest() in problem
+    problem = fm.check_lock(cache, MODEL, {MODEL: {"source": SOURCE, "files_sha256": {}}})
+    assert problem and _sha(b"model v1") in problem and "tokenizer.json" in problem
 
 
 def test_the_committed_lock_pins_the_default_model() -> None:
@@ -56,5 +70,6 @@ def test_the_committed_lock_pins_the_default_model() -> None:
 
     lock = json.loads((SCRIPT.parents[1] / "models.lock.json").read_text(encoding="utf-8"))["models"]
     entry = lock[Settings.model_fields["embedding_model"].default]
-    assert entry["source"] and entry["onnx_sha256"]
-    assert all(len(h) == 64 and int(h, 16) >= 0 for h in entry["onnx_sha256"])
+    assert entry["source"] and entry["files_sha256"]
+    assert any(name.endswith(".onnx") for name in entry["files_sha256"])
+    assert all(len(h) == 64 and int(h, 16) >= 0 for h in entry["files_sha256"].values())

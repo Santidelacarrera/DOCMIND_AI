@@ -82,14 +82,14 @@ jobs:
           EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
           EMBEDDING_LOCAL_FILES_ONLY: "false"
         # Exit 4 is a failed download (network or hub), retried twice; exit 5 means the files differ from
-        # models.lock.json, which a retry cannot fix. Both stop here, before any quality gate runs.
+        # models.lock.json or the model is not in it, which a retry cannot fix. Both stop here, before any quality gate runs.
         run: |
           for attempt in 1 2 3; do
-            code=0; python scripts/fetch_models.py || code=$?
+            code=0; python scripts/fetch_models.py --require-lock || code=$?
             if [ "$code" -ne 4 ] || [ "$attempt" -eq 3 ]; then exit "$code"; fi
             echo "::warning::model download failed (attempt $attempt), retrying"; sleep $((attempt * 15))
           done
-      - name: RAG quality gate, semantic embedder (paraphrases)
+      - name: RAG quality gate, semantic embedder, base corpus
         env:
           EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
         run: >-
@@ -110,8 +110,9 @@ jobs:
         env:
           EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
         run: >-
-          python -m app.evaluation.rag --embedder local --corpus paraphrases --output-dir eval_reports/semantic-paraphrases
-          --min-recall-at-5 1.0 --min-citation-accuracy 0.375 --min-abstention-accuracy 1.0
+          python -m app.evaluation.rag --embedder local --corpus paraphrases --retrieval hybrid
+          --output-dir eval_reports/semantic-paraphrases
+          --min-recall-at-5 1.0 --min-citation-accuracy 0.375 --min-abstention-accuracy 1.0 --max-wrong-citations 1
       - name: Keep the evaluation report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
