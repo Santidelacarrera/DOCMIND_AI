@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app import worker
 from app.db import SessionLocal
+from app.job_state import FAILURE_MESSAGES
 from app.models import (
     Document,
     ExtractionField,
@@ -80,7 +81,7 @@ def test_corrupt_storage_object_fails_cleanly(client, register) -> None:
         assert job.status == JobStatus.failed
         assert job.failure_code == "DOCUMENT_INVALID"
         # Raw parser errors must not leak into the persisted message.
-        assert job.failure_message == worker.FAILURE_MESSAGES["DOCUMENT_INVALID"]
+        assert job.failure_message == FAILURE_MESSAGES["DOCUMENT_INVALID"]
         assert "definitely not" not in (job.failure_message or "")
 
 

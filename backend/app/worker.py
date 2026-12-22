@@ -14,7 +14,6 @@ from app import rls
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
 from app.extraction_merge import (
-    REPAIRABLE_RULES,  # noqa: F401
     _calibrated,
     _Computed,
     _repair_pages,
@@ -28,15 +27,11 @@ from app.job_persistence import (
 )
 from app.job_state import (
     ACTIVE_STATUSES,
-    FAILURE_MESSAGES,  # noqa: F401
     GENERIC_FAILURE,
     MAX_RETRIES,
-    TERMINAL_STATUSES,  # noqa: F401
     _Claim,
     _claim,
     _failure_message,
-    _owns,  # noqa: F401
-    _persist_steps,  # noqa: F401
     _read_object,
     _set_status,
     _StepLog,
@@ -81,12 +76,7 @@ from app.provenance import (
     ocr_capped_confidence,
     ocr_word_issues,
 )
-
-# Moved out of this module (mejora 8); imported here so the pipeline and tests keep using them.
-from app.schema_resolution import (
-    active_schema_version,  # noqa: F401
-    resolve_schema_version,
-)
+from app.schema_resolution import resolve_schema_version
 from app.telemetry import configure_worker_tracing
 from app.validation import (
     check_envelope,
