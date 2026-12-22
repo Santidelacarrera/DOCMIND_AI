@@ -473,15 +473,16 @@ def test_an_exact_accented_word_wins_over_its_unaccented_twin() -> None:
     assert (unaccented.status, unaccented.page, unaccented.weak) == (EXACT, 2, False)
 
 
-def test_each_page_is_folded_once_for_all_fields() -> None:
+def test_each_page_is_folded_once_per_call_and_nothing_is_kept() -> None:
     from app import provenance
 
-    provenance._folded_page.cache_clear()
     pages = ["Forma de Pago: transferencia", "Condiciones de Pago: 30 días", "Glosa: Envío"]
-    evidence_for({"a": "Pagó", "b": "Envio", "c": "Condiciónes"}, pages)
-    info = provenance._folded_page.cache_info()
-    assert info.misses == len(pages)  # every later search of a page reuses its folded text
-    assert info.hits > 0
+    folded = provenance._FoldedPages(pages)
+    for value in ("Pagó", "Envio", "Condiciónes"):
+        locate(value, pages, folded_pages=folded)
+    assert folded.folds == len(pages)  # every later search of a page reuses its folded text
+    # No process-wide cache: a call builds its own and drops it, so no document text outlives the job.
+    assert not hasattr(provenance, "_folded_page")
 
 
 def test_several_words_without_accents_are_not_weak_even_if_repeated() -> None:
