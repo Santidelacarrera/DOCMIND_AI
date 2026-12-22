@@ -74,6 +74,7 @@ from app.processing import (
 )
 from app.processing import extraction_chars as chars_to_send
 from app.provenance import (
+    Evidence,
     evidence_for,
     evidence_issues,
     ocr_capped_confidence,
@@ -151,6 +152,34 @@ def _within_budget(usage: dict[str, Any], text_chars: int) -> bool:
         return True
     spent = estimate_cost(int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)) or 0.0
     return spent + projected_cost(text_chars) <= budget
+
+
+def _scoped_ocr_issues(
+    doc_issues: list[dict[str, Any]],
+    fields: dict[str, Any],
+    evidence: dict[str, Evidence],
+    ocr_page_numbers: set[int] | None,
+) -> list[dict[str, Any]]:
+    """Limit a low document-wide OCR confidence to the fields it can have affected.
+
+    On a fully scanned document (``ocr_page_numbers`` is None) every value was read from the scan, so
+    the issue keeps covering every field. On a mixed PDF, a value found on a page with embedded text
+    did not come through the OCR: the issue lists only the other fields (read from a scanned page, or
+    not located at all), and is dropped when none is left."""
+    if not doc_issues or ocr_page_numbers is None:
+        return doc_issues
+    scope = sorted(
+        name for name in fields
+        if not (
+            name in evidence
+            and evidence[name].status in ("exact", "normalized")
+            and evidence[name].page is not None
+            and evidence[name].page not in ocr_page_numbers
+        )
+    )
+    if not scope:
+        return []
+    return [{**issue, "fields": scope} for issue in doc_issues]
 
 
 def _compute(claim: _Claim, log: _StepLog) -> _Computed:
@@ -345,10 +374,10 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
                 json_schema, fields, confidence_by_field, issues, repaired["fields"], r_conf
             )
             logger.info("llm repair merged", extra={"job_id": str(claim.job_id), "accepted_fields": accepted})
-    if ocr_used and ocr_confidences:
-        issues.extend(ocr_issues(ocr_confidences))
     # Evidence: only text the pipeline really extracted can support a value (never generated).
     evidence = evidence_for(fields, pages_text)
+    if ocr_used and ocr_confidences:
+        issues.extend(_scoped_ocr_issues(ocr_issues(ocr_confidences), fields, evidence, ocr_page_numbers))
     issues.extend(evidence_issues(evidence))
     if ocr_used and ocr_low_words:
         issues.extend(ocr_word_issues(evidence, ocr_low_words))

@@ -894,9 +894,13 @@ def _latest_run(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> Extra
 def _flagged_fields(run: ExtractionRun) -> set[str]:
     issues = run.validation_issues or []
     flagged = {str(i["field"]) for i in issues if i.get("field")}
-    if any(i.get("rule") == "low_ocr_confidence" for i in issues):
-        # An unreliable scan taints every value read from it.
-        flagged |= set((run.result or {}).get("fields", {}))
+    for issue in issues:
+        if issue.get("rule") != "low_ocr_confidence":
+            continue
+        # An unreliable scan taints every value read from it. On a mixed PDF the issue lists those
+        # fields; without the list (fully scanned documents, older runs) that is every field.
+        scope = issue.get("fields")
+        flagged |= set(scope) if isinstance(scope, list) else set((run.result or {}).get("fields", {}))
     return flagged
 
 
