@@ -18,6 +18,7 @@ failed (network or hub: re-run, this is not a quality regression), 5 the files d
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -59,6 +60,9 @@ def _model_dir(cache_path: Path, source: str) -> Path:
     return cache_path / ("models--" + source.replace("/", "--"))
 
 
+_REVISION = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a git commit hash, as the hub writes it
+
+
 class SnapshotError(ValueError):
     """The hub cache holds more than one revision of a model and none is marked as current."""
 
@@ -73,11 +77,16 @@ def _snapshot(cache_path: Path, source: str) -> Path | None:
     if not snapshots.is_dir():
         return None
     ref = root / "refs" / "main"
-    if ref.is_file():
-        revision = ref.read_text(encoding="utf-8").strip()
+    if ref.exists():
+        # When the hub says which revision is current, that one is checked or nothing is: falling back
+        # to "the only folder" could verify another revision than the one the hub would load.
+        revision = ref.read_text(encoding="utf-8").strip() if ref.is_file() else ""
+        if not _REVISION.fullmatch(revision):
+            raise SnapshotError(f"{source}: refs/main does not hold a revision hash")
         current = snapshots / revision
-        if revision and "/" not in revision and current.is_dir():
-            return current
+        if not current.is_dir():
+            raise SnapshotError(f"{source}: refs/main points at {revision}, which is not in the cache")
+        return current
     folders = sorted(p for p in snapshots.iterdir() if p.is_dir())
     if len(folders) > 1:
         raise SnapshotError(f"{source} has {len(folders)} snapshots in the cache and no refs/main: "
