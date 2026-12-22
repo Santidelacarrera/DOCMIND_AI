@@ -59,17 +59,42 @@ def _model_dir(cache_path: Path, source: str) -> Path:
     return cache_path / ("models--" + source.replace("/", "--"))
 
 
+class SnapshotError(ValueError):
+    """The hub cache holds more than one revision of a model and none is marked as current."""
+
+
+def _snapshot(cache_path: Path, source: str) -> Path | None:
+    """The snapshot folder that is checked: the one ``refs/main`` points at, or the only one.
+
+    Files are compared by name, so two revisions side by side would let a changed file in one
+    hide behind the other; with no ``refs/main`` to say which is current, that is refused."""
+    root = _model_dir(cache_path, source)
+    snapshots = root / "snapshots"
+    if not snapshots.is_dir():
+        return None
+    ref = root / "refs" / "main"
+    if ref.is_file():
+        revision = ref.read_text(encoding="utf-8").strip()
+        current = snapshots / revision
+        if revision and "/" not in revision and current.is_dir():
+            return current
+    folders = sorted(p for p in snapshots.iterdir() if p.is_dir())
+    if len(folders) > 1:
+        raise SnapshotError(f"{source} has {len(folders)} snapshots in the cache and no refs/main: "
+                            "remove the old ones or download it again")
+    return folders[0] if folders else None
+
+
 def _model_files(cache_path: Path, source: str) -> dict[str, str]:
-    """SHA-256 of every file of ``source`` in the hub cache, by its name in the snapshot
+    """SHA-256 of every file of ``source``'s current snapshot in the hub cache, by its name
     (``model_optimized.onnx``, ``tokenizer.json``, ``config.json``...). The tokenizer and the config
     change the vectors as much as the weights do, so all of them are pinned."""
-    snapshots = _model_dir(cache_path, source) / "snapshots"
+    snapshot = _snapshot(cache_path, source)
     files: dict[str, str] = {}
-    if snapshots.is_dir():
-        for path in sorted(snapshots.rglob("*")):
+    if snapshot is not None:
+        for path in sorted(snapshot.rglob("*")):
             if path.is_file():  # the hub links snapshot files to blobs: is_file follows the link
-                rel = path.relative_to(snapshots).as_posix().split("/", 1)[-1]  # drop the revision folder
-                files[rel] = _sha256_file(path)
+                files[path.relative_to(snapshot).as_posix()] = _sha256_file(path)
     return files
 
 
@@ -81,7 +106,10 @@ def check_lock(cache_path: Path, model: str, lock: dict[str, object], *, require
         return f"{model} is not in the lock" if require else None
     source = str(entry.get("source", ""))
     wanted = {str(k): str(v) for k, v in dict(entry.get("files_sha256") or {}).items()}
-    found = _model_files(cache_path, source) if source else {}
+    try:
+        found = _model_files(cache_path, source) if source else {}
+    except SnapshotError as exc:
+        return str(exc)
     if not wanted:
         return f"the lock has no hashes for {model}; found {json.dumps(found, sort_keys=True)}"
     if found != wanted:
