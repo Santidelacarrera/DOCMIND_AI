@@ -45,7 +45,7 @@ jobs:
       - run: mypy app
       - run: pytest --cov=app --cov-report=term-missing --cov-fail-under=75
       - name: Extraction quality gate (reference corpus, offline baseline)
-        run: python -m app.evaluation --min-f1 0.89 --output-dir eval_reports
+        run: python -m app.evaluation --min-f1 0.89 --max-wrong-evidenced-auto 0 --output-dir eval_reports
       - name: RAG quality gate (retrieval, citations, abstention, tenant leaks)
         run: >-
           python -m app.evaluation.rag --output-dir eval_reports

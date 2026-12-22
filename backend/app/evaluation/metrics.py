@@ -218,6 +218,7 @@ class Observation:
     confidence: float | None
     flagged: bool  # would be routed to a human by the validation layer
     evidence: str | None = None  # exact | normalized | not_found | not_applicable (app.provenance)
+    source: str | None = None  # where the evidence text came from: ocr | embedded_text | docx
 
 
 BINS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.0001))
@@ -244,6 +245,23 @@ def evidence_breakdown(observations: list[Observation]) -> dict[str, Any]:
             "flagged": sum(o.flagged for o in members),
         }
     return {"n": len(observations), "by_status": rows}
+
+
+def wrong_evidence(observations: list[Observation]) -> dict[str, Any]:
+    """Wrong values that the document text seems to support (``exact``/``normalized``).
+
+    They are the dangerous errors: a reader sees a cited page and snippet and trusts the value. On a
+    scan this is usually the OCR's own misreading copied by the model. ``auto_accepted`` counts the
+    ones no review rule caught; the evaluation gate requires it to be 0."""
+    wrong = [o for o in observations if not o.correct and o.evidence in ("exact", "normalized")]
+    return {
+        "n": len(wrong),
+        "auto_accepted": sum(not o.flagged for o in wrong),
+        "cases": [
+            {"doc": o.doc_id, "field": o.field, "evidence": o.evidence, "source": o.source, "flagged": o.flagged}
+            for o in wrong
+        ],
+    }
 
 
 def calibration(observations: list[Observation]) -> dict[str, Any]:
