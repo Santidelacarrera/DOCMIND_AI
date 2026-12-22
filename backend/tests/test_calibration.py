@@ -332,9 +332,9 @@ def test_fit_never_leaves_a_step_under_min_block(seed) -> None:
     pairs = [(c, rng.random() < c) for c in (rng.choice(levels) for _ in range(size))]
     fitted = calibration.fit(pairs, "openai", "gpt-4o-mini")
     assert sum(fitted.counts) == fitted.n == size
-    assert len(fitted.counts) == len(fitted.values) == len(fitted.bounds)
+    assert len(fitted.counts) == len(fitted.values) == len(fitted.upper_bounds)
     assert min(fitted.counts) >= calibration.MIN_BLOCK
-    assert list(fitted.values) == sorted(fitted.values) and list(fitted.bounds) == sorted(fitted.bounds)
+    assert list(fitted.values) == sorted(fitted.values) and list(fitted.upper_bounds) == sorted(fitted.upper_bounds)
     assert calibration.Calibration.from_json(fitted.to_json()) == fitted  # the worker can read it back
 
 
