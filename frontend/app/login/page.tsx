@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import { AlertBanner } from "../../components/ui";
-import { api, apiHref } from "../../lib/api";
+import { api, apiHref, DEAD_LINK } from "../../lib/api";
 import { setStoredOrgId } from "../../lib/workspace";
 
 function LoginForm() {
@@ -15,6 +15,7 @@ function LoginForm() {
   const [totpCode, setTotpCode] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
   const [oidcEnabled, setOidcEnabled] = useState(false);
+  const ssoHref = apiHref("/api/v1/auth/sso/oidc/start");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -131,9 +132,9 @@ function LoginForm() {
           </button>
         </form>
 
-        {oidcEnabled && (
+        {oidcEnabled && ssoHref !== DEAD_LINK && (
           <a
-            href={apiHref("/api/v1/auth/sso/oidc/start")}
+            href={ssoHref}
             className="btn btn-secondary"
             style={{ width: "100%", textAlign: "center" }}
           >

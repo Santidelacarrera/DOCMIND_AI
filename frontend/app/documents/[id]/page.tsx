@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
-import { api, apiHref } from "../../../lib/api";
+import { api, apiHref, DEAD_LINK } from "../../../lib/api";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -307,6 +307,12 @@ function DocumentViewerInner() {
   }
 
   const downloadUrl = apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/download?organization_id=${encodeURIComponent(orgId)}`);
+  const exportLinks = (["json", "csv", "xlsx"] as const)
+    .map((format) => ({
+      format,
+      href: apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=${format}`),
+    }))
+    .filter((link) => link.href !== DEAD_LINK);
   const isPdf = doc?.mime_type === "application/pdf";
   const isImage = (doc?.mime_type || "").startsWith("image/");
   const matchingPages = docSearch.trim()
@@ -331,30 +337,16 @@ function DocumentViewerInner() {
             </Link>
             {orgId && docId && (
               <>
-                <a className="btn btn-secondary" href={downloadUrl} download>
-                  Descargar original
-                </a>
-                <a
-                  className="btn btn-secondary"
-                  download
-                  href={apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=json`)}
-                >
-                  JSON
-                </a>
-                <a
-                  className="btn btn-secondary"
-                  download
-                  href={apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=csv`)}
-                >
-                  CSV
-                </a>
-                <a
-                  className="btn btn-secondary"
-                  download
-                  href={apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=xlsx`)}
-                >
-                  XLSX
-                </a>
+                {downloadUrl !== DEAD_LINK && (
+                  <a className="btn btn-secondary" href={downloadUrl} download>
+                    Descargar original
+                  </a>
+                )}
+                {exportLinks.map((link) => (
+                  <a key={link.format} className="btn btn-secondary" download href={link.href}>
+                    {link.format.toUpperCase()}
+                  </a>
+                ))}
               </>
             )}
           </>
@@ -423,14 +415,14 @@ function DocumentViewerInner() {
             />
           </div>
 
-          {viewMode === "embed" && isPdf && downloadUrl !== "#" && (
+          {viewMode === "embed" && isPdf && downloadUrl !== DEAD_LINK && (
             <iframe
               title={`Vista PDF de ${doc?.filename}`}
               src={`${downloadUrl}&inline=true#page=${activePage}`}
             />
           )}
 
-          {viewMode === "embed" && isImage && downloadUrl !== "#" && (
+          {viewMode === "embed" && isImage && downloadUrl !== DEAD_LINK && (
             <div className="page-preview">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="preview-img" src={`${downloadUrl}&inline=true`} alt={doc?.filename ?? "Documento"} />
