@@ -449,6 +449,12 @@ def ocr_capped_confidence(
     was read right ("Eiemplo" for "Ejemplo" is an exact match of a misreading). So a field whose
     evidence is on an OCR page keeps at most that page's OCR confidence, and goes to review when the
     capped value falls below ``threshold``. Pages without an OCR confidence (text layer) are untouched.
+
+    ``page_confidences[i]`` is page ``i + 1``'s mean OCR confidence (``None`` for an embedded-text page
+    of a mixed PDF). The cap therefore catches a badly scanned *page*. One misread word on a page that
+    otherwise reads well (``Eiemplo`` on a page at 0.90) is not caught here: ``ocr_word_issues`` flags
+    it from the word's own confidence. A confidence already below ``threshold`` is flagged by the
+    existing ``low_confidence`` rule (``app.validation``), so no second issue is added for it.
     """
     capped = dict(confidence)
     issues: list[dict[str, Any]] = []

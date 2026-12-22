@@ -387,3 +387,54 @@ def test_one_badly_scanned_page_sends_only_its_values_to_review(register, client
     assert fields["customer_name"]["needs_review"] is True
     assert fields["invoice_number"]["evidence"]["page"] == 1
     assert fields["invoice_number"]["needs_review"] is False
+
+
+def test_mixed_pdf_aligns_ocr_confidence_with_the_scanned_page_only(register, client, monkeypatch) -> None:
+    """Page 2 is scanned (OCR confidence 0.6); pages 1 and 3 carry embedded text (no OCR confidence)."""
+    from app.evaluation.pdfgen import digital_pdf
+
+    asked: list[list[int] | None] = []
+
+    class OCR:
+        def __init__(self) -> None:
+            self.last_confidences: list[float | None] = []
+            self.last_low_words: list[set[str]] = []
+
+        def extract_pages(self, content: bytes, page_numbers: list[int] | None = None) -> list[str]:
+            asked.append(page_numbers)
+            self.last_confidences = [0.6]
+            self.last_low_words = [set()]
+            return ["Customer: Juan Pérez"]
+
+    monkeypatch.setattr(worker, "TesseractProvider", OCR)
+    pdf = digital_pdf([
+        ["Invoice TEST-001 (test_document)", "This first page has embedded text."],
+        [],
+        ["Closing page, also with embedded text that is long enough."],
+    ])
+    acct = register()
+    upload = acct.upload(acct.project(), pdf).json()
+    worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+    data = client.get(
+        f"/api/v1/documents/{upload['document_id']}/extraction?organization_id={acct.org}",
+        headers=acct.headers,
+    ).json()
+    fields = {f["name"]: f for f in data["fields"]}
+
+    assert asked == [[2]]  # only the page without text went to OCR
+    assert (fields["customer_name"]["evidence"]["page"], fields["customer_name"]["evidence"]["source"]) == (2, "ocr")
+    assert fields["customer_name"]["confidence"] == 0.6 and fields["customer_name"]["needs_review"] is True
+    # Page 1 is embedded text: its confidence is the model's own, untouched by page 2's scan.
+    assert (fields["invoice_number"]["evidence"]["page"], fields["invoice_number"]["evidence"]["source"]) == (
+        1, "embedded_text")
+    assert fields["invoice_number"]["confidence"] == 0.99 and fields["invoice_number"]["needs_review"] is False
+
+
+def test_a_confidence_already_below_the_threshold_is_flagged_once_by_the_existing_rule() -> None:
+    from app.validation import validate_fields
+
+    evidence = {"vendor_name": Evidence(EXACT, 1, matched="Acme")}
+    existing = validate_fields(None, {"vendor_name": "Acme"}, {"vendor_name": 0.4})
+    assert [(i["field"], i["rule"]) for i in existing if i["field"] == "vendor_name"] == [("vendor_name", "low_confidence")]
+    capped, extra = ocr_capped_confidence(evidence, {"vendor_name": 0.4}, [0.6], threshold=0.70)
+    assert capped == {"vendor_name": 0.4} and extra == []  # no second issue for the same field
