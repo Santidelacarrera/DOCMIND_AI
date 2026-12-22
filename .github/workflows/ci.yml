@@ -33,7 +33,7 @@ jobs:
       - run: pip install --require-hashes -r requirements-lock.txt -r requirements-dev-lock.txt && pip install --no-deps --no-build-isolation .
       - run: |
           mkdir -p /tmp/r
-          python -m app.evaluation --output-dir /tmp/r > /dev/null
+          python -m app.evaluation --output-dir /tmp/r | grep NOTFOUND || true
           python scripts/pypdf_compare.py /tmp/r/dump.json
           python scripts/locate_not_found.py /tmp/r/report-baseline.json /tmp/r/dump.json
   backend:

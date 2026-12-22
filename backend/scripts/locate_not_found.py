@@ -41,6 +41,10 @@ for key, doc in dump.items():
                     continue
                 value = value[int(part[1:-1])] if part.startswith("[") else value.get(part) if isinstance(value, dict) else None
             text_chars = sum(len(p) for p in doc.get("pages", []))
+            import re as _re
+            digits = _re.sub(r"\D", "", str(value))
+            hits = [m.group(0) for p in doc.get("pages", []) for m in _re.finditer(r"[0-9][0-9.\- kK]{4,}", p) if _re.sub(r"\D", "", m.group(0))[:6] == digits[:6]]
+            print("CONTEXT", sid, field, hits[:3])
             rows.append((sid, kind.get(sid, "?"), field.strip("."), type(value).__name__, repr(value)[:60], text_chars))
 for r in rows:
     print("HARN", " | ".join(map(str, r)))

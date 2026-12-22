@@ -184,6 +184,9 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
                     evidence=(f or {}).get("evidence", {}).get("status") if f else None,
                 )
             )
+            if f and (f.get("evidence") or {}).get("status") == "not_found":  # TEMP locate-list
+                print("NOTFOUND", r["id"], r["kind"], "ocr" if r["ocr_used"] else "text", name,
+                      repr(f["original_value"]), "expected", repr(expected), "correct", correct, flush=True)
             oracle_ok = m.values_match(expected, r["oracle_fields"].get(name))
             value = f["original_value"] if f else None
             if correct:
