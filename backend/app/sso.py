@@ -141,6 +141,8 @@ def exchange_code_and_get_email(discovery: dict[str, Any], *, code: str, verifie
         )
         info_resp.raise_for_status()
         info = info_resp.json()
+        if not isinstance(info, dict):  # a provider answering with a list or a string is not a userinfo
+            raise HTTPException(401, "OIDC_EXCHANGE_FAILED")
     except HTTPException:
         raise
     except Exception:
