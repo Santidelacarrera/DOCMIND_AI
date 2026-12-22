@@ -114,8 +114,13 @@ def identifiers(text: str) -> set[str]:
 
 
 def _answer_terms(text: str) -> set[str]:
-    """Terms that decide whether a sentence answers: content-word stems plus whole reference codes."""
-    return terms(text) | identifiers(text)
+    """Terms that decide whether a sentence answers: content-word stems plus whole reference codes.
+
+    The pieces of a code ("2290" in "QK-2290") are left out, so a code weighs the same however it
+    is spelled: "QK2290" yields no "2290" word, and the code itself already counts once."""
+    codes = identifiers(text)
+    words = {t for t in terms(text) if not any(t in code for code in codes)}
+    return words | codes
 
 
 def _best_sentences(

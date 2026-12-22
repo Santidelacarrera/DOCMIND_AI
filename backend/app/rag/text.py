@@ -188,9 +188,13 @@ def _joins(text: str, prev: "re.Match[str]", nxt: "re.Match[str]") -> bool:
     gap = text[prev.end():nxt.start()]
     if len(gap) == 1 and gap in _CODE_JOINERS:
         return True
-    # "QK 2290": a short upper-case letter group followed by digits, one space apart.
+    # "QK 2290": a short upper-case letter group followed by digits, one space apart. Not when the
+    # number goes on as a code of its own ("RUT 12345678-K" is the code 12345678-K, not RUT12345678K).
     word = prev.group()
-    return gap == " " and word.isalpha() and word.isupper() and len(word) <= 5 and nxt.group().isdigit()
+    after = text[nxt.end():nxt.end() + 2]
+    continues = len(after) == 2 and after[0] in _CODE_JOINERS and (after[1].isalnum())
+    return (gap == " " and word.isalpha() and word.isupper() and len(word) <= 5 and nxt.group().isdigit()
+            and not continues)
 
 
 def reference_codes(text: str) -> set[str]:
