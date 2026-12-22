@@ -1,5 +1,13 @@
 # Changelog — DOCMIND AI
 
+## [Sin publicar]
+
+### Cambios visibles en la API de extracción
+- `fields[].trust` tiene un valor nuevo, `automatic_evidenced_ocr` (#154): el valor se encontró en texto leído por OCR, sin incidencias abiertas. Antes salía como `automatic_evidenced`. Un cliente que solo acepte `automatic_evidenced` sin revisión ahora deja fuera también estos valores; uno con una lista cerrada de valores de `trust` tiene que agregarlo. Los webhooks no llevan `trust` (solo `document_id`); la exportación CSV sí, con el valor tal cual.
+- `fields[].evidence.source` (`embedded_text`, `ocr` o `docx`) indica de dónde salió el texto citado (#143). Los PDF mixtos procesados antes de #143 muestran `ocr` en todas sus páginas, y por eso `automatic_evidenced_ocr`, hasta que se reprocesan (ver `docs/API.md`).
+- `method.confidence_calibrated` indica si la confianza de los campos pasó por un mapa de calibración (#145, #147); sin `CONFIDENCE_CALIBRATION_FILE` siempre es `false`.
+- Un valor de una sola palabra encontrado solo ignorando tildes, y que el documento repite, va a revisión con `weak_evidence` (#149).
+
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
 ### Rendimiento, Base de Datos y Parser Tributario Chileno
