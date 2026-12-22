@@ -2,44 +2,58 @@ import logging
 import ssl
 import time
 import uuid
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import Any, cast
+from datetime import timedelta
+from typing import Any
 
 from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import CursorResult, and_, delete, func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, select
 
 from app import calibration as calibration_mod
-from app import intelligence, rls
+from app import rls
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
+from app.extraction_merge import (
+    REPAIRABLE_RULES,  # noqa: F401
+    _calibrated,
+    _Computed,
+    _repair_pages,
+    _with_token_estimate,
+    merge_repair,
+)
 from app.ingestion import formats
+from app.job_persistence import (
+    _commit_failure,
+    _commit_success,
+)
+from app.job_state import (
+    ACTIVE_STATUSES,
+    FAILURE_MESSAGES,  # noqa: F401
+    GENERIC_FAILURE,
+    MAX_RETRIES,
+    TERMINAL_STATUSES,  # noqa: F401
+    _Claim,
+    _claim,
+    _failure_message,
+    _owns,  # noqa: F401
+    _persist_steps,  # noqa: F401
+    _read_object,
+    _set_status,
+    _StepLog,
+)
 from app.logging_config import configure_logging
 from app.metrics import (
     DOCUMENTS_PROCESSED_TOTAL,
-    EXTRACTION_REQUIRES_REVIEW_TOTAL,
     JOBS_RECOVERED_TOTAL,
-    LLM_ESTIMATED_COST_TOTAL,
     PROCESSING_DURATION_SECONDS,
     WEBHOOK_DELIVERIES_TOTAL,
 )
 from app.models import (
     Document,
-    DocumentPage,
-    ExtractionField,
-    ExtractionRun,
-    ExtractionSchema,
-    ExtractionSchemaVersion,
     JobStatus,
     ProcessingJob,
-    ProcessingStep,
-    RunStatus,
-    UsageRecord,
     Webhook,
     WebhookDelivery,
-    as_aware_utc,
     utcnow,
 )
 from app.ocr import TesseractProvider, needs_ocr, pages_needing_ocr
@@ -47,7 +61,6 @@ from app.processing import (
     ProcessingError,
     add_usage,
     estimate_cost,
-    estimate_tokens,
     extract_any_pages,
     extract_docx_pages,
     extract_pages_windowed,
@@ -61,14 +74,17 @@ from app.processing import (
 )
 from app.processing import extraction_chars as chars_to_send
 from app.provenance import (
-    Evidence,
     evidence_for,
     evidence_issues,
-    locate,
     ocr_capped_confidence,
     ocr_word_issues,
 )
-from app.storage import StorageAccessError, owned_key, storage
+
+# Moved out of this module (mejora 8); imported here so the pipeline and tests keep using them.
+from app.schema_resolution import (
+    active_schema_version,  # noqa: F401
+    resolve_schema_version,
+)
 from app.telemetry import configure_worker_tracing
 from app.validation import (
     check_envelope,
@@ -124,296 +140,8 @@ celery_app.conf.beat_schedule = {
 }
 
 
-MAX_RETRIES = 3
 # Retry delay for transient failures: base * 2**attempt seconds, capped at one minute.
 RETRY_BACKOFF_SECONDS = 1.0
-
-
-def active_schema_version(
-    db: Session, organization_id: uuid.UUID, project_id: uuid.UUID
-) -> ExtractionSchemaVersion | None:
-    """Latest version of the newest active schema for the project, else the org-wide one.
-
-    Every lookup is scoped to the job's organization, so a tenant can never receive
-    another tenant's schema.
-    """
-    schema = db.scalar(
-        select(ExtractionSchema)
-        .where(
-            ExtractionSchema.organization_id == organization_id,
-            ExtractionSchema.active.is_(True),
-            or_(ExtractionSchema.project_id == project_id, ExtractionSchema.project_id.is_(None)),
-        )
-        # Project-specific schemas win over organization-wide ones.
-        .order_by(ExtractionSchema.project_id.is_(None), ExtractionSchema.created_at.desc())
-    )
-    if schema is None:
-        return None
-    return db.scalar(
-        select(ExtractionSchemaVersion)
-        .where(ExtractionSchemaVersion.schema_id == schema.id)
-        .order_by(ExtractionSchemaVersion.version.desc())
-    )
-
-
-def resolve_schema_version(db: Session, job: ProcessingJob, document: Document) -> ExtractionSchemaVersion | None:
-    """The version pinned at upload/reprocess time wins; otherwise fall back to
-    whatever schema is active for the project/organization right now."""
-    if job.requested_schema_version_id is not None:
-        version = db.scalar(
-            select(ExtractionSchemaVersion)
-            .join(ExtractionSchema)
-            .where(
-                ExtractionSchemaVersion.id == job.requested_schema_version_id,
-                ExtractionSchema.organization_id == job.organization_id,
-            )
-        )
-        if version is not None:
-            return version
-    return active_schema_version(db, job.organization_id, document.project_id)
-
-
-ACTIVE_STATUSES = (
-    JobStatus.processing,
-    JobStatus.ocr_processing,
-    JobStatus.extracting,
-    JobStatus.validating,
-)
-TERMINAL_STATUSES = (JobStatus.completed, JobStatus.failed, JobStatus.cancelled)
-
-FAILURE_MESSAGES = {
-    "PROCESSING_RETRY": "Processing temporarily unavailable; it will be retried automatically.",
-    "PROCESSING_TIMEOUT": "Processing exceeded the configured time limit.",
-    "DOCUMENT_INVALID": "The PDF could not be read.",
-    "PDF_ENCRYPTED": "Encrypted PDFs are not supported.",
-    "PDF_PAGE_LIMIT_EXCEEDED": "The PDF has more pages than the allowed maximum.",
-    "STORAGE_OBJECT_MISSING": "The stored file is missing.",
-    "STORAGE_UNAVAILABLE": "File storage is temporarily unavailable.",
-    "OCR_FAILED": "Text recognition (OCR) failed.",
-    "LLM_UNAVAILABLE": "The extraction service is temporarily unavailable.",
-    "LLM_REQUEST_FAILED": "The extraction service rejected the request.",
-    "LLM_SCHEMA_INVALID": "The extraction answer did not match the required structure and was rejected.",
-    "COST_BUDGET_EXCEEDED": "The document would cost more to process than the configured per-document limit.",
-    "DOCUMENT_DELETED": "The document was deleted before processing finished.",
-    "DOCUMENT_NOT_FOUND": "The document record is missing.",
-}
-GENERIC_FAILURE = ("PROCESSING_FAILED", "Processing failed. Check operational logs.")
-
-
-def _failure_message(code: str) -> str:
-    return FAILURE_MESSAGES.get(code, GENERIC_FAILURE[1])
-
-
-@dataclass
-class _StepLog:
-    """In-memory trace of pipeline steps, persisted together with the job outcome."""
-
-    steps: list[dict[str, Any]] = field(default_factory=list)
-    current: str | None = None
-
-    def start(self, name: str) -> None:
-        self.current = name
-        self.steps.append({"name": name, "status": "STARTED", "started_at": utcnow()})
-
-    def finish(self, error: str | None = None) -> None:
-        for step in reversed(self.steps):
-            if step["name"] == self.current and step["status"] == "STARTED":
-                step["status"] = "FAILED" if error else "COMPLETED"
-                step["error"] = error
-                step["completed_at"] = utcnow()
-                break
-        self.current = None
-
-
-def _persist_steps(db: Session, job_id: uuid.UUID, log: _StepLog, failure: str | None) -> None:
-    for step in log.steps:
-        if step["status"] == "STARTED":  # interrupted mid-step
-            step["status"], step["error"], step["completed_at"] = "FAILED", failure, utcnow()
-        db.add(
-            ProcessingStep(
-                job_id=job_id,
-                name=step["name"],
-                status=step["status"],
-                started_at=step["started_at"],
-                completed_at=step.get("completed_at"),
-                error=step.get("error"),
-            )
-        )
-
-
-@dataclass
-class _Claim:
-    job_id: uuid.UUID
-    organization_id: uuid.UUID
-    document_id: uuid.UUID
-    storage_key: str
-    mime_type: str
-    # Ownership token: the ``started_at`` this worker wrote when it claimed the job.
-    # Every later write is fenced on it, so a worker that was taken over (or recovered)
-    # can never overwrite the state of whoever owns the job now.
-    started_at: datetime
-
-
-def _claim(job_id: str) -> _Claim | None:
-    """Phase 1 (own short transaction): atomically take ownership and commit RUNNING state.
-
-    The claim is a single compare-and-set ``UPDATE ... WHERE`` so exactly one of any
-    number of concurrent deliveries wins, on every database (``SELECT ... FOR UPDATE`` is a
-    no-op on SQLite). A job is claimable when it is QUEUED, or in-flight but abandoned: a
-    worker is hard-killed at ``processing_timeout_seconds``, so anything claimed longer ago
-    than that belongs to a dead worker. Committing immediately makes the state observable to
-    the API, the recovery task and operators.
-    """
-    try:
-        job_uuid = uuid.UUID(job_id)
-    except ValueError:
-        return None
-    now = utcnow()
-    abandoned = now - timedelta(seconds=settings().processing_timeout_seconds)
-    with SessionLocal.begin() as db:
-        claimed = cast(CursorResult[Any], db.execute(
-            update(ProcessingJob)
-            .where(
-                ProcessingJob.id == job_uuid,
-                or_(
-                    ProcessingJob.status.in_((JobStatus.queued, JobStatus.uploaded)),
-                    and_(
-                        ProcessingJob.status.in_(ACTIVE_STATUSES),
-                        or_(ProcessingJob.started_at.is_(None), ProcessingJob.started_at < abandoned),
-                    ),
-                ),
-            )
-            .values(status=JobStatus.processing, started_at=now, failure_code=None, failure_message=None)
-        )).rowcount
-        if claimed != 1:
-            # Unknown, already finished, or being worked on by a live worker: nothing to do.
-            return None
-        job = db.get(ProcessingJob, job_uuid)
-        assert job is not None
-        document = db.get(Document, job.document_id)
-        if document is None or document.deleted_at is not None:
-            job.status = JobStatus.cancelled if document else JobStatus.failed
-            job.failure_code = "DOCUMENT_DELETED" if document else "DOCUMENT_NOT_FOUND"
-            job.failure_message = _failure_message(job.failure_code)
-            job.completed_at = now
-            return None
-        return _Claim(job.id, job.organization_id, document.id, document.storage_key, document.mime_type, now)
-
-
-def _owns(job: ProcessingJob | None, claim: _Claim) -> bool:
-    return (
-        job is not None
-        and job.status in ACTIVE_STATUSES
-        and job.started_at is not None
-        and as_aware_utc(job.started_at) == as_aware_utc(claim.started_at)
-    )
-
-
-def _set_status(job_id: uuid.UUID, status: JobStatus) -> None:
-    with SessionLocal.begin() as db:
-        job = db.get(ProcessingJob, job_id)
-        if job is not None and job.status in ACTIVE_STATUSES:
-            job.status = status
-
-
-def _read_object(claim: _Claim) -> bytes:
-    """Fetch the stored PDF, classifying storage errors as permanent or transient."""
-    try:
-        return storage.get(owned_key(claim.organization_id, claim.storage_key))
-    except StorageAccessError:
-        raise ProcessingError("STORAGE_OBJECT_MISSING") from None
-    except FileNotFoundError:
-        raise ProcessingError("STORAGE_OBJECT_MISSING") from None
-    except OSError:
-        raise ProcessingError("STORAGE_UNAVAILABLE", retryable=True) from None
-    except Exception as exc:
-        # boto3 raises its own hierarchy (not OSError): a missing key is permanent,
-        # everything else (throttling, 5xx, connection) is worth retrying.
-        code = getattr(exc, "response", {}).get("Error", {}).get("Code", "") if hasattr(exc, "response") else ""
-        if code in {"NoSuchKey", "404", "NotFound"}:
-            raise ProcessingError("STORAGE_OBJECT_MISSING") from None
-        if type(exc).__module__.startswith(("botocore", "boto3")):
-            raise ProcessingError("STORAGE_UNAVAILABLE", retryable=True) from None
-        raise
-
-
-@dataclass
-class _Computed:
-    pages_text: list[str]
-    ocr_used: bool
-    ocr_confidences: list[float | None]
-    result: dict[str, Any]
-    fields: dict[str, Any]
-    confidence_by_field: dict[str, float | None]
-    issues: list[dict[str, Any]]
-    schema_version_id: uuid.UUID | None
-    usage: dict[str, Any]
-    evidence: dict[str, Evidence]
-    tables_detected: int = 0
-    format_name: str = "pdf"
-    # 1-based pages whose text came from OCR; ``None`` = every page when ``ocr_used`` (full OCR).
-    ocr_page_numbers: set[int] | None = None
-
-
-REPAIRABLE_RULES = ("schema", "cl_rut")
-
-
-def _calibrated(calibration: "calibration_mod.Calibration | None", value: float | None) -> float | None:
-    return calibration.apply(value) if calibration is not None else value
-
-
-def merge_repair(
-    json_schema: dict[str, Any] | None,
-    fields: dict[str, Any],
-    confidence: dict[str, float | None],
-    issues: list[dict[str, Any]],
-    repaired_fields: dict[str, Any],
-    repaired_confidence: dict[str, float | None],
-) -> tuple[dict[str, Any], dict[str, float | None], list[dict[str, Any]], list[str]]:
-    """Take a repaired value field by field, only where it removes a repairable issue and adds none.
-
-    Comparing whole answers by their number of issues let two serious problems replace two minor
-    ones, and let a repair answer quietly drop or change fields that were already fine.
-    """
-
-    def known(conf: dict[str, float | None]) -> dict[str, float]:
-        return {name: score for name, score in conf.items() if score is not None}
-
-    def repairable(found: list[dict[str, Any]]) -> int:
-        return sum(1 for issue in found if issue["rule"] in REPAIRABLE_RULES)
-
-    def keys(found: list[dict[str, Any]]) -> set[tuple[Any, str]]:
-        return {(issue.get("field"), issue["rule"]) for issue in found}
-
-    accepted: list[str] = []
-    for name, value in repaired_fields.items():
-        if name in fields and fields[name] == value:
-            continue
-        trial_fields = {**fields, name: value}
-        trial_conf = {**confidence, name: repaired_confidence.get(name)}
-        trial_issues = validate_fields(json_schema, trial_fields, known(trial_conf))
-        if repairable(trial_issues) < repairable(issues) and not keys(trial_issues) - keys(issues):
-            fields, confidence, issues = trial_fields, trial_conf, trial_issues
-            accepted.append(name)
-    return fields, confidence, issues, accepted
-
-
-def _repair_pages(issues: list[dict[str, Any]], fields: dict[str, Any], pages_text: list[str]) -> set[int] | None:
-    """Pages that hold the values a repair has to fix, or None to re-read the whole document.
-
-    A field that is missing, empty or not found in the text (or an issue about the whole object)
-    may be anywhere, so it needs every window.
-    """
-    pages: set[int] = set()
-    for issue in issues:
-        name = issue.get("field")
-        if not isinstance(name, str) or name not in fields:
-            return None
-        page = locate(fields[name], pages_text).page
-        if page is None:
-            return None
-        pages.add(page)
-    return pages or None
 
 
 def _within_budget(usage: dict[str, Any], text_chars: int) -> bool:
@@ -423,18 +151,6 @@ def _within_budget(usage: dict[str, Any], text_chars: int) -> bool:
         return True
     spent = estimate_cost(int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)) or 0.0
     return spent + projected_cost(text_chars) <= budget
-
-
-def _with_token_estimate(usage: dict[str, Any], text: str, result: Any) -> dict[str, Any]:
-    """Usage as reported, or a character-based estimate when the provider reported none."""
-    if "prompt_tokens" in usage:
-        return usage
-    return {
-        "prompt_tokens": estimate_tokens(text),
-        "completion_tokens": estimate_tokens(str(result)),
-        "estimated": True,
-        "llm_calls": int(usage.get("llm_calls") or 0),
-    }
 
 
 def _compute(claim: _Claim, log: _StepLog) -> _Computed:
@@ -651,185 +367,6 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
         schema_version_id, usage, evidence, tables_detected=tables_detected, format_name=fmt,
         ocr_page_numbers=ocr_page_numbers,
     )
-
-
-def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
-    """Phase 3 (one atomic transaction): persist results and the COMPLETED state."""
-    with SessionLocal.begin() as db:
-        # Fence: only the current owner may finish the job. Doing it as one conditional
-        # UPDATE (not read-then-write) keeps this safe without row locks.
-        finished = cast(CursorResult[Any], db.execute(
-            update(ProcessingJob)
-            .where(
-                ProcessingJob.id == claim.job_id,
-                ProcessingJob.status.in_(ACTIVE_STATUSES),
-                ProcessingJob.started_at == claim.started_at,
-            )
-            .values(status=JobStatus.completed, completed_at=utcnow(), failure_code=None, failure_message=None)
-        )).rowcount
-        if finished != 1:
-            return False  # recovered, taken over or already finished: drop our result
-        job = db.get(ProcessingJob, claim.job_id)
-        assert job is not None
-        document = db.get(Document, claim.document_id)
-        if document is None or document.deleted_at is not None:
-            # Never create derived data for a document the user already deleted.
-            job.status = JobStatus.cancelled
-            job.failure_code = "DOCUMENT_DELETED"
-            job.failure_message = _failure_message("DOCUMENT_DELETED")
-            job.completed_at = utcnow()
-            return False
-        # What earlier failed attempts paid is now part of this run's tokens and cost (the attempt
-        # started from it): the job owes nothing more, and a later reprocess must not count it again.
-        job.spent_usage = None
-        pages = len(computed.pages_text)
-        document.page_count = pages
-        document.tables_detected = computed.tables_detected
-        auto_category, auto_tags = intelligence.classify_document(
-            document.filename,
-            computed.pages_text,
-            format_name=computed.format_name,
-            ocr_used=computed.ocr_used,
-            tables_detected=computed.tables_detected,
-        )
-        if not document.category:
-            document.category = auto_category
-        existing_tags = list(document.tags or [])
-        document.tags = sorted(set(existing_tags) | set(auto_tags))[:16]
-        db.execute(delete(DocumentPage).where(DocumentPage.document_id == document.id))
-        for number, page_text in enumerate(computed.pages_text, start=1):
-            db.add(
-                DocumentPage(
-                    document_id=document.id,
-                    page_number=number,
-                    text=page_text,
-                    ocr_used=computed.ocr_used
-                    and (computed.ocr_page_numbers is None or number in computed.ocr_page_numbers),
-                    ocr_confidence=(
-                        computed.ocr_confidences[number - 1]
-                        if number - 1 < len(computed.ocr_confidences)
-                        else None
-                    ),
-                )
-            )
-        provider = settings().llm_provider
-        prompt_tokens = computed.usage.get("prompt_tokens")
-        completion_tokens = computed.usage.get("completion_tokens")
-        run = ExtractionRun(
-            job_id=job.id,
-            organization_id=job.organization_id,
-            document_id=document.id,
-            provider=provider,
-            model=llm_model(),
-            result=computed.result,
-            schema_version_id=computed.schema_version_id,
-            status=RunStatus.completed,
-            validation_issues=computed.issues,
-            requires_review=bool(computed.issues),
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            estimated_cost=(
-                estimate_cost(prompt_tokens, completion_tokens)
-                if provider in ("openai", "gemini", "vertex")
-                else 0.0
-            ),
-        )
-        db.add(run)
-        db.flush()
-        if run.estimated_cost:
-            LLM_ESTIMATED_COST_TOTAL.labels(provider).inc(run.estimated_cost)
-        if computed.issues:
-            EXTRACTION_REQUIRES_REVIEW_TOTAL.inc()
-            logger.info(
-                "extraction requires review",
-                extra={"document_id": str(document.id), "run_id": str(run.id), "issue_count": len(computed.issues)},
-            )
-        for name, value in computed.fields.items():
-            found = computed.evidence.get(name) or Evidence("not_applicable")
-            db.add(
-                ExtractionField(
-                    extraction_run_id=run.id,
-                    name=name,
-                    original_value=value,
-                    value=value,
-                    confidence=computed.confidence_by_field.get(name),
-                    evidence_status=found.status,
-                    page_number=found.page,
-                    source_text=found.snippet,
-                )
-            )
-        db.add(UsageRecord(organization_id=job.organization_id, metric="documents_processed", quantity=1, document_id=document.id))
-        db.add(UsageRecord(organization_id=job.organization_id, metric="pages_processed", quantity=pages, document_id=document.id))
-        total_tokens = int(prompt_tokens or 0) + int(completion_tokens or 0)
-        if total_tokens > 0 and provider in ("openai", "gemini", "vertex"):
-            db.add(UsageRecord(organization_id=job.organization_id, metric="ai_tokens_used", quantity=total_tokens, document_id=document.id))
-        if run.estimated_cost and run.estimated_cost > 0:
-            db.add(UsageRecord(
-                organization_id=job.organization_id,
-                metric="ai_cost_microusd",
-                quantity=max(1, round(run.estimated_cost * 1_000_000)),
-                document_id=document.id,
-            ))
-        # Same transaction: the outbox row exists if and only if the new content is committed.
-        _persist_steps(db, job.id, log, None)
-        return True
-
-
-def _commit_failure(claim: _Claim, error: ProcessingError, log: _StepLog) -> str:
-    """Record a failed attempt. Returns ``retry``, ``failed`` or ``ignored``."""
-    with SessionLocal.begin() as db:
-        job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == claim.job_id).with_for_update())
-        if not _owns(job, claim):
-            return "ignored"  # someone else owns (or already finished) the job
-        assert job is not None
-        retry = error.retryable and job.retry_count < MAX_RETRIES
-        _persist_steps(db, job.id, log, error.code)
-        if error.usage:
-            # Cumulative for this job (the attempt started from spent_usage), never reset by a
-            # failure that happened before any LLM call.
-            job.spent_usage = dict(error.usage)
-        if retry:
-            job.status = JobStatus.queued
-            job.retry_count += 1
-            job.enqueued_at = utcnow()
-            job.failure_code = "PROCESSING_RETRY"
-            job.failure_message = _failure_message("PROCESSING_RETRY")
-            return "retry"
-        job.status = JobStatus.failed
-        job.failure_code = error.code
-        job.failure_message = _failure_message(error.code)
-        job.completed_at = utcnow()
-        spent = job.spent_usage or {}
-        if error.code in ("LLM_SCHEMA_INVALID", "COST_BUDGET_EXCEEDED") or int(spent.get("llm_calls") or 0) > 0:
-            # Tokens of rejected answers, of windows answered before the provider failed, and of
-            # earlier attempts were all paid for: keep them on the failed run.
-            provider = settings().llm_provider
-            prompt_tokens = spent.get("prompt_tokens")
-            completion_tokens = spent.get("completion_tokens")
-            cost = (
-                estimate_cost(prompt_tokens, completion_tokens)
-                if provider in ("openai", "gemini", "vertex")
-                else 0.0
-            )
-            db.add(
-                ExtractionRun(
-                    job_id=job.id,
-                    organization_id=job.organization_id,
-                    document_id=claim.document_id,
-                    provider=provider,
-                    model=llm_model(),
-                    status=RunStatus.failed,
-                    error=error.code,
-                    result={},
-                    requires_review=True,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    estimated_cost=cost,
-                )
-            )
-            if cost:
-                LLM_ESTIMATED_COST_TOTAL.labels(provider).inc(cost)
-        return "failed"
 
 
 def _enqueue_index(organization_id: uuid.UUID, document_id: uuid.UUID) -> None:
