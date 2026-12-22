@@ -58,6 +58,32 @@ jobs:
         run: >-
           python -m app.evaluation.rag --corpus extended --retrieval hybrid --answer-mode generative
           --output-dir eval_reports/generative --min-citation-accuracy 1.0 --min-abstention-accuracy 1.0
+      # The hashing embedder above matches words, so paraphrased questions miss by design. These steps
+      # measure the embedder that staging and production use (EMBEDDING_MODEL, fastembed ONNX) on the
+      # same questions. The model files are cached between runs; on a miss they are downloaded once and
+      # checked by scripts/fetch_models.py, and the evaluation itself then loads them offline.
+      - name: Cache the semantic embedding model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/docmind-models
+          key: models-paraphrase-multilingual-MiniLM-L12-v2-${{ hashFiles('backend/requirements-lock.txt') }}
+      - name: Fetch the semantic embedding model
+        env:
+          EMBEDDING_PROVIDER: local
+          EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
+          EMBEDDING_LOCAL_FILES_ONLY: "false"
+        run: python scripts/fetch_models.py
+      - name: RAG quality gate, semantic embedder (paraphrases)
+        env:
+          EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
+        run: >-
+          python -m app.evaluation.rag --embedder local --output-dir eval_reports/semantic
+      - name: RAG quality gate, semantic embedder, extended corpus
+        env:
+          EMBEDDING_CACHE_DIR: ${{ github.workspace }}/.cache/docmind-models
+        run: >-
+          python -m app.evaluation.rag --embedder local --corpus extended --retrieval hybrid
+          --output-dir eval_reports/semantic-extended
       - name: Keep the evaluation report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

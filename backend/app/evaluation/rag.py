@@ -326,7 +326,8 @@ def _embedder(name: str, model: str | None = None) -> Embedder:
     from app.ingestion.embeddings import LocalEmbedder
 
     cfg = settings()
-    return LocalEmbedder(model or cfg.embedding_model, local_files_only=cfg.embedding_local_files_only)
+    return LocalEmbedder(model or cfg.embedding_model, local_files_only=cfg.embedding_local_files_only,
+                         cache_dir=str(cfg.embedding_cache_dir) if cfg.embedding_cache_dir else None)
 
 
 def _generator(name: str) -> Any:
