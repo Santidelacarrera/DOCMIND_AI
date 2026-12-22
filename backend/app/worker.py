@@ -579,15 +579,16 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     _set_status(claim.job_id, JobStatus.validating)
     log.start("validation")
     fields = result["fields"]
-    # Calibrated when a map fitted for this provider is configured (app.calibration); the review
-    # thresholds below then compare against observed accuracy, not the model's own number.
-    calibration = calibration_mod.active(settings().llm_provider)
+    # Calibrated when a usable map fitted for this provider and model is configured (app.calibration);
+    # the review thresholds below then compare against observed accuracy, not the model's own number.
+    calibration = calibration_mod.active(settings().llm_provider, llm_model())
     confidence_by_field: dict[str, float | None] = {
         str(name): _calibrated(calibration, clamp_confidence(value))
         for name, value in (result.get("confidence") or {}).items()
     }
     if calibration is not None:
-        result["confidence_calibration"] = {"provider": calibration.provider, "n": calibration.n}
+        result["confidence_calibration"] = {"provider": calibration.provider, "model": calibration.model,
+                                            "n": calibration.n}
     known = {name: score for name, score in confidence_by_field.items() if score is not None}
     issues = validate_fields(json_schema, fields, known)
     repairable = [i for i in issues if i["rule"] in ("schema", "cl_rut")]

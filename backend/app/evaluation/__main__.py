@@ -71,7 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     runner.write_reports(report, args.output_dir, f"report-{args.provider}")
     micro = report["extraction"]["micro"]
     if args.fit_calibration is not None:
-        _fit_calibration(report["_observations"], args.provider, args.fit_calibration)
+        from app.processing import llm_model
+
+        _fit_calibration(report["_observations"], args.provider, args.fit_calibration, llm_model() or "")
     if args.update_expected:
         import json
 
@@ -94,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _fit_calibration(observations: list[Any], provider: str, path: Path) -> None:
+def _fit_calibration(observations: list[Any], provider: str, path: Path, model: str = "") -> None:
     """Fit on the development documents, measure on the ones added later (never seen by the fit)."""
     import json
 
@@ -104,11 +106,12 @@ def _fit_calibration(observations: list[Any], provider: str, path: Path) -> None
     asserted = [o for o in observations if o.confidence is not None and o.evidence != "not_applicable"]
     train = [o for o in asserted if o.doc_id in corpus.DEVELOPMENT_IDS]
     test = [o for o in asserted if o.doc_id not in corpus.DEVELOPMENT_IDS]
-    fitted = calibration.fit([(o.confidence, o.correct) for o in train], provider)
+    fitted = calibration.fit([(o.confidence, o.correct) for o in train], provider, model)
     calibrated = [dataclasses.replace(o, confidence=fitted.apply(o.confidence)) for o in test]
     summary = {
         **fitted.to_json(),
         "fitted_on": f"{len(train)} values of the development documents",
+        "usable": fitted.n >= calibration.MIN_VALUES,
         "holdout": {
             "n": len(test),
             "ece_before": metrics.calibration(test)["ece"],
@@ -118,6 +121,9 @@ def _fit_calibration(observations: list[Any], provider: str, path: Path) -> None
     path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"calibration for {provider!r} written to {path}: holdout ECE "
           f"{summary['holdout']['ece_before']} -> {summary['holdout']['ece_after']} (n={len(test)})")
+    if not summary["usable"]:
+        print(f"this map was fitted on {fitted.n} values, under the {calibration.MIN_VALUES} the worker requires: "
+              "it will not be applied", file=sys.stderr)
 
 
 if __name__ == "__main__":
