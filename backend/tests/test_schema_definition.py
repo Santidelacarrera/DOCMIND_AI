@@ -42,12 +42,20 @@ def test_a_valid_schema_still_reports_field_errors() -> None:
     assert [i["field"] for i in issues] == ["a"]
 
 
-REMOTE = {"type": "object", "properties": {"a": {"$ref": "http://169.254.169.254/latest/meta-data/"}}}
-MISSING = {"type": "object", "properties": {"a": {"$ref": "#/$defs/nope"}}}
+def _ref(target: str) -> dict[str, object]:
+    return {"type": "object", "properties": {"a": {"$ref": target}}}
+
+
+REMOTE = _ref("http://169.254.169.254/latest/meta-data/")
+MISSING = _ref("#/$defs/nope")
+# Every way a reference could leave the schema: a URL, a file, a path next to the schema, an anchor.
+OUTSIDE = [REMOTE, _ref("https://example.invalid/s.json"), _ref("file:///etc/passwd"), _ref("other.json"),
+           _ref("../schemas/other.json#/x"), _ref("#anchor"),
+           {"type": "object", "properties": {"a": {"$dynamicRef": "https://example.invalid/s.json"}}}]
 LOCAL = {"type": "object", "$defs": {"name": {"type": "string"}}, "properties": {"a": {"$ref": "#/$defs/name"}}}
 
 
-@pytest.mark.parametrize("schema", [REMOTE, MISSING])
+@pytest.mark.parametrize("schema", [*OUTSIDE, MISSING])
 def test_a_reference_outside_the_schema_is_refused_when_created(client, register, schema) -> None:
     acct = register()
     response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=ref", json=schema,
@@ -63,19 +71,30 @@ def test_a_reference_inside_the_schema_is_accepted(client, register) -> None:
     assert [i["field"] for i in _schema_issues(LOCAL, {"a": 1})] == ["a"]
 
 
-@pytest.mark.parametrize("schema", [REMOTE, MISSING])
+@pytest.mark.parametrize("schema", [*OUTSIDE, MISSING])
 def test_a_saved_schema_with_a_bad_reference_is_an_issue_and_never_fetched(schema, monkeypatch) -> None:
+    import builtins
     import urllib.request
+
+    real_open = builtins.open
 
     def no_fetch(*_: object, **__: object) -> None:
         raise AssertionError("a schema reference made a network request")
 
+    def no_reference_file(file: object, *args: object, **kwargs: object) -> object:
+        if str(file).endswith(("passwd", "other.json")):
+            raise AssertionError(f"a schema reference opened {file}")
+        return real_open(file, *args, **kwargs)  # type: ignore[call-overload]
+
+    # urlopen also serves file:// URLs, so this covers the network and local files alike.
     monkeypatch.setattr(urllib.request, "urlopen", no_fetch)
+    monkeypatch.setattr(builtins, "open", no_reference_file)
     assert _schema_issues(schema, {"a": "x"}) == [
         {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
 
 
-def test_the_local_validator_never_fetches_even_when_asked_directly(monkeypatch) -> None:
+@pytest.mark.parametrize("schema", OUTSIDE[:-1])  # the last one is $dynamicRef, which does not resolve this way
+def test_the_local_validator_never_fetches_even_when_asked_directly(schema, monkeypatch) -> None:
     import urllib.request
 
     from referencing.exceptions import Unresolvable
@@ -87,4 +106,4 @@ def test_the_local_validator_never_fetches_even_when_asked_directly(monkeypatch)
 
     monkeypatch.setattr(urllib.request, "urlopen", no_fetch)
     with pytest.raises(Unresolvable):
-        list(local_validator(REMOTE).iter_errors({"a": "x"}))
+        list(local_validator(schema).iter_errors({"a": "x"}))
