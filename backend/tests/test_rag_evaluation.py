@@ -250,11 +250,18 @@ def test_a_semantic_failure_is_explained_with_the_best_and_the_expected_sentence
     assert why.startswith("threshold 0.5; best similarity ")
     assert "expected similarity " in why and "rank 1/" in why and "50 euros" in why
     assert "expected fact not in any retrieved sentence" in rag._diagnose(pipeline, tenant, question, "no está", hits, None)
+    margin = rag._diagnose(pipeline, tenant, question, None, hits, 0.5)  # a question that must abstain
+    assert margin.startswith("threshold 0.5; best similarity ") and "expected" not in margin
 
     line = rag.to_markdown({**report, "results": [{
         "tenant": "aurora", "category": "paraphrase", "question": question, "expected": ["codigo.docx, p.1"],
         "citations": [], "abstained": True, "answer": ABSTENTION, "notes": ["abstained"], "diagnosis": why}]})
     assert f"  * {why}" in line
+
+    abstain = rag.to_markdown({**report, "results": [{
+        "tenant": "aurora", "category": "unanswerable", "question": "¿Color favorito?", "expected": [],
+        "citations": [], "abstained": True, "answer": ABSTENTION, "notes": [], "diagnosis": margin}]})
+    assert "## Closest sentence for questions that must abstain" in abstain and margin in abstain
 
 
 def test_a_lexical_run_carries_no_diagnosis(report: dict) -> None:
