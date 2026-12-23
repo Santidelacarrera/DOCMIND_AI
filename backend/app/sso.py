@@ -9,7 +9,7 @@ import json
 import secrets
 import time
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -80,13 +80,26 @@ def open_oidc_state(token: str | None, expected_state: str, jwt_secret: str) -> 
     return str(data["v"])
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _safe_url(url: object) -> bool:
+    """https, or plain http only to this machine (a local IdP in development). The authorization code,
+    the client secret and the access token travel to these addresses, and a staging IdP on another host
+    carries a real secret too, so clear text is refused in every environment, not only in production."""
+    parts = urlsplit(str(url))
+    if parts.scheme == "https" and parts.hostname:
+        return True
+    return parts.scheme == "http" and (parts.hostname or "") in _LOOPBACK_HOSTS
+
+
 def fetch_oidc_discovery() -> dict[str, Any]:
     cfg = settings()
     issuer = (cfg.oidc_issuer_url or "").strip().rstrip("/")
-    if cfg.is_production and not issuer.startswith("https://"):
-        raise HTTPException(503, "SSO_OIDC_UNSAFE_ISSUER")
     if not issuer.startswith(("https://", "http://")):
         raise HTTPException(503, "SSO_OIDC_INVALID_ISSUER")
+    if not _safe_url(issuer) or (cfg.is_production and not issuer.startswith("https://")):
+        raise HTTPException(503, "SSO_OIDC_UNSAFE_ISSUER")
     try:
         resp = httpx.get(f"{issuer}/.well-known/openid-configuration", timeout=10.0)
         resp.raise_for_status()
@@ -96,13 +109,18 @@ def fetch_oidc_discovery() -> dict[str, Any]:
     if not isinstance(doc, dict) or not doc.get("authorization_endpoint") or not doc.get("token_endpoint"):
         raise HTTPException(503, "SSO_OIDC_DISCOVERY_INVALID")
     # OpenID Connect Discovery 1.0, section 4.3: the document must name the issuer it was fetched for.
-    # Otherwise the login would trust endpoints that belong to another provider.
+    # Otherwise the login would trust endpoints that belong to another provider. A trailing slash is
+    # ignored on both sides: some providers (Auth0, for one) publish their issuer with it.
     if str(doc.get("issuer") or "").strip().rstrip("/") != issuer:
         raise HTTPException(503, "SSO_OIDC_ISSUER_MISMATCH")
-    # The code, the client secret and the access token travel to these endpoints: never in clear text
-    # in production, even when the issuer itself is https.
-    endpoints = [doc["authorization_endpoint"], doc["token_endpoint"], doc.get("userinfo_endpoint") or "https://"]
-    if cfg.is_production and not all(str(url).startswith("https://") for url in endpoints):
+    # The same rule as the issuer for every address the login sends something to. The id_token is not
+    # used (the email comes from userinfo), so jwks_uri is not checked; check it too if that changes.
+    endpoints = [doc["authorization_endpoint"], doc["token_endpoint"]]
+    if doc.get("userinfo_endpoint"):
+        endpoints.append(doc["userinfo_endpoint"])
+    if not all(_safe_url(url) for url in endpoints) or (
+        cfg.is_production and not all(str(url).startswith("https://") for url in endpoints)
+    ):
         raise HTTPException(503, "SSO_OIDC_UNSAFE_ENDPOINT")
     return doc
 

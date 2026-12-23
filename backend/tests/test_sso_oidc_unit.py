@@ -145,6 +145,23 @@ def test_discovery_refuses_plain_http_in_production_and_odd_schemes_anywhere(cfg
     assert _code(exc) == (503, "SSO_OIDC_INVALID_ISSUER")
 
 
+@pytest.mark.parametrize("issuer", ["http://idp.example", "http://10.0.0.5:8080", "http://idp.localhost.evil"])
+def test_discovery_refuses_a_plain_http_issuer_off_this_machine_in_every_environment(cfg, monkeypatch, issuer) -> None:
+    monkeypatch.setattr(cfg, "environment", "staging")
+    monkeypatch.setattr(cfg, "oidc_issuer_url", issuer)
+    with pytest.raises(HTTPException) as exc:
+        sso.fetch_oidc_discovery()
+    assert _code(exc) == (503, "SSO_OIDC_UNSAFE_ISSUER")
+
+
+def test_discovery_allows_a_local_http_idp_outside_production(cfg, monkeypatch) -> None:
+    local = {"issuer": "http://localhost:8081", "authorization_endpoint": "http://localhost:8081/authorize",
+             "token_endpoint": "http://127.0.0.1:8081/token", "userinfo_endpoint": "http://localhost:8081/userinfo"}
+    monkeypatch.setattr(cfg, "oidc_issuer_url", "http://localhost:8081")
+    monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: _Resp(local))
+    assert sso.fetch_oidc_discovery() == local
+
+
 @pytest.mark.parametrize(("answer", "detail"), [
     (_Resp({}, status=500), "SSO_OIDC_DISCOVERY_FAILED"),
     (_Resp(ValueError("not json")), "SSO_OIDC_DISCOVERY_FAILED"),
@@ -181,16 +198,24 @@ def test_discovery_refuses_a_document_for_another_issuer(cfg, monkeypatch, issue
     assert _code(exc) == (503, "SSO_OIDC_ISSUER_MISMATCH")
 
 
+@pytest.mark.parametrize("environment", ["production", "staging", "test"])
 @pytest.mark.parametrize("endpoint", ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"])
-def test_discovery_refuses_a_clear_text_endpoint_in_production(cfg, monkeypatch, endpoint) -> None:
-    monkeypatch.setattr(cfg, "environment", "production")
+def test_discovery_refuses_a_clear_text_endpoint_in_every_environment(cfg, monkeypatch, endpoint, environment) -> None:
+    monkeypatch.setattr(cfg, "environment", environment)
     doc = {**DISCOVERY, endpoint: "http://idp.example/x"}
     monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: _Resp(doc))
     with pytest.raises(HTTPException) as exc:
         sso.fetch_oidc_discovery()
     assert _code(exc) == (503, "SSO_OIDC_UNSAFE_ENDPOINT")
-    monkeypatch.setattr(cfg, "environment", "test")  # outside production a local IdP may use http
-    assert sso.fetch_oidc_discovery() == doc
+
+
+def test_discovery_refuses_a_local_http_endpoint_in_production(cfg, monkeypatch) -> None:
+    monkeypatch.setattr(cfg, "environment", "production")
+    doc = {**DISCOVERY, "token_endpoint": "http://localhost:8081/token"}
+    monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: _Resp(doc))
+    with pytest.raises(HTTPException) as exc:
+        sso.fetch_oidc_discovery()
+    assert _code(exc) == (503, "SSO_OIDC_UNSAFE_ENDPOINT")
 
 
 # -------------------------------------------------------------------- code exchange
