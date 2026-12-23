@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 const API = process.env.E2E_API_URL ?? "http://localhost:8000";
 const PASSWORD = "correct-horse-battery-staple";
