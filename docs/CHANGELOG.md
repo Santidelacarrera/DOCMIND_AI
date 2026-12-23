@@ -38,6 +38,7 @@
 - Un webhook de facturación firmado pero mal formado (`data` o `metadata` que no son objetos, o un monto que no es un entero válido) responde 400 `INVALID_WEBHOOK_PAYLOAD` en vez de 500 (#175). Desde #178 el monto tiene que ser un entero JSON entre 0 y 2.147.483.647 centavos: se rechazan los decimales, `true`/`false`, los negativos (un reembolso llega como `payment.refunded` con monto positivo) y los montos más grandes; un monto ausente cuenta como 0.
 - El límite de peticiones usa un solo cliente de Redis por proceso, en vez de abrir una conexión nueva en cada petición, y corta en un segundo una lectura que Redis no contesta (antes podía quedarse esperando). Si Redis no responde sigue saliendo 503 `RATE_LIMIT_UNAVAILABLE`.
 - Un `userinfo` del proveedor OIDC que no es un objeto responde 401 `OIDC_EXCHANGE_FAILED` en vez de 500 (#171).
+- El inicio de sesión con SSO comprueba que el documento de descubrimiento del proveedor OIDC nombre el mismo `issuer` que `OIDC_ISSUER_URL` (con o sin barra final), y en producción que sus direcciones de autorización, token y userinfo sean https. Si no, responde 503 `SSO_OIDC_ISSUER_MISMATCH` o `SSO_OIDC_UNSAFE_ENDPOINT`, sin mandar el código ni el secreto del cliente.
 
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
