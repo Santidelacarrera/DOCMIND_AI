@@ -282,19 +282,19 @@ def _subschemas(node: dict[str, Any]) -> list[Any]:
     return [child for child in out if isinstance(child, dict)]
 
 
-def _expansion_too_large(json_schema: Any) -> bool:
-    """Whether following every "$ref" unfolds the schema into more than MAX_SCHEMA_EXPANSION subschemas.
-    A reference already open MAX_FIELDS_DEPTH times on the current path is not followed again: that is a
-    recursive tree as deep as any value we accept. Stops as soon as the cap is passed, so the check itself
-    costs at most the cap."""
+def _expansion_size(json_schema: Any, cap: int = MAX_SCHEMA_EXPANSION) -> int:
+    """How many subschemas the schema unfolds into once every "$ref" is followed, counted up to ``cap + 1``
+    (the walk stops there, so the check itself costs at most the cap). A reference already open
+    MAX_FIELDS_DEPTH times on the current path is not followed again: that is a recursive tree as deep as
+    any value we accept."""
     count = 0
     stack: list[tuple[dict[str, Any], tuple[int, ...]]] = (
         [(json_schema, ())] if isinstance(json_schema, dict) else [])
     while stack:
         node, open_refs = stack.pop()
         count += 1
-        if count > MAX_SCHEMA_EXPANSION:
-            return True
+        if count > cap:
+            return count
         children = [(child, open_refs) for child in _subschemas(node)]
         for key in ("$ref", "$dynamicRef"):
             if isinstance(node.get(key), str):
@@ -302,7 +302,32 @@ def _expansion_too_large(json_schema: Any) -> bool:
                 if ok and isinstance(target, dict) and open_refs.count(id(target)) < MAX_FIELDS_DEPTH:
                     children.append((target, (*open_refs, id(target))))
         stack.extend(children)
-    return False
+    return count
+
+
+def _expansion_too_large(json_schema: Any) -> bool:
+    """Whether following every "$ref" unfolds the schema into more than MAX_SCHEMA_EXPANSION subschemas."""
+    return _expansion_size(json_schema) > MAX_SCHEMA_EXPANSION
+
+
+# The expansion cap bounds the work for one value, but "items", "additionalProperties" and the like apply a
+# subschema to every element, so a long array (or arrays of arrays) multiplies it. Validation applies at
+# most (subschemas in the expansion) x (values in the fields) checks; past this budget the answer is
+# reported instead of validated. A typical schema (tens of subschemas) still allows thousands of values.
+MAX_VALIDATION_WORK = 200_000
+
+
+def _value_count(fields: Any) -> int:
+    count = 0
+    stack: list[Any] = [fields]
+    while stack:
+        value = stack.pop()
+        count += 1
+        if isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return count
 
 
 def _fields_too_deep(fields: Any) -> bool:
@@ -336,7 +361,7 @@ def definition_problem(json_schema: Any) -> str | None:
 
 # Schema issues that asking the model again cannot fix: the schema itself is unusable, or the value was
 # refused before validation. The worker leaves them out of the paid repair request.
-NOT_REPAIRABLE = frozenset({"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP"})
+NOT_REPAIRABLE = frozenset({"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP", "FIELDS_TOO_LARGE"})
 
 
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
@@ -355,6 +380,8 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
         # model) could unfold a recursive schema further, so it is reported instead of validated.
         if _fields_too_deep(fields):
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
+        if _expansion_size(json_schema) * _value_count(fields) > MAX_VALIDATION_WORK:
+            return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"}]
         errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
     except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
