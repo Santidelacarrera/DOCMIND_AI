@@ -184,17 +184,22 @@ def _is_code(compact: str, parts: int) -> bool:
     return parts > 1 or (digits >= 2 and len(compact) >= 4)
 
 
+# Labels written before an identity number: "RUT 12345678-K" is the code 12345678-K, not RUT12345678K.
+_ID_LABELS = frozenset({"rut", "run", "dni", "nif", "cif", "nie", "cuit", "cuil", "rfc", "nit", "ruc", "ci", "id",
+                        "nro", "num", "no", "n"})
+
+
 def _joins(text: str, prev: "re.Match[str]", nxt: "re.Match[str]") -> bool:
     gap = text[prev.end():nxt.start()]
     if len(gap) == 1 and gap in _CODE_JOINERS:
         return True
-    # "QK 2290": a short upper-case letter group followed by digits, one space apart. Not when the
-    # number goes on as a code of its own ("RUT 12345678-K" is the code 12345678-K, not RUT12345678K).
+    # "QK 2290": a short upper-case letter group followed by digits, one space apart, and "QK 2290-A" with
+    # its suffix. Not after an identity label, where the number goes on as a code of its own.
     word = prev.group()
     after = text[nxt.end():nxt.end() + 2]
     continues = len(after) == 2 and after[0] in _CODE_JOINERS and (after[1].isalnum())
     return (gap == " " and word.isalpha() and word.isupper() and len(word) <= 5 and nxt.group().isdigit()
-            and not continues)
+            and not (continues and word.casefold() in _ID_LABELS))
 
 
 def _code_runs(text: str) -> list[list[str]]:
