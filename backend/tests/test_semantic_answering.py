@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Sequence
 
 import pytest
+from pydantic import SecretStr
 
 from app.ingestion import answering
 from app.ingestion.answering import ABSTENTION, CALIBRATED_SIMILARITY, answer
@@ -125,7 +126,7 @@ def test_the_api_reports_a_model_mismatch_as_503(client, register, monkeypatch: 
     assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDING_MODEL_MISMATCH")
 
 
-@pytest.mark.parametrize("route", ["ask", "project_ask"])
+@pytest.mark.parametrize("route", ["ask", "project_ask", "assistant"])
 def test_an_embedder_that_cannot_be_built_is_a_503_without_the_reason(
     client, register, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
@@ -143,9 +144,13 @@ def test_an_embedder_that_cannot_be_built_is_a_503_without_the_reason(
 
     monkeypatch.setattr(settings(), "qdrant_url", "https://qdrant.test")
     monkeypatch.setattr(vector_index, "get_pipeline", refuse)
-    url = f"/api/v1/ask?organization_id={acct.org}" if route == "ask" else (
-        f"/api/v1/projects/{project}/ask?organization_id={acct.org}"
-    )
+    monkeypatch.setattr(settings(), "ask_mode", "extractive")
+    monkeypatch.setattr(settings(), "conversation_encryption_key", SecretStr("test-conversation-secret-0123456789"))
+    url = {  # the assistant reaches the index through app.agent, not app.routers.ask (mejora 54)
+        "ask": f"/api/v1/ask?organization_id={acct.org}",
+        "project_ask": f"/api/v1/projects/{project}/ask?organization_id={acct.org}",
+        "assistant": f"/api/v1/assistant/chat?organization_id={acct.org}",
+    }[route]
     r = client.post(url, json={"question": PARAPHRASE}, headers=acct.headers)
     assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDER_UNAVAILABLE")
     assert "/srv/models" not in r.text and "MODEL_LOCK_MISMATCH" not in r.text

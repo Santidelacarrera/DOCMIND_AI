@@ -19,6 +19,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app import request_context, rls
 from app.core import settings
 from app.db import get_db
+from app.ingestion.embeddings import EmbedderUnavailable
 from app.limits import MaxBodySizeMiddleware
 from app.logging_config import configure_logging
 from app.metrics import PrometheusMiddleware, metrics_response
@@ -47,6 +48,17 @@ async def _database_unavailable(request: Request, exc: Exception) -> JSONRespons
     Nothing is half-written: every request runs in one transaction that never committed."""
     logger.error("database unavailable", extra={"error": type(exc).__name__, "path": request.url.path})
     return JSONResponse({"detail": "DATABASE_UNAVAILABLE"}, status_code=503, headers={"Retry-After": "5"})
+
+
+@app.exception_handler(EmbedderUnavailable)
+async def _embedder_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """The embedding model could not be loaded (files that differ from models.lock.json under
+    MODEL_LOCK_POLICY=enforce, fastembed or the model missing): a 503 with a stable code for every route
+    that needs it (ask, conversations, the assistant). The reason can name a folder on the server, so it
+    goes to the log only."""
+    logger.error("embedder unavailable", extra={"error": str(exc), "path": request.url.path})
+    return JSONResponse({"detail": "EMBEDDER_UNAVAILABLE"}, status_code=503)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in _config.cors_origins.split(",") if o.strip()],
