@@ -1,6 +1,6 @@
 # Integración Comercial de Billing y Pasarelas de Pago (Chile y Global)
 
-> **Estado:** Arquitectura de adaptadores (con llamadas HTTP reales vía `httpx` para Stripe, Mercado Pago y Transbank cuando `BILLING_LIVE_ENABLED=true`, más modo Sandbox determinista por defecto), máquina de estados normalizada, idempotencia, conciliación, morosidad (dunning) y webhooks firmados **COMPLETADOS Y PROBADOS CON `MockTransport` Y EN SANDBOX**. La activación de cobros reales (`BILLING_LIVE_ENABLED=true`) contra cuentas comerciales está **BLOQUEADA POR CREDENCIALES COMERCIALES** del propietario.
+> **Estado:** Arquitectura de adaptadores (con llamadas HTTP reales vía `httpx` para Stripe, Mercado Pago y Transbank cuando `BILLING_LIVE_ENABLED=true`, más modo Sandbox determinista por defecto), máquina de estados normalizada, idempotencia, conciliación, morosidad (dunning) y webhooks firmados **COMPLETADOS Y PROBADOS CON `MockTransport` Y EN SANDBOX**. La activación de cobros reales (`BILLING_LIVE_ENABLED=true`) contra cuentas comerciales está **BLOQUEADA POR CREDENCIALES COMERCIALES** del propietario. Además falta traducir el formato de los eventos de cada pasarela al de DOCMIND (ver «Formato de los eventos» en la sección 3): hoy un evento real se rechaza.
 
 ---
 
@@ -63,6 +63,18 @@ Todos los estados externos de cada pasarela se normalizan a los 7 estados canón
 2. **Protección contra Replay**: rechaza con `400 WEBHOOK_TIMESTAMP_OUT_OF_RANGE` cualquier evento fuera de la ventana `BILLING_WEBHOOK_TOLERANCE_SECONDS` (300 s por defecto).
 3. **Idempotencia**: si `(provider, event_id)` ya existe en `billing_webhook_events`, devuelve `200 {"received": true, "duplicate": true}` sin volver a aplicar efectos.
 4. **El frontend nunca confirma pagos**: la redirección del navegador tras el checkout es meramente informativa; solo el webhook firmado activa o renueva la suscripción en producción.
+
+### Formato de los eventos: falta traducir el de cada pasarela (antes de `BILLING_LIVE_ENABLED=true`)
+
+`POST /api/v1/billing/webhooks/{provider}` solo lee el formato propio de DOCMIND: `event_id`, `event_type` (uno de los ocho de arriba), `organization_id` y `data.amount_cents`, firmado con `BILLING_WEBHOOK_SECRET` sobre `<ts>.<cuerpo>`. Ninguna pasarela manda ese formato, así que hoy un evento real se rechaza con `400 UNSUPPORTED_WEBHOOK_EVENT` aunque la firma sea válida. Falla cerrado (no se activa ni se cobra nada por error), pero también significa que con cobros reales ninguna suscripción se activaría. Falta una traducción por pasarela antes de `_parse_common_event`:
+
+| Pasarela | Qué manda | Qué hay que hacer |
+|---|---|---|
+| Stripe | Tipos propios (`invoice.paid`, `customer.subscription.updated`…) con el monto dentro de `data.object` (`amount_paid`, `amount`) en la unidad menor de la moneda. CLP no tiene decimales en Stripe: `15000` son 15.000 pesos. La firma `Stripe-Signature` sí sigue el esquema `t=…,v1=…` sobre `<t>.<cuerpo>`, con el secreto `whsec_…` del endpoint | Mapear cada tipo a un evento de DOCMIND, tomar el monto de `data.object`, y la organización de la `metadata` que se puso al crear el checkout o la suscripción |
+| Mercado Pago | Solo `type`, `action` y `data.id`, sin monto. La firma de `x-signature` no cubre el cuerpo: se calcula sobre el `data.id`, la cabecera `x-request-id` y `ts` | Verificar con ese esquema, pedir el pago a la API con `data.id` y convertir su monto (en Mercado Pago viene como número en la unidad mayor) a la unidad menor que guarda DOCMIND |
+| Transbank (Webpay Plus) | No manda webhooks. El pago se confirma cuando el backend hace el *commit* de la transacción con el `token_ws` que llega a la URL de retorno; un POST sin `token_ws` (tiempo agotado o cancelación) es un pago fallido | Un endpoint de retorno que haga el *commit* y registre el resultado como evento de DOCMIND, con la misma deduplicación |
+
+En DOCMIND, `amount_cents` es siempre la unidad menor de la moneda: centavos en USD y pesos en CLP (el adaptador de Mercado Pago ya envía CLP sin dividir). La traducción tiene que respetar eso. El test `test_a_real_provider_event_is_refused_until_it_is_translated` fija el comportamiento actual.
 
 ---
 
