@@ -139,7 +139,21 @@ def verify(cache_dir: str, model: str, policy: str) -> str | None:
         problem = f"models.lock.json cannot be read: {exc}"
     if problem is None:
         return None
+    remedy = _remedy(cache_dir, model)
     if policy == "enforce":
-        raise ValueError(f"MODEL_LOCK_MISMATCH: {problem}")
-    logger.error("local model does not match models.lock.json", extra={"model": model, "problem": problem})
+        raise ValueError(f"MODEL_LOCK_MISMATCH: {problem}; {remedy}")
+    logger.error("local model does not match models.lock.json",
+                 extra={"model": model, "problem": problem, "remedy": remedy})
     return problem
+
+
+def _remedy(cache_dir: str, model: str) -> str:
+    """What an operator does about a mismatch. The files are left in place: deleting a shared cache from a
+    running process could pull it from under another worker, and the next start would refuse it anyway."""
+    try:
+        entry = load_lock().get(model)
+    except (OSError, ValueError):
+        entry = None
+    folder = _model_dir(Path(cache_dir), str(entry["source"])) if isinstance(entry, dict) and entry.get("source") \
+        else Path(cache_dir)
+    return f"remove {folder} and run scripts/fetch_models.py, which downloads the model again and checks it"

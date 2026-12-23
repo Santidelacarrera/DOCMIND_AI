@@ -162,3 +162,16 @@ def test_a_download_that_does_not_match_is_refused_under_enforce(tmp_path, monke
     fake_local.writes = b"tampered"
     with pytest.raises(EmbedderUnavailable, match="MODEL_LOCK_MISMATCH"):
         build_embedder(settings())
+
+
+def test_a_mismatch_says_which_folder_to_remove_and_leaves_the_files(tmp_path, caplog) -> None:
+    # Security and QA on #168: a download that does not match stays on disk, so the error says what to remove.
+    cache = _cache(tmp_path, b"tampered")
+    folder = cache / ("models--" + SOURCE.replace("/", "--"))
+    with pytest.raises(ValueError) as exc:
+        model_lock.verify(str(cache), MODEL, "enforce")
+    assert f"remove {folder}" in str(exc.value) and "fetch_models.py" in str(exc.value)
+    assert (folder / "snapshots" / "abc" / "model_optimized.onnx").read_bytes() == b"tampered"
+    with caplog.at_level("ERROR", logger="docmind.model_lock"):
+        model_lock.verify(str(cache), MODEL, "warn")
+    assert any(str(folder) in str(getattr(r, "remedy", "")) for r in caplog.records)
