@@ -181,7 +181,9 @@ def test_a_saved_schema_that_unfolds_into_too_much_work_is_an_issue_and_cheap_to
     started = time.monotonic()
     assert _schema_issues(_diamond(60), {"x": "v"}) == [
         {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
-    assert time.monotonic() - started < 5  # the check stops at the cap; validating it would never end
+    # The check stops at the cap (about 40 ms locally); validating this schema would never end. One
+    # second leaves room for a slow CI runner and still catches a check that walks much more than the cap.
+    assert time.monotonic() - started < 1
 
 
 def test_a_small_diamond_is_still_fine() -> None:
