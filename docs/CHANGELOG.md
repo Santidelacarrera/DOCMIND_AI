@@ -23,6 +23,7 @@
 - El cliente de la API solo envía peticiones a rutas del host de la API: una ruta que apunte a otro servidor se rechaza antes de mandar la cookie de sesión o el token CSRF (#160). El enlace de SSO, el chat en vivo, la descarga y las tres exportaciones pasan por la misma regla (#165).
 - El build del frontend exige la versión de Node que declara `package.json` (`engine-strict`, #165).
 - Si `NEXT_PUBLIC_API_URL` está mal configurada, la página del documento y la de inicio de sesión ya no fallan al dibujarse: el motivo queda en la consola del navegador (#174), y desde #179 los botones con ese enlace inválido (SSO, descarga y exportaciones JSON, CSV y XLSX) ya no se dibujan.
+- `NEXT_PUBLIC_API_URL` tiene que ser un origen http o https sin ruta, usuario, parámetros ni espacios (por ejemplo `https://api.docmind.cl`). Si no lo es, el build del frontend falla con el motivo, porque ese valor entra en la política de seguridad de contenido y un `;` o una comilla podrían agregarle directivas.
 
 ### Operación
 - El informe de la evaluación RAG con un embedder semántico explica cada fallo con la similitud y el puesto de la mejor frase y de la esperada, y muestra qué tan cerca quedan las preguntas que deben abstenerse (#187). Desde #191 solo cuenta las frases que el paso de respuesta puede citar (sin contenido activo), así que un puesto del informe puede cambiar respecto de #187.
