@@ -71,6 +71,20 @@ El sistema evalúa el mismo pipeline que corre en producción ([`backend/app/ing
 
 La búsqueda encuentra todas las respuestas; lo que falla es el paso que decide si responder. Se abstiene en 4 de 8 (jueces/tribunales, adquisiciones/compras, jornadas en casa/teletrabajo, obsequio/regalos) y en 1 cita la frase equivocada de la página siguiente (pedir los días libres). Va hacia el lado seguro: ninguna respuesta sin evidencia y ninguna fuga entre organizaciones. `wrong_citations` cuenta aparte las respuestas que citan una página sin la respuesta, que son peores que una abstención. Las puertas de CI quedan en lo medido, `citation_accuracy` `0.375` y `wrong_citations` como máximo `1`, para ajustarlas cuando mejore el umbral semántico de evidencia (ADR-003) o la elección de frase; la meta de `wrong_citations` es `0`.
 
+**Por qué no basta con bajar el umbral (medido en CI el 2026-12-23, #187).** El informe semántico ahora da, para cada fallo, la similitud de la mejor frase y la de la esperada, y para cada pregunta que debe abstenerse, la de su frase más cercana. Umbral actual: `0.5`.
+
+| Caso | Mejor frase | Frase esperada |
+|---|---:|---:|
+| Tribunales (se abstiene) | 0.448, es la esperada | 0.448 |
+| Teletrabajo (se abstiene) | 0.464, es la esperada | 0.464 |
+| Obsequio (se abstiene) | 0.486, es la esperada | 0.486 |
+| Compras (se abstiene) | 0.461, otra frase | 0.362, puesto 3 |
+| Días libres (cita mal) | 0.597, otra frase | 0.485, puesto 2 |
+| Paternidad (debe abstenerse, corpus de paráfrasis) | 0.472, frase de vacaciones | — |
+| ZZ-0000 y RT-5512 (deben abstenerse, corpus extendido) | 0.471 | — |
+
+Las preguntas que deben abstenerse llegan hasta `0.472`, y las paráfrasis calladas están entre `0.448` y `0.486`. Con un umbral de `0.47` se respondería paternidad con la frase de vacaciones; con `0.48` solo se gana el obsequio, con un margen de `0.014`. La similitud de este modelo no separa los dos grupos, y en dos casos ni siquiera ordena primero la frase correcta. El siguiente paso de la mejora 24 es otra señal: un reranker de pares pregunta-frase o el modo generativo con verificación, medidos con estas mismas tablas. El umbral se deja en `0.5`.
+
 ---
 
 ## 3. Procedimiento para el corpus privado de 30–50 documentos reales (`backend/eval_private/`)
