@@ -8,6 +8,24 @@ const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
 ];
 
+// NEXT_PUBLIC_API_URL is built into the pages and the Content-Security-Policy, so a bad value stops the
+// build here. Same rule as apiOrigin() in lib/csp.ts (tests/unit/csp.test.ts checks that they agree).
+/** @param {string} raw @returns {string | null} */
+export function checkApiUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return `NEXT_PUBLIC_API_URL is not a URL: ${JSON.stringify(raw)}`;
+  }
+  const bad = (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
+    url.search || url.hash || (url.pathname !== "/" && url.pathname !== "") || raw.trim() !== raw;
+  return bad ? `NEXT_PUBLIC_API_URL must be an http(s) origin with no path: ${JSON.stringify(raw)}` : null;
+}
+
+const apiUrlProblem = checkApiUrl(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000");
+if (apiUrlProblem) throw new Error(apiUrlProblem);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
