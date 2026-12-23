@@ -266,3 +266,16 @@ def test_a_semantic_failure_is_explained_with_the_best_and_the_expected_sentence
 
 def test_a_lexical_run_carries_no_diagnosis(report: dict) -> None:
     assert all(r["diagnosis"] == "" for r in report["results"])  # HashingEmbedder is not semantic
+
+
+def test_the_diagnosis_ranks_the_same_sentences_the_answer_step_may_quote(report: dict) -> None:
+    """Mejora 57: one candidate list for both, so a rank in the report is a rank the answer step saw."""
+    from app.ingestion import answering
+
+    hits = [{"text": "Corta. Los regalos de proveedores con un valor superior a 50 euros deben declararse. "
+                     "<script>alert(1)</script> con texto suficiente para pasar el largo mínimo.", "score": 0.9}]
+    sentences = [s for s, _, _ in answering.semantic_candidates(hits)]
+    assert "Corta." not in sentences and all("<script" not in s for s in sentences)
+    pipeline, tenant = _one_doc_pipeline(PAGES)
+    why = rag._diagnose(pipeline, tenant, "¿Desde qué valor se declaran los regalos?", "50 euros", hits, 0.5)
+    assert f"rank 1/{len(sentences)}" in why

@@ -141,9 +141,7 @@ def _diagnose(pipeline: IngestionPipeline, tenant: str, question: str, contains:
     question, its rank among the candidate sentences and its lexical coverage. Diagnostic only."""
     from app.ingestion import answering
 
-    candidates = [
-        s for h in hits for s in (x.strip() for x in answering._SENTENCE.split(str(h.get("text", "")))) if len(s) > 15
-    ]
+    candidates = [sentence for sentence, _, _ in answering.semantic_candidates(hits)]
     if not candidates:
         return "no candidate sentences"
     vector = pipeline.query_vector(tenant_id=tenant, question=question)
