@@ -126,7 +126,7 @@ def test_the_api_reports_a_model_mismatch_as_503(client, register, monkeypatch: 
     assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDING_MODEL_MISMATCH")
 
 
-@pytest.mark.parametrize("route", ["ask", "project_ask", "assistant"])
+@pytest.mark.parametrize("route", ["ask", "project_ask", "assistant", "assistant_stream"])
 def test_an_embedder_that_cannot_be_built_is_a_503_without_the_reason(
     client, register, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
@@ -150,7 +150,39 @@ def test_an_embedder_that_cannot_be_built_is_a_503_without_the_reason(
         "ask": f"/api/v1/ask?organization_id={acct.org}",
         "project_ask": f"/api/v1/projects/{project}/ask?organization_id={acct.org}",
         "assistant": f"/api/v1/assistant/chat?organization_id={acct.org}",
+        # The stream builds the whole turn before its first byte, so the handler still answers 503.
+        "assistant_stream": f"/api/v1/assistant/chat/stream?organization_id={acct.org}",
     }[route]
     r = client.post(url, json={"question": PARAPHRASE}, headers=acct.headers)
-    assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDER_UNAVAILABLE")
+    assert (r.status_code, r.json()["detail"], r.headers.get("retry-after")) == (503, "EMBEDDER_UNAVAILABLE", "30")
     assert "/srv/models" not in r.text and "MODEL_LOCK_MISMATCH" not in r.text
+
+
+def test_the_realtime_voice_socket_reports_an_embedder_that_cannot_be_built(
+    client, register, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A WebSocket never reaches the HTTP exception handler: the socket answers with the same code and stays
+    open, instead of dropping the session with the reason in a traceback."""
+    from app import vector_index
+    from app.core import settings
+    from app.ingestion.embeddings import EmbedderUnavailable
+
+    acct = register()
+    acct.project()
+
+    def refuse() -> object:
+        raise EmbedderUnavailable("MODEL_LOCK_MISMATCH: model.onnx differs; remove /srv/models/models--Org--name")
+
+    monkeypatch.setattr(settings(), "feature_realtime_voice_enabled", True)
+    monkeypatch.setattr(settings(), "qdrant_url", "https://qdrant.test")
+    monkeypatch.setattr(settings(), "ask_mode", "extractive")
+    monkeypatch.setattr(settings(), "conversation_encryption_key", SecretStr("test-conversation-secret-0123456789"))
+    monkeypatch.setattr(vector_index, "get_pipeline", refuse)
+    with client.websocket_connect(
+        f"/api/v1/assistant/voice/realtime?organization_id={acct.org}", headers=acct.headers,
+    ) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "text_turn", "question": PARAPHRASE})
+        assert ws.receive_json() == {"type": "error", "detail": "EMBEDDER_UNAVAILABLE"}
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json()["type"] == "pong"  # the session survives
