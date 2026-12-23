@@ -101,7 +101,7 @@ A schema can have multiple versions (`POST /schemas/{id}/versions`); `GET /schem
 
 Every extraction asks the model for a 0–1 confidence score per field alongside the value itself (`ExtractionField.confidence`, also in the `GET .../extraction` response). Right after extraction, two independent checks run before the result is considered final:
 
-1. **JSON Schema conformance** — the extracted `fields` object is validated against the resolved schema version (`app.validation.validate_fields`).
+1. **JSON Schema conformance** — the extracted `fields` object is validated against the resolved schema version (`app.validation.validate_fields`). A `pattern` is checked with Python's `re` module, not an ECMAScript engine: the common syntax is the same, but ECMA-only forms (for example `\p{L}` Unicode classes, or `(?<name>...)` written for JavaScript) either fail to compile or match differently. Write and test patterns for Python.
 2. **Mandatory review** — fields named in `ALWAYS_REVIEW_FIELDS` (default `governing_law,counterparty`) are always flagged when they have a value, because the evaluation showed the model is confidently wrong on them.
 3. **Confidence thresholding** — any field below `CONFIDENCE_REVIEW_THRESHOLD` (default `0.70`) is flagged, regardless of schema validity.
 

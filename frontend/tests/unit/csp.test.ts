@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { contentSecurityPolicy, newNonce } from "../../lib/csp.ts";
+import { checkApiUrl } from "../../next.config.mjs";
+import { apiOrigin, contentSecurityPolicy, newNonce } from "../../lib/csp.ts";
 
 const directive = (policy: string, name: string) =>
   policy.split("; ").find((d) => d.startsWith(`${name} `)) ?? "";
@@ -29,6 +30,35 @@ describe("contentSecurityPolicy", () => {
 
   it("refuses a nonce that could break out of the directive", () => {
     assert.throws(() => contentSecurityPolicy("x' 'unsafe-inline", "https://api.example.cl", false));
+  });
+});
+
+const GOOD = ["https://api.example.cl", "https://api.example.cl/", "http://localhost:8000"];
+const BAD = [
+  "api.example.cl",
+  "https://api.example.cl/v1",
+  "https://api.example.cl; script-src *",
+  "https://api.example.cl 'unsafe-inline'",
+  " https://api.example.cl",
+  "https://user:pw@api.example.cl",
+  "https://api.example.cl?x=1",
+  "javascript:alert(1)",
+  "ftp://api.example.cl",
+];
+
+describe("apiOrigin", () => {
+  it("keeps only the origin of a good API URL", () => {
+    assert.deepEqual(GOOD.map(apiOrigin), ["https://api.example.cl", "https://api.example.cl", "http://localhost:8000"]);
+  });
+
+  it("refuses anything that is not a bare http(s) origin, so it cannot add a CSP directive", () => {
+    for (const raw of BAD) assert.throws(() => apiOrigin(raw), /NEXT_PUBLIC_API_URL/, raw);
+    assert.throws(() => contentSecurityPolicy("n0nce", "https://api.example.cl; script-src *", false));
+  });
+
+  it("agrees with the build-time check in next.config.mjs", () => {
+    for (const raw of GOOD) assert.equal(checkApiUrl(raw), null, raw);
+    for (const raw of BAD) assert.match(String(checkApiUrl(raw)), /NEXT_PUBLIC_API_URL/, raw);
   });
 });
 

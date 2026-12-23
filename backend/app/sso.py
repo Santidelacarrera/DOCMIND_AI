@@ -95,6 +95,15 @@ def fetch_oidc_discovery() -> dict[str, Any]:
         raise HTTPException(503, "SSO_OIDC_DISCOVERY_FAILED") from None
     if not isinstance(doc, dict) or not doc.get("authorization_endpoint") or not doc.get("token_endpoint"):
         raise HTTPException(503, "SSO_OIDC_DISCOVERY_INVALID")
+    # OpenID Connect Discovery 1.0, section 4.3: the document must name the issuer it was fetched for.
+    # Otherwise the login would trust endpoints that belong to another provider.
+    if str(doc.get("issuer") or "").strip().rstrip("/") != issuer:
+        raise HTTPException(503, "SSO_OIDC_ISSUER_MISMATCH")
+    # The code, the client secret and the access token travel to these endpoints: never in clear text
+    # in production, even when the issuer itself is https.
+    endpoints = [doc["authorization_endpoint"], doc["token_endpoint"], doc.get("userinfo_endpoint") or "https://"]
+    if cfg.is_production and not all(str(url).startswith("https://") for url in endpoints):
+        raise HTTPException(503, "SSO_OIDC_UNSAFE_ENDPOINT")
     return doc
 
 

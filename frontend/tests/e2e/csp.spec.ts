@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 // Each page gets a script nonce of its own (proxy.ts), and the page still runs: nothing it needs is
 // blocked by the Content-Security-Policy.
@@ -14,6 +14,10 @@ test("pages carry a fresh script nonce and run without CSP violations", async ({
   expect(nonce, "script-src should name a nonce").toBeTruthy();
   const scriptSrc = policy.split("; ").find((d) => d.startsWith("script-src ")) ?? "";
   expect(scriptSrc).not.toContain("unsafe-inline");
+  // A page with a nonce in it must never be kept by a shared cache.
+  const cacheControl = first?.headers()["cache-control"] ?? "";
+  expect(cacheControl).toContain("no-store");
+  expect(cacheControl).not.toContain("public");
 
   // Next.js put the nonce on its scripts, and the page hydrated: only the client code shows this error.
   expect(await page.locator("script[nonce]").count()).toBeGreaterThan(0);

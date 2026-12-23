@@ -285,6 +285,7 @@ def test_enterprise_oidc_sso_disabled_guards_and_pkce_login(client: Any, monkeyp
     monkeypatch.setattr(settings(), "oidc_allowed_domains", "empresa.cl")
 
     discovery_doc = {
+        "issuer": "https://idp.empresa.example",
         "authorization_endpoint": "https://idp.empresa.example/authorize",
         "token_endpoint": "https://idp.empresa.example/token",
         "userinfo_endpoint": "https://idp.empresa.example/userinfo",
