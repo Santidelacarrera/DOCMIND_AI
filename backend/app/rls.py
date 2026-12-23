@@ -39,8 +39,8 @@ TENANT_TABLES = (
     "vector_deletions", "webhooks",
 )
 # Child tables: visible only when their parent row is (the parent is itself filtered). One level only: the
-# parent must be a tenant table (organization_id), never another child, because the policy's EXISTS reads
-# the parent through its own policy and a chain of children is not checked by tests/test_rls_tables.py.
+# parent must be a tenant table (organization_id), never another child. tests/test_rls_tables.py enforces
+# it, so a chain of children fails there until the middle table gets an organization_id of its own.
 CHILD_TABLES = {
     "document_pages": ("document_id", "documents"),
     "document_versions": ("document_id", "documents"),
