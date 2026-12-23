@@ -21,6 +21,7 @@ from app.core import settings
 
 SECRET = "unit-test-jwt-secret"
 DISCOVERY = {
+    "issuer": "https://idp.example",
     "authorization_endpoint": "https://idp.example/authorize",
     "token_endpoint": "https://idp.example/token",
     "userinfo_endpoint": "https://idp.example/userinfo",
@@ -163,6 +164,33 @@ def test_discovery_reads_the_well_known_document_of_the_issuer(cfg, monkeypatch)
     monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: seen.append(url) or _Resp(DISCOVERY))
     assert sso.fetch_oidc_discovery() == DISCOVERY
     assert seen == ["https://idp.example/.well-known/openid-configuration"]
+
+
+def test_discovery_accepts_the_issuer_with_or_without_a_trailing_slash(cfg, monkeypatch) -> None:
+    doc = {**DISCOVERY, "issuer": "https://idp.example/"}  # Auth0, for one, writes it with the slash
+    monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: _Resp(doc))
+    assert sso.fetch_oidc_discovery() == doc
+
+
+@pytest.mark.parametrize("issuer", [None, "", "https://other-idp.example", "https://idp.example.evil"])
+def test_discovery_refuses_a_document_for_another_issuer(cfg, monkeypatch, issuer) -> None:
+    doc = {**DISCOVERY, "issuer": issuer} if issuer is not None else {k: v for k, v in DISCOVERY.items() if k != "issuer"}
+    monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: _Resp(doc))
+    with pytest.raises(HTTPException) as exc:
+        sso.fetch_oidc_discovery()
+    assert _code(exc) == (503, "SSO_OIDC_ISSUER_MISMATCH")
+
+
+@pytest.mark.parametrize("endpoint", ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"])
+def test_discovery_refuses_a_clear_text_endpoint_in_production(cfg, monkeypatch, endpoint) -> None:
+    monkeypatch.setattr(cfg, "environment", "production")
+    doc = {**DISCOVERY, endpoint: "http://idp.example/x"}
+    monkeypatch.setattr(sso.httpx, "get", lambda url, timeout: _Resp(doc))
+    with pytest.raises(HTTPException) as exc:
+        sso.fetch_oidc_discovery()
+    assert _code(exc) == (503, "SSO_OIDC_UNSAFE_ENDPOINT")
+    monkeypatch.setattr(cfg, "environment", "test")  # outside production a local IdP may use http
+    assert sso.fetch_oidc_discovery() == doc
 
 
 # -------------------------------------------------------------------- code exchange
