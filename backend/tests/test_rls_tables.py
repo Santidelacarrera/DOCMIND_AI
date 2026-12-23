@@ -38,7 +38,10 @@ def test_every_listed_table_exists_with_the_columns_its_policy_reads() -> None:
 
 
 def test_the_policy_statements_cover_every_listed_table() -> None:
+    # Exact text, as app/rls.py writes it: a reworded statement there fails here and should be matched here too.
     statements = rls.all_policy_statements()
     for name in (*TENANT, *rls.CHILD_TABLES):
-        assert f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY" in statements, name
-        assert any(s.startswith(f"CREATE POLICY {rls.POLICY} ON {name} ") for s in statements), name
+        enable = f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY"
+        assert enable in statements, f"{name}: no statement reads exactly {enable!r}"
+        policy = f"CREATE POLICY {rls.POLICY} ON {name} "
+        assert any(s.startswith(policy) for s in statements), f"{name}: no statement starts with {policy!r}"
