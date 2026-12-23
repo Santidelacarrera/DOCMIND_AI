@@ -66,7 +66,8 @@ async def _embedder_unavailable(request: Request, exc: Exception) -> JSONRespons
 async def _embedding_model_mismatch(request: Request, exc: Exception) -> JSONResponse:
     """The index was built with another embedding model: a configuration error the operator fixes by
     reindexing or pinning EMBEDDING_MODEL back (docs/TROUBLESHOOTING.md), never a 500 or a wrong answer.
-    The ask routes already map it; this covers the assistant and every other route."""
+    The ask routes already map it; this covers the assistant and every other route. No Retry-After, on
+    purpose: unlike EMBEDDER_UNAVAILABLE, retrying cannot help until someone reindexes."""
     logger.error("embedding model mismatch", extra={"path": request.url.path})
     return JSONResponse({"detail": "EMBEDDING_MODEL_MISMATCH"}, status_code=503)
 

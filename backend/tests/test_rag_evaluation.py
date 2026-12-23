@@ -279,3 +279,20 @@ def test_the_diagnosis_ranks_the_same_sentences_the_answer_step_may_quote(report
     pipeline, tenant = _one_doc_pipeline(PAGES)
     why = rag._diagnose(pipeline, tenant, "¿Desde qué valor se declaran los regalos?", "50 euros", hits, 0.5)
     assert f"rank 1/{len(sentences)}" in why
+
+
+def test_the_report_names_the_weights_the_lock_pins() -> None:
+    """Mejora 61: the measured table in RAG_EVALUATION_REPORT.md names a weights hash; it must still be the
+    one models.lock.json pins, or the numbers belong to another model and have to be measured again."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[2]
+    lock = json.loads((root / "backend" / "models.lock.json").read_text(encoding="utf-8"))
+    weights = lock["models"]["sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"]["files_sha256"][
+        "model_optimized.onnx"]
+    report = (root / "docs" / "RAG_EVALUATION_REPORT.md").read_text(encoding="utf-8")
+    cited = re.search(r"`model_optimized\.onnx` con SHA-256 `([0-9a-f]+)…([0-9a-f]+)`", report)
+    assert cited, "the report no longer cites the weights hash next to its table"
+    assert weights.startswith(cited.group(1)) and weights.endswith(cited.group(2)), (
+        "models.lock.json pins other weights: measure section 2.3 again and update the hash")
