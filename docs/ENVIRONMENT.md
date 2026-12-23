@@ -73,3 +73,5 @@ Copias de la base incluida (`docker-compose.prod.yml --profile backup`): `BACKUP
 ## Nunca en el repositorio
 
 Claves de LLM, `JWT_SECRET`, contraseñas de base de datos, Redis y SMTP, credenciales de S3. Vienen del gestor de secretos del entorno. `.env` está en `.gitignore`.
+
+**Al rotar la contraseña de Redis**, reiniciar la API, el worker y el scheduler después de cambiar `REDIS_URL`. El límite de peticiones guarda un cliente de Redis por URL durante toda la vida del proceso (#200), y Celery mantiene sus propias conexiones al broker. En Railway, cambiar una variable ya vuelve a desplegar cada servicio que la usa. En otro entorno, el reinicio hay que hacerlo a mano. Hasta entonces, un proceso que conserve la contraseña vieja falla cada vez que necesita una conexión nueva a Redis: los login responden 503 `RATE_LIMIT_UNAVAILABLE` y el worker no puede volver a conectarse a la cola.
