@@ -13,6 +13,7 @@
 - Un código de referencia cuenta como el mismo código en cualquier escritura: QK-2290, QK2290, QK 2290 y QK.2290 (#157). QK-22901 sigue siendo otro código, y si los documentos solo tienen otro código con el mismo número (ZX-2290) el asistente se abstiene. Un RUT con dígito K (12345678-K) cuenta como código; uno solo de dígitos no. «QK 2290-A» también cuenta como QK-2290-A; tras una etiqueta de identidad (RUT, DNI, NIF…) el número sigue siendo su propio código. Todavía no cuentan como el mismo código: minúsculas («qk 2290») ni artículos con espacio («art. 12»).
 
 ### Interfaz web
+- La política de seguridad de contenido (CSP) ya no permite scripts en línea: cada página lleva un nonce nuevo por petición (`proxy.ts`) y `strict-dynamic` (mejora 38). Por eso todas las páginas se generan en cada petición y no se prerenderizan; los estilos siguen con `'unsafe-inline'` porque React escribe atributos `style`.
 - Una fecha sin hora («2026-12-22», como las fechas de factura o de contrato) se muestra como ese mismo día; antes salía el día anterior en Chile (#150), y en formato fecha y hora ya no muestra un «00:00» inventado (#160).
 - Un RUT escrito con espacios o con ceros adelante se valida y se formatea igual que el normal (#160).
 - El cliente de la API solo envía peticiones a rutas del host de la API: una ruta que apunte a otro servidor se rechaza antes de mandar la cookie de sesión o el token CSRF (#160). El enlace de SSO, el chat en vivo, la descarga y las tres exportaciones pasan por la misma regla (#165).
