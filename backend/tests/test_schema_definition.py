@@ -40,3 +40,51 @@ def test_a_malformed_saved_schema_is_an_issue_not_a_crash(schema) -> None:
 def test_a_valid_schema_still_reports_field_errors() -> None:
     issues = _schema_issues({"type": "object", "properties": {"a": {"type": "integer"}}}, {"a": "x"})
     assert [i["field"] for i in issues] == ["a"]
+
+
+REMOTE = {"type": "object", "properties": {"a": {"$ref": "http://169.254.169.254/latest/meta-data/"}}}
+MISSING = {"type": "object", "properties": {"a": {"$ref": "#/$defs/nope"}}}
+LOCAL = {"type": "object", "$defs": {"name": {"type": "string"}}, "properties": {"a": {"$ref": "#/$defs/name"}}}
+
+
+@pytest.mark.parametrize("schema", [REMOTE, MISSING])
+def test_a_reference_outside_the_schema_is_refused_when_created(client, register, schema) -> None:
+    acct = register()
+    response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=ref", json=schema,
+                           headers=acct.headers)
+    assert response.status_code == 422 and response.json()["detail"] == "SCHEMA_INVALID"
+
+
+def test_a_reference_inside_the_schema_is_accepted(client, register) -> None:
+    acct = register()
+    response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=ref", json=LOCAL,
+                           headers=acct.headers)
+    assert response.status_code == 201, response.text
+    assert [i["field"] for i in _schema_issues(LOCAL, {"a": 1})] == ["a"]
+
+
+@pytest.mark.parametrize("schema", [REMOTE, MISSING])
+def test_a_saved_schema_with_a_bad_reference_is_an_issue_and_never_fetched(schema, monkeypatch) -> None:
+    import urllib.request
+
+    def no_fetch(*_: object, **__: object) -> None:
+        raise AssertionError("a schema reference made a network request")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_fetch)
+    assert _schema_issues(schema, {"a": "x"}) == [
+        {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
+
+
+def test_the_local_validator_never_fetches_even_when_asked_directly(monkeypatch) -> None:
+    import urllib.request
+
+    from referencing.exceptions import Unresolvable
+
+    from app.validation import local_validator
+
+    def no_fetch(*_: object, **__: object) -> None:
+        raise AssertionError("a schema reference made a network request")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_fetch)
+    with pytest.raises(Unresolvable):
+        list(local_validator(REMOTE).iter_errors({"a": "x"}))

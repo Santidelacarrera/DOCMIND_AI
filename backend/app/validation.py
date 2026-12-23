@@ -31,6 +31,8 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
+from referencing import Registry, Resource
+from referencing.exceptions import NoSuchResource, Unresolvable
 
 from app import rut
 from app.core import settings
@@ -134,6 +136,54 @@ def _rut_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> l
     ]
 
 
+def _no_remote(uri: str) -> Resource[Any]:
+    raise NoSuchResource(ref=uri)  # type: ignore[call-arg]  # attrs class mypy cannot read
+
+
+# Without a registry of its own, jsonschema still fetches a "$ref" to a URL with urllib (a deprecated
+# fallback): a tenant schema could make the worker request any address, cloud metadata included. This
+# registry knows only the schema itself and never fetches.
+_LOCAL_ONLY: Registry[Any] = Registry(retrieve=_no_remote)  # type: ignore[call-arg]  # same
+
+
+def local_validator(json_schema: dict[str, Any]) -> Draft202012Validator:
+    """A validator for a tenant schema that resolves only references inside that schema."""
+    return Draft202012Validator(json_schema, registry=_LOCAL_ONLY)
+
+
+def bad_references(json_schema: Any) -> list[str]:
+    """Every "$ref" / "$dynamicRef" in the schema that is not a JSON pointer into the schema itself
+    ("#" or "#/..." that exists). An empty list means every reference can be resolved without a fetch."""
+    found: list[str] = []
+
+    def resolves(pointer: str) -> bool:
+        node: Any = json_schema
+        for raw in pointer[2:].split("/") if pointer != "#" else []:
+            part = raw.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, dict) and part in node:
+                node = node[part]
+            elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+                node = node[int(part)]
+            else:
+                return False
+        return True
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("$ref", "$dynamicRef") and not (
+                    isinstance(value, str) and (value == "#" or value.startswith("#/")) and resolves(value)
+                ):
+                    found.append(str(value))
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(json_schema)
+    return found
+
+
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
     if not json_schema:
         return []
@@ -141,13 +191,16 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
         # The constructor accepts any dict, and a bad keyword ("type": "nope", a broken "pattern") only
         # raises while validating, so check the schema itself first. Schemas saved before the API checked
         # them can still be malformed; surface that instead of failing the whole job.
+        # A reference outside the schema is never fetched (see _LOCAL_ONLY) and counts as malformed.
         Draft202012Validator.check_schema(json_schema)
-        validator = Draft202012Validator(json_schema)
-    except (SchemaError, TypeError, ValueError):
+        if bad_references(json_schema):
+            raise SchemaError("reference outside the schema")
+        errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+    except (SchemaError, Unresolvable, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
     issues: list[dict[str, Any]] = []
     error: ValidationError
-    for error in sorted(validator.iter_errors(fields), key=lambda e: list(e.path)):
+    for error in errors:
         field_name = ".".join(str(p) for p in error.path) or None
         issues.append(
             {

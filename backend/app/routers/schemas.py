@@ -33,6 +33,7 @@ from app.security import (
     membership,
     require_user,
 )
+from app.validation import bad_references
 
 logger = logging.getLogger("docmind")
 _config = settings()
@@ -44,13 +45,18 @@ router = APIRouter()
 def _check_schema(json_schema: dict[str, object]) -> None:
     """422 SCHEMA_INVALID unless the schema is an object schema, small enough, and valid JSON Schema
     2020-12 (known types, numbers where numbers go, patterns that compile). A schema that only passed the
-    first two checks used to be saved and then fail every extraction that used it."""
+    first two checks used to be saved and then fail every extraction that used it. References must point
+    inside the schema."""
     if json_schema.get("type") != "object" or len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
         raise HTTPException(422, "SCHEMA_INVALID")
     try:
         Draft202012Validator.check_schema(json_schema)
     except SchemaError:
         raise HTTPException(422, "SCHEMA_INVALID") from None
+    # Only references into the schema itself ("#/$defs/x"): one to a URL or to a part that does not
+    # exist would fail every extraction, and a URL is never fetched (app.validation._LOCAL_ONLY).
+    if bad_references(json_schema):
+        raise HTTPException(422, "SCHEMA_INVALID")
 
 
 @router.post("/api/v1/schemas", status_code=201)
