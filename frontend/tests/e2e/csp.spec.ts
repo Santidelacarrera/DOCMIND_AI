@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 // Each page gets a script nonce of its own (proxy.ts), and the page still runs: nothing it needs is
 // blocked by the Content-Security-Policy.
