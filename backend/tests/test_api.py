@@ -102,6 +102,13 @@ def test_login_rate_limit_per_account_and_fail_closed(
     )
 
 
+def test_the_rate_limiter_reuses_one_redis_client(client: TestClient, register, fake_redis) -> None:
+    acct = register()
+    for _ in range(3):
+        client.post("/api/v1/auth/login", json={"email": acct.email, "password": PASSWORD})
+    assert fake_redis.built == 1
+
+
 def test_cookie_session_requires_csrf(client: TestClient, register) -> None:
     acct = register()
     login = client.post("/api/v1/auth/login", json={"email": acct.email, "password": PASSWORD})

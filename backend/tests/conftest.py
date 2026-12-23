@@ -118,10 +118,13 @@ class FakeRedis:
     counters: ClassVar[dict[str, int]] = {}
     unavailable: ClassVar[bool] = False
 
+    built: ClassVar[int] = 0
+
     @classmethod
     def from_url(cls, *_: object, **__: object) -> "FakeRedis":
         if cls.unavailable:
             raise ConnectionError("redis down")
+        FakeRedis.built += 1
         return cls()
 
     def pipeline(self, transaction: bool = True) -> "FakeRedis":
@@ -135,6 +138,8 @@ class FakeRedis:
         return None
 
     def execute(self) -> list[int]:
+        if FakeRedis.unavailable:  # the client is reused, so an outage shows up on the command
+            raise ConnectionError("redis down")
         key = self._ops[0]
         FakeRedis.counters[key] = FakeRedis.counters.get(key, 0) + 1
         return [FakeRedis.counters[key]]
@@ -200,6 +205,8 @@ def _environment(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
         _storage.delete(stale_key)
     FakeRedis.counters = {}
     FakeRedis.unavailable = False
+    FakeRedis.built = 0
+    rate_limit._client.cache_clear()
     monkeypatch.setattr(rate_limit, "Redis", FakeRedis)
     queued: list[str] = []
     monkeypatch.setattr(main.process_document, "delay", lambda job_id: queued.append(job_id))
