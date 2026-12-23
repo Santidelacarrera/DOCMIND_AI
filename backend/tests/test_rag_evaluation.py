@@ -296,3 +296,33 @@ def test_the_report_names_the_weights_the_lock_pins() -> None:
     assert cited, "the report no longer cites the weights hash next to its table"
     assert weights.startswith(cited.group(1)) and weights.endswith(cited.group(2)), (
         "models.lock.json pins other weights: measure section 2.3 again and update the hash")
+
+
+def test_the_report_names_the_lock_fingerprint() -> None:
+    """Mejora 62 (QA note on #195): a new tokenizer or configuration changes the numbers as much as new
+    weights, so the report also cites the fingerprint over every file the lock pins for the model."""
+    import re
+    from pathlib import Path
+
+    from app import model_lock
+
+    root = Path(__file__).parents[2]
+    current = model_lock.fingerprint("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+    report = (root / "docs" / "RAG_EVALUATION_REPORT.md").read_text(encoding="utf-8")
+    cited = re.search(r"huella del lock `([0-9a-f]{16})`", report)
+    assert cited, "the report no longer cites the lock fingerprint next to its table"
+    assert cited.group(1) == current, (
+        "models.lock.json pins other model files: measure section 2.3 again and update the fingerprint")
+
+
+def test_the_fingerprint_covers_every_pinned_file() -> None:
+    from app import model_lock
+
+    lock = {"m": {"files_sha256": {"model.onnx": "a" * 64, "tokenizer.json": "b" * 64}}}
+    base = model_lock.fingerprint("m", lock)
+    assert base is not None and len(base) == 16
+    tokenizer_changed = {"m": {"files_sha256": {"model.onnx": "a" * 64, "tokenizer.json": "c" * 64}}}
+    assert model_lock.fingerprint("m", tokenizer_changed) != base
+    reordered = {"m": {"files_sha256": {"tokenizer.json": "b" * 64, "model.onnx": "a" * 64}}}
+    assert model_lock.fingerprint("m", reordered) == base
+    assert model_lock.fingerprint("other", lock) is None

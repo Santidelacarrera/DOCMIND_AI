@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app import model_lock
 from app.ingestion.answering import answer, retrieve
 from app.ingestion.docxgen import docx_bytes
 from app.ingestion.embeddings import Embedder, HashingEmbedder
@@ -304,6 +305,8 @@ def run(
     report = score(results)
     report["embedder"] = pipeline.embedder.name
     report["embedder_semantic"] = bool(getattr(pipeline.embedder, "semantic", False))
+    local_model = str(report["embedder"]).removeprefix("local:") if str(report["embedder"]).startswith("local:") else None
+    report["model_lock_fingerprint"] = model_lock.fingerprint(local_model) if local_model else None
     report["min_coverage"] = min_coverage
     report["retrieval"] = mode
     report["answer_mode"] = answer_mode
@@ -348,7 +351,8 @@ def to_markdown(report: dict[str, Any]) -> str:
         f"({report['answerable']} answerable, {report['must_abstain']} that must abstain). "
         f"Answers: {report.get('answer_mode', 'extractive')}"
         f"{' with ' + str(report['generator']) if report.get('generator') else ''}; "
-        f"reranker: {report.get('reranker') or 'none'}."), "",
+        f"reranker: {report.get('reranker') or 'none'}."
+        f"{' Model lock fingerprint `' + str(report['model_lock_fingerprint']) + '` (backend/models.lock.json).' if report.get('model_lock_fingerprint') else ''}"), "",
         (f"Latency per question (retrieval + answer): p50 {report['latency_ms']['p50']} ms, "
          f"p95 {report['latency_ms']['p95']} ms, max {report['latency_ms']['max']} ms."
          if report.get("latency_ms") else ""),
