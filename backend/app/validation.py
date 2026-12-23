@@ -151,37 +151,126 @@ def local_validator(json_schema: dict[str, Any]) -> Draft202012Validator:
     return Draft202012Validator(json_schema, registry=_LOCAL_ONLY)
 
 
+MAX_SCHEMA_DEPTH = 64
+# Keywords that change where "#/..." points (a new base or a named anchor). The check below reads every
+# pointer from the root, so a tenant schema may not use them.
+_BASE_KEYWORDS = ("$id", "$anchor", "$dynamicAnchor")
+# Subschemas applied to the same value as their parent: a loop through these never reaches a smaller
+# value, so validation would recurse until Python's limit.
+_SAME_VALUE_LISTS = ("allOf", "anyOf", "oneOf")
+_SAME_VALUE_ONE = ("not", "if", "then", "else")
+
+
+def _pointer_target(json_schema: Any, pointer: str) -> tuple[bool, Any]:
+    node: Any = json_schema
+    for raw in pointer[2:].split("/") if pointer != "#" else []:
+        part = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return False, None
+    return True, node
+
+
+def _too_deep(json_schema: Any) -> bool:
+    stack: list[tuple[Any, int]] = [(json_schema, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > MAX_SCHEMA_DEPTH:
+            return True
+        children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
+def _nodes(json_schema: Any) -> list[Any]:
+    """Every dict and list in the schema, without recursion."""
+    out: list[Any] = []
+    stack: list[Any] = [json_schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            out.append(node)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return out
+
+
 def bad_references(json_schema: Any) -> list[str]:
     """Every "$ref" / "$dynamicRef" in the schema that is not a JSON pointer into the schema itself
     ("#" or "#/..." that exists). An empty list means every reference can be resolved without a fetch."""
     found: list[str] = []
-
-    def resolves(pointer: str) -> bool:
-        node: Any = json_schema
-        for raw in pointer[2:].split("/") if pointer != "#" else []:
-            part = raw.replace("~1", "/").replace("~0", "~")
-            if isinstance(node, dict) and part in node:
-                node = node[part]
-            elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
-                node = node[int(part)]
-            else:
-                return False
-        return True
-
-    def walk(node: Any) -> None:
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key in ("$ref", "$dynamicRef") and not (
-                    isinstance(value, str) and (value == "#" or value.startswith("#/")) and resolves(value)
-                ):
+    for node in _nodes(json_schema):
+        if not isinstance(node, dict):
+            continue
+        for key in ("$ref", "$dynamicRef"):
+            if key in node:
+                value = node[key]
+                if not (isinstance(value, str) and (value == "#" or value.startswith("#/"))
+                        and _pointer_target(json_schema, value)[0]):
                     found.append(str(value))
-                walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-
-    walk(json_schema)
     return found
+
+
+def _same_value_children(json_schema: Any, node: dict[str, Any]) -> list[Any]:
+    children: list[Any] = []
+    for key in ("$ref", "$dynamicRef"):
+        if isinstance(node.get(key), str):
+            ok, target = _pointer_target(json_schema, node[key])
+            if ok:
+                children.append(target)
+    for key in _SAME_VALUE_LISTS:
+        if isinstance(node.get(key), list):
+            children.extend(node[key])
+    children.extend(node[key] for key in _SAME_VALUE_ONE if key in node)
+    if isinstance(node.get("dependentSchemas"), dict):
+        children.extend(node["dependentSchemas"].values())
+    return [child for child in children if isinstance(child, dict)]
+
+
+def _has_reference_loop(json_schema: Any) -> bool:
+    """Whether some subschema reaches itself through "$ref" and same-value keywords alone, e.g.
+    {"$defs": {"a": {"$ref": "#/$defs/a"}}} or {"allOf": [{"$ref": "#"}]}. A loop through "properties" or
+    "items" is fine: each step goes one level into the value, so it ends with the data."""
+    state: dict[int, int] = {}  # 1 = on the current path, 2 = done
+    for start in _nodes(json_schema):
+        if not isinstance(start, dict) or state.get(id(start)):
+            continue
+        stack: list[tuple[dict[str, Any], list[Any]]] = [(start, _same_value_children(json_schema, start))]
+        state[id(start)] = 1
+        while stack:
+            node, todo = stack[-1]
+            if not todo:
+                state[id(node)] = 2
+                stack.pop()
+                continue
+            child = todo.pop()
+            seen = state.get(id(child))
+            if seen == 1:
+                return True
+            if seen is None:
+                state[id(child)] = 1
+                stack.append((child, _same_value_children(json_schema, child)))
+    return False
+
+
+def definition_problem(json_schema: Any) -> str | None:
+    """Why a tenant schema cannot be used as it is, beyond JSON Schema's own meta-schema, or None: too
+    deep to check safely, a keyword that moves "#", a reference outside the schema, or a reference loop
+    that would recurse forever on any value."""
+    if _too_deep(json_schema):
+        return f"nested deeper than {MAX_SCHEMA_DEPTH} levels"
+    for node in _nodes(json_schema):
+        if isinstance(node, dict) and any(key in node for key in _BASE_KEYWORDS):
+            return "uses $id, $anchor or $dynamicAnchor"
+    if bad_references(json_schema):
+        return "has a reference outside the schema"
+    if _has_reference_loop(json_schema):
+        return "has a reference loop"
+    return None
 
 
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
@@ -192,11 +281,12 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
         # raises while validating, so check the schema itself first. Schemas saved before the API checked
         # them can still be malformed; surface that instead of failing the whole job.
         # A reference outside the schema is never fetched (see _LOCAL_ONLY) and counts as malformed.
+        problem = definition_problem(json_schema)
+        if problem:
+            raise SchemaError(problem)
         Draft202012Validator.check_schema(json_schema)
-        if bad_references(json_schema):
-            raise SchemaError("reference outside the schema")
         errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
-    except (SchemaError, Unresolvable, TypeError, ValueError):
+    except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
     issues: list[dict[str, Any]] = []
     error: ValidationError

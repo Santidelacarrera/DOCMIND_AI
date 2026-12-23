@@ -107,3 +107,54 @@ def test_the_local_validator_never_fetches_even_when_asked_directly(schema, monk
     monkeypatch.setattr(urllib.request, "urlopen", no_fetch)
     with pytest.raises(Unresolvable):
         list(local_validator(schema).iter_errors({"a": "x"}))
+
+
+def _deep(levels: int) -> dict[str, object]:
+    node: dict[str, object] = {"type": "string"}
+    for _ in range(levels):
+        node = {"type": "object", "properties": {"a": node}}
+    return node
+
+
+SELF_LOOP = {"type": "object", "$defs": {"a": {"$ref": "#/$defs/a"}}, "properties": {"x": {"$ref": "#/$defs/a"}}}
+ROOT_LOOP = {"type": "object", "allOf": [{"$ref": "#"}]}
+TWO_STEP_LOOP = {"type": "object", "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"anyOf": [{"$ref": "#/$defs/a"}]}},
+                 "properties": {"x": {"$ref": "#/$defs/a"}}}
+# Each of these used to be saved and then fail every extraction that used it (RecursionError, or "#"
+# read against another base), or to answer 500 when saved (a schema deeper than check_schema can walk).
+UNUSABLE = [SELF_LOOP, ROOT_LOOP, TWO_STEP_LOOP,
+            {"type": "object", "properties": {"x": {"$id": "https://example.invalid/x", "type": "string"}}},
+            {"type": "object", "properties": {"x": {"$anchor": "a", "type": "string"}}},
+            _deep(300)]
+TREE = {"type": "object", "$defs": {"node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/node"}}}},
+        "properties": {"x": {"$ref": "#/$defs/node"}}}
+
+
+@pytest.mark.parametrize("schema", UNUSABLE)
+def test_a_schema_that_cannot_be_validated_safely_is_refused_when_created(client, register, schema) -> None:
+    acct = register()
+    response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=loop", json=schema,
+                           headers=acct.headers)
+    assert response.status_code == 422 and response.json()["detail"] == "SCHEMA_INVALID"
+
+
+@pytest.mark.parametrize("schema", UNUSABLE)
+def test_an_unusable_saved_schema_is_an_issue_not_a_crash(schema) -> None:
+    assert _schema_issues(schema, {"x": "v"}) == [
+        {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
+
+
+def test_a_recursive_tree_schema_is_still_fine(client, register) -> None:
+    acct = register()
+    response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=tree", json=TREE,
+                           headers=acct.headers)
+    assert response.status_code == 201, response.text
+    assert _schema_issues(TREE, {"x": {"child": {"child": {}}}}) == []
+    assert [i["field"] for i in _schema_issues(TREE, {"x": {"child": 3}})] == ["x.child"]
+
+
+def test_a_schema_within_the_depth_limit_is_fine() -> None:
+    from app.validation import MAX_SCHEMA_DEPTH, definition_problem
+
+    # properties + child = two levels per step, so this stays just under the limit.
+    assert definition_problem(_deep(MAX_SCHEMA_DEPTH // 2 - 1)) is None
