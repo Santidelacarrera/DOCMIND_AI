@@ -15,6 +15,8 @@ export function newNonce(): string {
  * directive, a path that a CSP source would read differently) throws. next.config.mjs runs the same
  * check at build time, so a bad value stops the build instead of reaching a page.
  */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 export function apiOrigin(raw: string): string {
   let url: URL;
   try {
@@ -29,6 +31,10 @@ export function apiOrigin(raw: string): string {
     raw.trim() !== raw
   ) {
     throw new Error(`NEXT_PUBLIC_API_URL must be an http(s) origin with no path: ${JSON.stringify(raw)}`);
+  }
+  // The session cookie and the CSRF token go to this origin: plain http only to this machine.
+  if (url.protocol === "http:" && !LOOPBACK_HOSTS.has(url.hostname)) {
+    throw new Error(`NEXT_PUBLIC_API_URL must use https unless it is this machine: ${JSON.stringify(raw)}`);
   }
   return url.origin;
 }

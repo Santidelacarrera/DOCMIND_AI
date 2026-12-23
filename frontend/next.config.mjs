@@ -20,7 +20,11 @@ export function checkApiUrl(raw) {
   }
   const bad = (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
     url.search || url.hash || (url.pathname !== "/" && url.pathname !== "") || raw.trim() !== raw;
-  return bad ? `NEXT_PUBLIC_API_URL must be an http(s) origin with no path: ${JSON.stringify(raw)}` : null;
+  if (bad) return `NEXT_PUBLIC_API_URL must be an http(s) origin with no path: ${JSON.stringify(raw)}`;
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return url.protocol === "http:" && !loopback
+    ? `NEXT_PUBLIC_API_URL must use https unless it is this machine: ${JSON.stringify(raw)}`
+    : null;
 }
 
 const apiUrlProblem = checkApiUrl(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000");
