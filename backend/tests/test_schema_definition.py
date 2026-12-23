@@ -158,3 +158,47 @@ def test_a_schema_within_the_depth_limit_is_fine() -> None:
 
     # properties + child = two levels per step, so this stays just under the limit.
     assert definition_problem(_deep(MAX_SCHEMA_DEPTH // 2 - 1)) is None
+
+
+def _diamond(levels: int) -> dict[str, object]:
+    """Each level applies the one below twice: 2^levels subschemas for one value, in a tiny schema."""
+    defs: dict[str, object] = {"l0": {"type": "string"}}
+    for i in range(1, levels + 1):
+        defs[f"l{i}"] = {"allOf": [{"$ref": f"#/$defs/l{i - 1}"}, {"$ref": f"#/$defs/l{i - 1}"}]}
+    return {"type": "object", "$defs": defs, "properties": {"x": {"$ref": f"#/$defs/l{levels}"}}}
+
+
+def test_a_schema_that_unfolds_into_too_much_work_is_refused_when_created(client, register) -> None:
+    acct = register()
+    response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=diamond", json=_diamond(30),
+                           headers=acct.headers)
+    assert response.status_code == 422 and response.json()["detail"] == "SCHEMA_INVALID"
+
+
+def test_a_saved_schema_that_unfolds_into_too_much_work_is_an_issue_and_cheap_to_detect() -> None:
+    import time
+
+    started = time.monotonic()
+    assert _schema_issues(_diamond(60), {"x": "v"}) == [
+        {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
+    assert time.monotonic() - started < 5  # the check stops at the cap; validating it would never end
+
+
+def test_a_small_diamond_is_still_fine() -> None:
+    from app.validation import definition_problem
+
+    assert definition_problem(_diamond(10)) is None  # 1024 subschemas: well under the cap
+    assert _schema_issues(_diamond(10), {"x": "v"}) == []
+
+
+def test_a_value_deeper_than_the_limit_is_reported_not_validated() -> None:
+    from app.validation import MAX_FIELDS_DEPTH
+
+    value: dict[str, object] = {}
+    for _ in range(MAX_FIELDS_DEPTH):
+        value = {"child": value}
+    assert _schema_issues(TREE, {"x": value}) == [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
+    shallow: dict[str, object] = {}
+    for _ in range(MAX_FIELDS_DEPTH - 2):
+        shallow = {"child": shallow}
+    assert _schema_issues(TREE, {"x": shallow}) == []
