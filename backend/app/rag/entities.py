@@ -7,12 +7,16 @@ nowhere in the evidence.
 
 A named term is a surface form the asker chose deliberately:
 
-* a capitalised word that is not the first word of a sentence ("... for Halxanx logs?"), or
+* a capitalised word that is not the first word of a sentence ("... for Halxanx logs?"),
+* a capitalised first word followed by a comma ("Quorvia, ¿cuánto guarda?"), unless it is a common way to open a
+  sentence (greetings, connectors and the like: ``_OPENERS``), or
 * an identifier containing a digit ("AES-256", "ISO27001", "v2.1").
 
 Lowercase words are never named terms, so paraphrases and synonyms ("cipher" for "algorithm") cannot trigger it.
 
-Known limits, stated plainly. It works on surface forms: an alias the documents use instead of the name in the question
+Known limits, stated plainly. A name that opens a sentence without a comma after it ("¿Quorvia guarda logs?",
+"Quorvia keeps logs?") is read as grammar, not as a name: a question opening with a verb ("¿Incluye...", "¿Cubre...")
+looks the same, and counting those would make the assistant abstain on ordinary questions. It works on surface forms: an alias the documents use instead of the name in the question
 ("the ticket system" for "Jira") makes it abstain, and a question that names nothing is never checked, so a wrong
 attribute or a wrong relation is not caught here. It reduces one specific failure; it does not make answers correct.
 """
@@ -23,6 +27,9 @@ from app.rag.text import STOPWORDS, ends_with_break, reference_codes, tokenize
 
 _WORD = re.compile(r"[^\W_][\w\-.]*", re.UNICODE)
 _ENDS_SENTENCE = re.compile(r"[.!?:;]$")
+
+# Capitalised words that often open a sentence for grammar's sake: a first word on this list is never a name.
+_OPENERS = frozenset(["qué", "que", "cuál", "cuáles", "cual", "cuales", "cuánto", "cuánta", "cuántos", "cuántas", "cuanto", "cuanta", "cuantos", "cuantas", "cuándo", "cuando", "dónde", "donde", "adónde", "adonde", "cómo", "como", "quién", "quiénes", "quien", "quienes", "cada", "desde", "hasta", "hacia", "contra", "durante", "entre", "sin", "sobre", "tras", "según", "mediante", "ante", "bajo", "hay", "existe", "existen", "está", "están", "esta", "estan", "era", "eran", "tiene", "tienen", "tengo", "puede", "pueden", "puedes", "podría", "podrías", "debo", "debe", "deben", "debería", "deberían", "necesito", "hace", "hacen", "me", "te", "nos", "le", "les", "mi", "mis", "tu", "tus", "nuestro", "nuestra", "además", "entonces", "también", "tampoco", "luego", "ahora", "primero", "finalmente", "bueno", "oye", "hola", "buenas", "buenos", "gracias", "favor", "perdón", "disculpa", "ojo", "mira", "pregunta", "consulta", "duda", "sí", "si", "no", "ok", "vale", "ya", "aún", "todavía", "algún", "alguna", "algunos", "algunas", "cualquier", "otro", "otra", "otros", "otras", "todo", "toda", "todos", "todas", "mismo", "misma", "este", "esta", "estos", "estas", "ese", "esa", "esos", "esas", "aquel", "aquella", "explica", "explícame", "dime", "dame", "resume", "indica", "muestra", "lista", "busca", "compara", "what", "which", "who", "whom", "whose", "when", "where", "why", "how", "does", "do", "did", "can", "could", "should", "would", "will", "is", "are", "was", "were", "has", "have", "had", "please", "hi", "hello", "hey", "thanks", "also", "so", "then", "now", "well", "yes", "no", "ok", "okay", "however", "first", "finally", "list", "show", "explain", "tell", "give", "compare", "summarize", "find", "any", "some", "every", "each", "this", "that", "these", "those", "there"])
 
 
 def _is_identifier(word: str) -> bool:
@@ -42,6 +49,10 @@ def _classify(question: str) -> list[tuple[str, bool]]:
         prev_end, prev_raw = m.end(), raw
         if not word:
             continue
+        if sentence_initial and word[0].isupper() and word.lower() not in _OPENERS:
+            # Grammar capitalises a first word; a comma after it ("Quorvia, ¿...?") says the asker chose it.
+            # An opening "¿" does not: "¿Incluye...?" and "¿Quorvia guarda...?" cannot be told apart from the text.
+            sentence_initial = not question[m.end():m.end() + 2].lstrip().startswith(",")
         named = word.lower() not in STOPWORDS and ((word[0].isupper() and not sentence_initial) or _is_identifier(word))
         out.append((word, named))
     return out
