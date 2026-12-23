@@ -15,7 +15,7 @@ from app import processing, worker
 from app.core import settings
 from app.db import SessionLocal
 from app.evaluation.pdfgen import digital_pdf
-from app.models import ExtractionRun, ProcessingJob
+from app.models import ExtractionRun, ExtractionSchemaVersion, ProcessingJob
 from app.processing import (
     ProcessingError,
     add_usage,
@@ -93,6 +93,40 @@ def test_an_unusable_repair_answer_is_still_counted(client, register, paid, monk
     assert provider.calls == 2  # the extraction and its repair
     assert (run.prompt_tokens, run.completion_tokens) == (150, 15)
     assert run.requires_review  # the schema violation stays flagged
+
+
+def test_a_malformed_saved_schema_sends_the_document_to_review_without_a_paid_repair(
+    client, register, paid, monkeypatch
+) -> None:
+    """Mejora 71: a schema saved before the API checked schemas (#199) can still be malformed. The job
+    must finish with the issue and a review, and must not pay the model to "repair" what is the schema's
+    fault."""
+    acct = register()
+    created = client.post(
+        f"/api/v1/schemas?organization_id={acct.org}&name=invoice",
+        json={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
+        headers=acct.headers,
+    )
+    assert created.status_code == 201
+    with SessionLocal() as db:  # what an old, unchecked save left in the database
+        version = db.get(ExtractionSchemaVersion, uuid.UUID(created.json()["version_id"]))
+        assert version is not None
+        version.json_schema = {"type": "object", "properties": {"invoice_number": {"type": "nope"}}}
+        db.commit()
+    provider = Scripted((VALID, 100, 10))
+    upload = _process(acct, provider, monkeypatch)
+    run = _run(upload["document_id"])
+    assert provider.calls == 1  # the extraction only, no repair
+    assert run.requires_review
+    assert {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"} in run.validation_issues
+    assert _job_status(upload["job_id"]) == "COMPLETED"
+
+
+def _job_status(job_id: str) -> str:
+    with SessionLocal() as db:
+        job = db.get(ProcessingJob, uuid.UUID(job_id))
+        assert job is not None
+        return str(job.status.value)
 
 
 def test_a_failed_run_records_what_its_rejected_answers_cost(client, register, paid, monkeypatch) -> None:
