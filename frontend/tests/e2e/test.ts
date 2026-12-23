@@ -20,6 +20,11 @@ export const test = base.extend<{ cspViolations: string[] }>({
         }
       });
       await use(violations);
+      // A violation can come a moment after the test's last step (a late script, image or fetch): let open
+      // pages settle briefly first. A page that streams and never goes idle just costs the short timeout.
+      for (const open of context.pages()) {
+        await open.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => undefined);
+      }
       expect(violations, "a page broke the Content-Security-Policy").toEqual([]);
     },
     { auto: true },
