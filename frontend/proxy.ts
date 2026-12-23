@@ -14,13 +14,17 @@ export function proxy(request: NextRequest) {
   requestHeaders.set("Content-Security-Policy", policy);
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", policy);
+  // The page carries this request's nonce, so a shared cache (a CDN or proxy put in front later) must
+  // never keep it and hand it to someone else.
+  response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
 
 export const config = {
   matcher: [
     {
-      // Static files and prefetches carry no scripts of their own to protect.
+      // Only HTML pages need a nonce. Static files are not HTML, and a prefetch returns the RSC payload
+      // (not HTML), so neither gets a policy or a nonce here.
       source: "/((?!_next/static|_next/image|favicon.ico).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
