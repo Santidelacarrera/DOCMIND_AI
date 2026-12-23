@@ -79,6 +79,7 @@ from app.provenance import (
 from app.schema_resolution import resolve_schema_version
 from app.telemetry import configure_worker_tracing
 from app.validation import (
+    NOT_REPAIRABLE,
     check_envelope,
     clamp_confidence,
     has_schema_violations,
@@ -331,9 +332,10 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
                                             "n": calibration.n}
     known = {name: score for name, score in confidence_by_field.items() if score is not None}
     issues = validate_fields(json_schema, fields, known)
-    # A malformed schema is not something the model can fix: asking again would only be paid for nothing.
+    # A malformed schema or a value refused before validation is not something the model can fix: asking
+    # again would only be paid for nothing.
     repairable = [i for i in issues if i["rule"] in ("schema", "cl_rut")
-                  and i.get("message") != "SCHEMA_DEFINITION_INVALID"]
+                  and i.get("message") not in NOT_REPAIRABLE]
     repair_pages = _repair_pages(repairable, fields, pages_text) if repairable else None
     # Project the repair on the windows it will really send, not on the whole document.
     repair_chars = chars_to_send(pages_text, repair_pages)

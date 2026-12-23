@@ -122,6 +122,29 @@ def test_a_malformed_saved_schema_sends_the_document_to_review_without_a_paid_re
     assert _job_status(upload["job_id"]) == "COMPLETED"
 
 
+def test_a_value_too_deep_to_validate_goes_to_review_without_a_paid_repair(client, register, paid, monkeypatch) -> None:
+    """Mejora 94: a value nested past MAX_FIELDS_DEPTH is refused before validation (FIELDS_TOO_DEEP). That
+    is not something a repair request fixes, so it must not be paid for."""
+    from app.validation import MAX_FIELDS_DEPTH
+
+    deep: object = "INV-1"
+    for _ in range(MAX_FIELDS_DEPTH):
+        deep = {"nested": deep}
+    acct = register()
+    client.post(
+        f"/api/v1/schemas?organization_id={acct.org}&name=invoice",
+        json={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
+        headers=acct.headers,
+    )
+    provider = Scripted(({"fields": {"invoice_number": deep}, "confidence": {"invoice_number": 0.95}}, 100, 10))
+    upload = _process(acct, provider, monkeypatch)
+    run = _run(upload["document_id"])
+    assert provider.calls == 1  # the extraction only, no repair
+    assert run.requires_review
+    assert {"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"} in run.validation_issues
+    assert _job_status(upload["job_id"]) == "COMPLETED"
+
+
 def _job_status(job_id: str) -> str:
     with SessionLocal() as db:
         job = db.get(ProcessingJob, uuid.UUID(job_id))

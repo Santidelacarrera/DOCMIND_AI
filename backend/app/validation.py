@@ -334,6 +334,11 @@ def definition_problem(json_schema: Any) -> str | None:
     return None
 
 
+# Schema issues that asking the model again cannot fix: the schema itself is unusable, or the value was
+# refused before validation. The worker leaves them out of the paid repair request.
+NOT_REPAIRABLE = frozenset({"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP"})
+
+
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
     if not json_schema:
         return []
