@@ -326,3 +326,52 @@ def test_the_fingerprint_covers_every_pinned_file() -> None:
     reordered = {"m": {"files_sha256": {"tokenizer.json": "b" * 64, "model.onnx": "a" * 64}}}
     assert model_lock.fingerprint("m", reordered) == base
     assert model_lock.fingerprint("other", lock) is None
+
+
+def test_the_fingerprint_also_covers_the_source_and_the_fastembed_version() -> None:
+    """Mejora 77: another hub repository or another fastembed version can change the numbers too."""
+    from app import model_lock
+
+    files = {"model.onnx": "a" * 64}
+    base = model_lock.fingerprint("m", {"m": {"source": "org/m", "fastembed": "0.10.0", "files_sha256": files}})
+    assert model_lock.fingerprint("m", {"m": {"source": "org/m", "fastembed": "0.11.0", "files_sha256": files}}) != base
+    assert model_lock.fingerprint("m", {"m": {"source": "other/m", "fastembed": "0.10.0", "files_sha256": files}}) != base
+
+
+def test_the_lock_names_the_fastembed_version_the_lockfiles_install() -> None:
+    """Mejora 77: models.lock.json says which fastembed loaded the measured model; the installed one must
+    be that same version, or the report's numbers were measured with another library."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    lock = json.loads((root / "models.lock.json").read_text(encoding="utf-8"))
+    for name in ("requirements-lock.txt", "requirements-dev-lock.txt"):
+        pinned = re.search(r"^fastembed==([^\s\\]+)", (root / name).read_text(encoding="utf-8"), re.MULTILINE)
+        assert pinned, f"{name} no longer pins fastembed"
+        for model, entry in lock["models"].items():
+            assert entry["fastembed"] == pinned.group(1), (
+                f"{name} installs fastembed {pinned.group(1)} but models.lock.json measured {model} with "
+                f"{entry['fastembed']}: update the lock and measure again")
+
+
+def test_the_report_states_whether_the_loaded_model_matches_the_lock(monkeypatch) -> None:
+    """Mejoras 78 and 79: the report gives the fingerprint only for files that match the lock, and says so
+    when the model is not pinned or its files differ."""
+    from app import model_lock
+    from app.evaluation import rag
+
+    model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    monkeypatch.setattr(model_lock, "check_lock", lambda *a, **k: None)
+    status, fp = rag._lock_status(model)
+    assert (status, fp) == ("verified", model_lock.fingerprint(model))
+    assert f"`{fp}`: the loaded files match" in rag._lock_line({"model_lock": status, "model_lock_fingerprint": fp})
+
+    monkeypatch.setattr(model_lock, "check_lock", lambda *a, **k: f"{model}: files ['tokenizer.json'] differ; found {{}}")
+    status, fp = rag._lock_status(model)
+    assert fp is None and status.startswith("mismatch:") and "found" not in status
+    assert "do NOT match" in rag._lock_line({"model_lock": status, "model_lock_fingerprint": fp})
+
+    status, fp = rag._lock_status("some/unpinned-model")
+    assert (status, fp) == ("not pinned", None)
+    assert "not pinned" in rag._lock_line({"model_lock": status, "model_lock_fingerprint": fp})
