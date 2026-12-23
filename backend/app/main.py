@@ -57,7 +57,8 @@ async def _embedder_unavailable(request: Request, exc: Exception) -> JSONRespons
     that needs it (ask, conversations, the assistant). The reason can name a folder on the server, so it
     goes to the log only."""
     logger.error("embedder unavailable", extra={"error": str(exc), "path": request.url.path})
-    return JSONResponse({"detail": "EMBEDDER_UNAVAILABLE"}, status_code=503)
+    # Retry-After as for DATABASE_UNAVAILABLE, longer: the operator has to fix the model files first.
+    return JSONResponse({"detail": "EMBEDDER_UNAVAILABLE"}, status_code=503, headers={"Retry-After": "30"})
 
 app.add_middleware(
     CORSMiddleware,

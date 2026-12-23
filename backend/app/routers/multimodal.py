@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import time
 import uuid
 from typing import Any
@@ -30,6 +31,7 @@ from app.agent import cost, orchestrator
 from app.api_support import audit
 from app.core import settings
 from app.db import SessionLocal, get_db
+from app.ingestion.embeddings import EmbedderUnavailable
 from app.models import Conversation, ConversationMessage, Role, User
 from app.multimodal import realtime
 from app.multimodal.audio import get_audio_adapter, validate_audio_upload
@@ -480,6 +482,10 @@ async def realtime_voice_ws(websocket: WebSocket) -> None:
                         await websocket.send_json(ev)
                 except HTTPException as exc:
                     await websocket.send_json({"type": "error", "detail": str(exc.detail)})
+                except EmbedderUnavailable as exc:
+                    # The HTTP exception handler does not reach a WebSocket: same code, reason only in the log.
+                    logging.getLogger("docmind").error("embedder unavailable", extra={"error": str(exc), "path": "realtime"})
+                    await websocket.send_json({"type": "error", "detail": "EMBEDDER_UNAVAILABLE"})
             elif msg_type == "close":
                 await websocket.close(code=1000)
                 return
