@@ -17,7 +17,7 @@
 - Un RUT escrito con espacios o con ceros adelante se valida y se formatea igual que el normal (#160).
 - El cliente de la API solo envía peticiones a rutas del host de la API: una ruta que apunte a otro servidor se rechaza antes de mandar la cookie de sesión o el token CSRF (#160). El enlace de SSO, el chat en vivo, la descarga y las tres exportaciones pasan por la misma regla (#165).
 - El build del frontend exige la versión de Node que declara `package.json` (`engine-strict`, #165).
-- Si `NEXT_PUBLIC_API_URL` está mal configurada, la página del documento y la de inicio de sesión ya no fallan al dibujarse: el enlace afectado apunta a «#» y el motivo queda en la consola del navegador (#174).
+- Si `NEXT_PUBLIC_API_URL` está mal configurada, la página del documento y la de inicio de sesión ya no fallan al dibujarse: el motivo queda en la consola del navegador (#174), y desde #179 los botones con ese enlace inválido (SSO, descarga y exportaciones JSON, CSV y XLSX) ya no se dibujan.
 
 ### Operación
 - El tope de costo de un job se calcula sobre ese job: al terminar bien se limpia el gasto guardado, y un reproceso empieza desde cero como job nuevo (#151).
@@ -26,7 +26,7 @@
 - Fuera del proveedor `mock`, un mapa sin `counts` o con un tramo de menos de 10 valores ya no se aplica (#167): los mapas ajustados con #145 o #147, antes de que existieran los `counts`, hay que reajustarlos con la evaluación actual.
 - Con varias versiones de un modelo en la caché, `fetch_models.py` comprueba la que marca `refs/main` y falla si esa referencia no es un hash válido o apunta a una versión que no está, en vez de comprobar otra (#164, #166).
 - La API y el worker comprueban el modelo de embeddings contra `models.lock.json` la primera vez que lo cargan en cada proceso, según `MODEL_LOCK_POLICY` (#168): `warn` (por defecto) deja un error en el log si no coincide, `enforce` no carga el embedder y `off` no comprueba. Sin `EMBEDDING_CACHE_DIR` se comprueba la carpeta que usa fastembed (`FASTEMBED_CACHE_PATH` o `fastembed_cache` en la carpeta temporal). Pasar a `enforce` en Railway es una decisión aparte, después de que `fetch_models.py --verify-only` pase allí.
-- Un webhook de facturación firmado pero mal formado (`data` o `metadata` que no son objetos, o un monto que no es número) responde 400 `INVALID_WEBHOOK_PAYLOAD` en vez de 500 (#175).
+- Un webhook de facturación firmado pero mal formado (`data` o `metadata` que no son objetos, o un monto que no es un entero válido) responde 400 `INVALID_WEBHOOK_PAYLOAD` en vez de 500 (#175). Desde #178 el monto tiene que ser un entero JSON entre 0 y 2.147.483.647 centavos: se rechazan los decimales, `true`/`false`, los negativos (un reembolso llega como `payment.refunded` con monto positivo) y los montos más grandes; un monto ausente cuenta como 0.
 - Un `userinfo` del proveedor OIDC que no es un objeto responde 401 `OIDC_EXCHANGE_FAILED` en vez de 500 (#171).
 
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
