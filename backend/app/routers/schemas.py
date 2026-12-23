@@ -33,7 +33,7 @@ from app.security import (
     membership,
     require_user,
 )
-from app.validation import bad_references
+from app.validation import definition_problem
 
 logger = logging.getLogger("docmind")
 _config = settings()
@@ -49,14 +49,15 @@ def _check_schema(json_schema: dict[str, object]) -> None:
     inside the schema."""
     if json_schema.get("type") != "object" or len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
         raise HTTPException(422, "SCHEMA_INVALID")
+    # Our own checks first: they never recurse, so a schema nested deep enough to break check_schema is
+    # refused here. Only references into the schema itself ("#/$defs/x"), no keyword that moves "#", and
+    # no reference loop: any of those would fail every extraction that used the schema.
+    if definition_problem(json_schema):
+        raise HTTPException(422, "SCHEMA_INVALID")
     try:
         Draft202012Validator.check_schema(json_schema)
-    except SchemaError:
+    except (SchemaError, RecursionError):
         raise HTTPException(422, "SCHEMA_INVALID") from None
-    # Only references into the schema itself ("#/$defs/x"): one to a URL or to a part that does not
-    # exist would fail every extraction, and a URL is never fetched (app.validation._LOCAL_ONLY).
-    if bad_references(json_schema):
-        raise HTTPException(422, "SCHEMA_INVALID")
 
 
 @router.post("/api/v1/schemas", status_code=201)
