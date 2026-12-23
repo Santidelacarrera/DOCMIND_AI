@@ -44,7 +44,12 @@ test("upload, extraction edit, and XLSX export use the real processing pipeline"
   await expect(page.getByLabel("Valor de customer_name")).toHaveValue("Juan Pérez");
   const customerField = page.locator(".field").filter({ hasText: "customer_name" });
   await customerField.getByLabel("Valor de customer_name").fill("Pedro González");
+  // Wait for the PATCH to answer before reloading: a reload that wins the race drops the edit.
+  const saved = page.waitForResponse(
+    (r) => r.url().includes("/api/v1/extraction-fields/") && r.request().method() === "PATCH",
+  );
   await customerField.getByRole("button", { name: "Guardar" }).click();
+  expect((await saved).ok()).toBe(true);
   await page.reload();
   await expect(page.getByLabel("Valor de customer_name")).toHaveValue("Pedro González", { timeout: 20_000 });
 
