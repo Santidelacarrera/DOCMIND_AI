@@ -257,10 +257,69 @@ def _has_reference_loop(json_schema: Any) -> bool:
     return False
 
 
+# How many subschemas a schema may unfold into once every "$ref" is followed. Without a cap, a small
+# schema whose references fan out and meet again ("diamonds": allOf: [{$ref: a}, {$ref: a}] where a does
+# the same one level down) makes validation do 2^levels work and holds the worker for hours.
+MAX_SCHEMA_EXPANSION = 20_000
+# A recursive schema (a tree through "properties" or "items") unfolds once per level of the value, and
+# the value is refused past this many levels (_fields_too_deep), so the expansion is counted that far.
+MAX_FIELDS_DEPTH = 8
+_ONE_SUBSCHEMA = ("not", "if", "then", "else", "items", "contains", "additionalProperties", "propertyNames",
+                  "unevaluatedItems", "unevaluatedProperties")
+_MANY_SUBSCHEMAS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_NAMED_SUBSCHEMAS = ("properties", "patternProperties", "dependentSchemas", "$defs")
+
+
+def _subschemas(node: dict[str, Any]) -> list[Any]:
+    """The subschemas validation can apply under ``node`` (not const/enum/default/examples values)."""
+    out: list[Any] = [node[key] for key in _ONE_SUBSCHEMA if key in node]
+    for key in _MANY_SUBSCHEMAS:
+        if isinstance(node.get(key), list):
+            out.extend(node[key])
+    for key in _NAMED_SUBSCHEMAS:
+        if key != "$defs" and isinstance(node.get(key), dict):
+            out.extend(node[key].values())
+    return [child for child in out if isinstance(child, dict)]
+
+
+def _expansion_too_large(json_schema: Any) -> bool:
+    """Whether following every "$ref" unfolds the schema into more than MAX_SCHEMA_EXPANSION subschemas.
+    A reference already open MAX_FIELDS_DEPTH times on the current path is not followed again: that is a
+    recursive tree as deep as any value we accept. Stops as soon as the cap is passed, so the check itself
+    costs at most the cap."""
+    count = 0
+    stack: list[tuple[dict[str, Any], tuple[int, ...]]] = (
+        [(json_schema, ())] if isinstance(json_schema, dict) else [])
+    while stack:
+        node, open_refs = stack.pop()
+        count += 1
+        if count > MAX_SCHEMA_EXPANSION:
+            return True
+        children = [(child, open_refs) for child in _subschemas(node)]
+        for key in ("$ref", "$dynamicRef"):
+            if isinstance(node.get(key), str):
+                ok, target = _pointer_target(json_schema, node[key])
+                if ok and isinstance(target, dict) and open_refs.count(id(target)) < MAX_FIELDS_DEPTH:
+                    children.append((target, (*open_refs, id(target))))
+        stack.extend(children)
+    return False
+
+
+def _fields_too_deep(fields: Any) -> bool:
+    stack: list[tuple[Any, int]] = [(fields, 0)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, (dict, list)):
+            if depth >= MAX_FIELDS_DEPTH:
+                return True
+            stack.extend((child, depth + 1) for child in (value.values() if isinstance(value, dict) else value))
+    return False
+
+
 def definition_problem(json_schema: Any) -> str | None:
     """Why a tenant schema cannot be used as it is, beyond JSON Schema's own meta-schema, or None: too
     deep to check safely, a keyword that moves "#", a reference outside the schema, or a reference loop
-    that would recurse forever on any value."""
+    that would recurse forever on any value, or references that unfold into too much work per value."""
     if _too_deep(json_schema):
         return f"nested deeper than {MAX_SCHEMA_DEPTH} levels"
     for node in _nodes(json_schema):
@@ -270,6 +329,8 @@ def definition_problem(json_schema: Any) -> str | None:
         return "has a reference outside the schema"
     if _has_reference_loop(json_schema):
         return "has a reference loop"
+    if _expansion_too_large(json_schema):
+        return f"unfolds into more than {MAX_SCHEMA_EXPANSION} subschemas once its references are followed"
     return None
 
 
@@ -285,6 +346,10 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
         if problem:
             raise SchemaError(problem)
         Draft202012Validator.check_schema(json_schema)
+        # The expansion cap above assumes values no deeper than MAX_FIELDS_DEPTH; a deeper one (from the
+        # model) could unfold a recursive schema further, so it is reported instead of validated.
+        if _fields_too_deep(fields):
+            return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
         errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
     except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
