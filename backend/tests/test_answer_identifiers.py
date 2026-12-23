@@ -157,3 +157,13 @@ def test_a_question_with_a_spaced_suffixed_code_finds_its_sentence() -> None:
             {"text": "El expediente QK-2290-B corresponde a la reforma de la fachada.", "score": 0.8}]
     picked = [s for s, _ in answering._best_sentences("¿Qué asunto tiene el expediente QK 2290-A?", hits, min_coverage=0.5)]
     assert picked == ["El expediente QK-2290-A corresponde a la ampliación del local de la calle Mayor."]
+
+
+def test_a_code_whose_letters_are_an_identity_label_stays_apart_when_spaced() -> None:
+    # Known limit of mejora 23, kept on purpose: «ID», «CI», «NIT», «NO» and «N» are identity labels, so
+    # «ID 2290-A» reads as the number 2290-A and does not meet a document's ID-2290-A. Joining them would turn
+    # «CI 12.345.678-9» into a code that no document spells. Written with a hyphen, the code is whole.
+    for label in ("ID", "CI", "NIT", "NO", "N"):
+        assert answering.identifiers(f"expediente {label} 2290-A") == {"2290a"}
+    assert answering.identifiers("expediente ID-2290-A") == {"id2290a"}
+    assert answering.identifiers("expediente QK 2290-A") == {"qk2290a"}
