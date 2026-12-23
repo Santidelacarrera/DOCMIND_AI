@@ -238,3 +238,24 @@ def test_a_wrong_citation_is_counted_apart_from_abstentions(report: dict) -> Non
     assert "wrong_citations" in m
     wrong = [r for r in report["results"] if r["notes"] == ["wrong_sentence"]]
     assert m["wrong_citations"] == len(wrong)
+
+
+def test_a_semantic_failure_is_explained_with_the_best_and_the_expected_sentence(report: dict) -> None:
+    """Mejora 24: the report of a semantic run says, for each answerable question it got wrong, how similar the
+    best and the expected sentence were to the question, so the threshold can be tuned from evidence."""
+    pipeline, tenant = _one_doc_pipeline(PAGES)
+    question = "¿A partir de qué valor deben declararse los regalos de proveedores?"
+    hits = retrieve(pipeline, tenant_id=tenant, question=question, top_k=5)
+    why = rag._diagnose(pipeline, tenant, question, "50 euros", hits, 0.5)
+    assert why.startswith("threshold 0.5; best similarity ")
+    assert "expected similarity " in why and "rank 1/" in why and "50 euros" in why
+    assert "expected fact not in any retrieved sentence" in rag._diagnose(pipeline, tenant, question, "no está", hits, None)
+
+    line = rag.to_markdown({**report, "results": [{
+        "tenant": "aurora", "category": "paraphrase", "question": question, "expected": ["codigo.docx, p.1"],
+        "citations": [], "abstained": True, "answer": ABSTENTION, "notes": ["abstained"], "diagnosis": why}]})
+    assert f"  * {why}" in line
+
+
+def test_a_lexical_run_carries_no_diagnosis(report: dict) -> None:
+    assert all(r["diagnosis"] == "" for r in report["results"])  # HashingEmbedder is not semantic

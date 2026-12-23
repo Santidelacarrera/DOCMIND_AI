@@ -79,6 +79,7 @@ class QuestionResult:
     expect_conflict: bool = False
     cited_forbidden: int = 0
     latency_ms: float = 0.0  # retrieval + answer, as the API would run them
+    diagnosis: str = ""  # for a semantic run's failed answerable question: why the answer step chose what it did
 
 
 def load(path: Path = CORPUS) -> dict[str, Any]:
@@ -133,6 +134,32 @@ def ingest(pipeline: IngestionPipeline, corpus: dict[str, Any], base_dir: Path |
         )
 
 
+def _diagnose(pipeline: IngestionPipeline, tenant: str, question: str, contains: str, hits: list[dict[str, Any]],
+              min_similarity: float | None) -> str:
+    """Why the semantic answer step picked or refused what it did: the best sentence by meaning and the
+    expected one (the first retrieved sentence holding the expected fact), each with its cosine to the
+    question, its rank among the candidate sentences and its lexical coverage. Diagnostic only."""
+    from app.ingestion import answering
+
+    candidates = [
+        s for h in hits for s in (x.strip() for x in answering._SENTENCE.split(str(h.get("text", "")))) if len(s) > 15
+    ]
+    if not candidates:
+        return "no candidate sentences"
+    vector = pipeline.query_vector(tenant_id=tenant, question=question)
+    sims = [answering._cosine(vector, v) for v in pipeline.embedder.embed(candidates)]
+    order = sorted(range(len(candidates)), key=lambda i: sims[i], reverse=True)
+
+    def describe(i: int) -> str:
+        cover = answering._coverage(question, hits, candidates[i])
+        return f"similarity {sims[i]:.3f}, rank {order.index(i) + 1}/{len(candidates)}, coverage {cover:.2f}: «{candidates[i][:90]}»"
+
+    expected = next((i for i, c in enumerate(candidates) if contains and contains in c), None)
+    parts = [f"threshold {min_similarity if min_similarity is not None else 'model default'}", "best " + describe(order[0])]
+    parts.append("expected " + describe(expected) if expected is not None else "expected fact not in any retrieved sentence")
+    return "; ".join(parts)
+
+
 def _evaluate_question(
     pipeline: IngestionPipeline, q: dict[str, Any], tenants: dict[str, str], top_k: int, own_docs: set[str],
     min_coverage: float = 0.5,
@@ -162,13 +189,17 @@ def _evaluate_question(
         # Generated sentences carry [n] markers; each cited excerpt must still be literal text of its chunk.
         faithful = a.abstained or all(c.excerpt in by_cite.get((c.document, c.page), "") for c in a.citations)
     forbidden = set(q.get("forbidden", []))
+    diagnosis = ""
+    if (q["category"] in ANSWERABLE and not fact_ok and answer_mode == "extractive"
+            and getattr(pipeline.embedder, "semantic", False)):
+        diagnosis = _diagnose(pipeline, tenant, q["question"], q["contains"], hits, min_similarity)
     return QuestionResult(
         tenant=q["tenant"], category=q["category"], question=q["question"], relevant=relevant,
         retrieved=[(d, p, t) for d, p, t in retrieved], first_relevant_rank=first, answer=a.text,
         abstained=a.abstained, citations=citations, fact_ok=fact_ok, faithful=faithful, leaks=leaks,
         conflicts=len(a.conflicts), expect_conflict=bool(q.get("expect_conflict")),
         cited_forbidden=sum(d in forbidden for d, _ in citations) + sum(d in forbidden for d, _, _ in retrieved),
-        latency_ms=latency_ms,
+        latency_ms=latency_ms, diagnosis=diagnosis,
     )
 
 
@@ -293,7 +324,7 @@ def run(
         {"tenant": r.tenant, "category": r.category, "question": r.question,
          "expected": [f"{d}, p.{p}" for d, p in r.relevant], "first_relevant_rank": r.first_relevant_rank,
          "citations": [f"{d}, p.{p}" for d, p in r.citations], "abstained": r.abstained,
-         "answer": r.answer, "notes": r.notes}
+         "answer": r.answer, "notes": r.notes, "diagnosis": r.diagnosis}
         for r in results
     ]
     return report
@@ -338,6 +369,8 @@ def to_markdown(report: dict[str, Any]) -> str:
             f"* **{r['tenant']} / {r['category']}** — {r['question']} -> {', '.join(r['notes'])}; "
             f"expected {', '.join(r['expected']) or 'abstention'}, cited {', '.join(r['citations']) or '—'}"
         )
+        if r.get("diagnosis"):
+            lines.append(f"  * {r['diagnosis']}")
     lexical = not _is_semantic(report)
     lines += ["", "## Reading these numbers", "",
               ("* The hashing embedder matches words, not meaning: paraphrases with no shared terms are expected to miss. "
