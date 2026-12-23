@@ -186,3 +186,54 @@ def test_the_realtime_voice_socket_reports_an_embedder_that_cannot_be_built(
         assert ws.receive_json() == {"type": "error", "detail": "EMBEDDER_UNAVAILABLE"}
         ws.send_json({"type": "ping"})
         assert ws.receive_json()["type"] == "pong"  # the session survives
+
+
+@pytest.mark.parametrize("route", ["assistant", "assistant_stream"])
+def test_the_assistant_reports_an_index_built_with_another_model_as_503(
+    client, register, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """Mejora 58: the ask routes mapped EmbeddingModelMismatch to 503; the assistant answered a bare 500."""
+    from app import vector_index
+    from app.core import settings
+
+    acct = register()
+    acct.project()
+
+    def mismatched() -> object:
+        raise EmbeddingModelMismatch()
+
+    monkeypatch.setattr(settings(), "qdrant_url", "https://qdrant.test")
+    monkeypatch.setattr(settings(), "ask_mode", "extractive")
+    monkeypatch.setattr(settings(), "conversation_encryption_key", SecretStr("test-conversation-secret-0123456789"))
+    monkeypatch.setattr(vector_index, "get_pipeline", mismatched)
+    path = "chat" if route == "assistant" else "chat/stream"
+    r = client.post(f"/api/v1/assistant/{path}?organization_id={acct.org}", json={"question": PARAPHRASE},
+                    headers=acct.headers)
+    assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDING_MODEL_MISMATCH")
+
+
+def test_the_realtime_voice_socket_reports_an_index_built_with_another_model(
+    client, register, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import vector_index
+    from app.core import settings
+
+    acct = register()
+    acct.project()
+
+    def mismatched() -> object:
+        raise EmbeddingModelMismatch()
+
+    monkeypatch.setattr(settings(), "feature_realtime_voice_enabled", True)
+    monkeypatch.setattr(settings(), "qdrant_url", "https://qdrant.test")
+    monkeypatch.setattr(settings(), "ask_mode", "extractive")
+    monkeypatch.setattr(settings(), "conversation_encryption_key", SecretStr("test-conversation-secret-0123456789"))
+    monkeypatch.setattr(vector_index, "get_pipeline", mismatched)
+    with client.websocket_connect(
+        f"/api/v1/assistant/voice/realtime?organization_id={acct.org}", headers=acct.headers,
+    ) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "text_turn", "question": PARAPHRASE})
+        assert ws.receive_json() == {"type": "error", "detail": "EMBEDDING_MODEL_MISMATCH"}
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json()["type"] == "pong"

@@ -20,6 +20,7 @@ from app import request_context, rls
 from app.core import settings
 from app.db import get_db
 from app.ingestion.embeddings import EmbedderUnavailable
+from app.ingestion.vectorstore import EmbeddingModelMismatch
 from app.limits import MaxBodySizeMiddleware
 from app.logging_config import configure_logging
 from app.metrics import PrometheusMiddleware, metrics_response
@@ -59,6 +60,15 @@ async def _embedder_unavailable(request: Request, exc: Exception) -> JSONRespons
     logger.error("embedder unavailable", extra={"error": str(exc), "path": request.url.path})
     # Retry-After as for DATABASE_UNAVAILABLE, longer: the operator has to fix the model files first.
     return JSONResponse({"detail": "EMBEDDER_UNAVAILABLE"}, status_code=503, headers={"Retry-After": "30"})
+
+
+@app.exception_handler(EmbeddingModelMismatch)
+async def _embedding_model_mismatch(request: Request, exc: Exception) -> JSONResponse:
+    """The index was built with another embedding model: a configuration error the operator fixes by
+    reindexing or pinning EMBEDDING_MODEL back (docs/TROUBLESHOOTING.md), never a 500 or a wrong answer.
+    The ask routes already map it; this covers the assistant and every other route."""
+    logger.error("embedding model mismatch", extra={"path": request.url.path})
+    return JSONResponse({"detail": "EMBEDDING_MODEL_MISMATCH"}, status_code=503)
 
 app.add_middleware(
     CORSMiddleware,
