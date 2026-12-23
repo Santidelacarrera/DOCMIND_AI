@@ -18,6 +18,7 @@ from app import api_support, plans, request_context, vector_index
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
+from app.ingestion.embeddings import EmbedderUnavailable
 from app.models import (
     AuditLog,
     Document,
@@ -43,6 +44,17 @@ class AskInput(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     top_k: int = Field(default=6, ge=1, le=8)
     document_ids: list[uuid.UUID] | None = Field(default=None, max_length=25)
+
+
+def _pipeline() -> Any:
+    """The ingestion pipeline, or a retryable 503 with a stable code when the embedder cannot be built
+    (model files that differ from the lock under MODEL_LOCK_POLICY=enforce, fastembed missing, ...).
+    The reason can name a folder on the server, so it goes to the log and never to the client."""
+    try:
+        return vector_index.get_pipeline()
+    except EmbedderUnavailable as exc:
+        logger.error("embedder unavailable", extra={"error": str(exc)})
+        raise HTTPException(503, "EMBEDDER_UNAVAILABLE") from None
 
 
 def _answer(pipeline: Any, **kwargs: Any) -> Any:
@@ -163,7 +175,7 @@ def ask(
             is not None
         )
 
-    pipeline = vector_index.get_pipeline()
+    pipeline = _pipeline()
     from app.rag.memory import retrieve_few_shot_examples
 
     examples = retrieve_few_shot_examples(db, org_id, user, payload.question)
@@ -269,7 +281,7 @@ def project_ask(
         )
 
     request_id = request_context.get()
-    pipeline = vector_index.get_pipeline()
+    pipeline = _pipeline()
     from app.rag.memory import retrieve_few_shot_examples
 
     examples = retrieve_few_shot_examples(db, org_id, user, payload.question, project_id=project_uuid)
@@ -409,7 +421,7 @@ def answer_in_scope(
         else {"project_ids": as_strings(accessible_project_ids(db, org_id, user))}
     )
     return _answer(
-        vector_index.get_pipeline(), tenant_id=str(org_id), question=question, top_k=top_k, is_live=is_live,
+        _pipeline(), tenant_id=str(org_id), question=question, top_k=top_k, is_live=is_live,
         min_coverage=settings().ask_min_evidence_coverage, min_similarity=settings().ask_min_semantic_similarity,
         memory=memory, few_shot_examples=few_shot_examples or None, **scope,
     )

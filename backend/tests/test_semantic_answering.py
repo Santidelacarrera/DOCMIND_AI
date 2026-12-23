@@ -123,3 +123,29 @@ def test_the_api_reports_a_model_mismatch_as_503(client, register, monkeypatch: 
     monkeypatch.setattr(vector_index, "get_pipeline", lambda: Broken())
     r = client.post(f"/api/v1/ask?organization_id={acct.org}", json={"question": PARAPHRASE}, headers=acct.headers)
     assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDING_MODEL_MISMATCH")
+
+
+@pytest.mark.parametrize("route", ["ask", "project_ask"])
+def test_an_embedder_that_cannot_be_built_is_a_503_without_the_reason(
+    client, register, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """MODEL_LOCK_POLICY=enforce refuses model files that differ from the lock, and its message names the
+    folder to remove. That folder is the server's business: the client gets a stable code, the log the rest."""
+    from app import vector_index
+    from app.core import settings
+    from app.ingestion.embeddings import EmbedderUnavailable
+
+    acct = register()
+    project = acct.project()
+
+    def refuse() -> object:
+        raise EmbedderUnavailable("MODEL_LOCK_MISMATCH: model.onnx differs; remove /srv/models/models--Org--name")
+
+    monkeypatch.setattr(settings(), "qdrant_url", "https://qdrant.test")
+    monkeypatch.setattr(vector_index, "get_pipeline", refuse)
+    url = f"/api/v1/ask?organization_id={acct.org}" if route == "ask" else (
+        f"/api/v1/projects/{project}/ask?organization_id={acct.org}"
+    )
+    r = client.post(url, json={"question": PARAPHRASE}, headers=acct.headers)
+    assert (r.status_code, r.json()["detail"]) == (503, "EMBEDDER_UNAVAILABLE")
+    assert "/srv/models" not in r.text and "MODEL_LOCK_MISMATCH" not in r.text
