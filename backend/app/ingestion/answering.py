@@ -196,6 +196,17 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0
 
 
+def semantic_candidates(hits: Sequence[dict[str, Any]]) -> list[tuple[str, int, dict[str, Any]]]:
+    """The sentences the semantic answer step may quote, with the rank of their hit: long enough to say
+    something and free of active content. Shared with the evaluation's diagnosis so both see the same list."""
+    return [
+        (sentence, rank, hit)
+        for rank, hit in enumerate(hits)
+        for sentence in (s.strip() for s in _SENTENCE.split(str(hit.get("text", ""))))
+        if len(sentence) > 15 and not has_active_content(sentence)
+    ]
+
+
 def _best_sentences_semantic(
     question: str, hits: Sequence[dict[str, Any]], question_vector: Sequence[float],
     embed: Callable[[list[str]], list[list[float]]], *, limit: int = 2,
@@ -208,12 +219,7 @@ def _best_sentences_semantic(
     ``min_similarity`` similar in meaning, so a paraphrase with no shared words can be answered,
     while a sentence about something else still abstains (docs/decisions/ADR-003).
     """
-    candidates = [
-        (sentence, rank, hit)
-        for rank, hit in enumerate(hits)
-        for sentence in (s.strip() for s in _SENTENCE.split(str(hit.get("text", ""))))
-        if len(sentence) > 15 and not has_active_content(sentence)
-    ]
+    candidates = semantic_candidates(hits)
     if not candidates:
         return []
     vectors = embed([sentence for sentence, _, _ in candidates])
