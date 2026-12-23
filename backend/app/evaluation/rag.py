@@ -306,7 +306,7 @@ def run(
     report["embedder"] = pipeline.embedder.name
     report["embedder_semantic"] = bool(getattr(pipeline.embedder, "semantic", False))
     local_model = str(report["embedder"]).removeprefix("local:") if str(report["embedder"]).startswith("local:") else None
-    report["model_lock_fingerprint"] = model_lock.fingerprint(local_model) if local_model else None
+    report["model_lock"], report["model_lock_fingerprint"] = _lock_status(local_model) if local_model else (None, None)
     report["min_coverage"] = min_coverage
     report["retrieval"] = mode
     report["answer_mode"] = answer_mode
@@ -335,6 +335,40 @@ def run(
     return report
 
 
+def _lock_status(model: str) -> tuple[str, str | None]:
+    """Whether the model files this run loaded are the ones models.lock.json pins, and the lock's
+    fingerprint only when they are: a fingerprint next to other files would name a model that was not
+    measured. MODEL_LOCK_POLICY does not matter here; the report always checks."""
+    fingerprint = model_lock.fingerprint(model)
+    if fingerprint is None:
+        return "not pinned", None
+    from app.core import settings
+
+    cfg = settings()
+    cache_dir = Path(cfg.embedding_cache_dir) if cfg.embedding_cache_dir else model_lock.default_cache_dir()
+    try:
+        problem = model_lock.check_lock(cache_dir, model, model_lock.load_lock(), require=True)
+    except (OSError, TypeError, ValueError) as exc:
+        problem = f"models.lock.json cannot be read: {exc}"
+    if problem:
+        return f"mismatch: {problem.split('; found ')[0]}", None
+    return "verified", fingerprint
+
+
+def _lock_line(report: dict[str, Any]) -> str:
+    status = report.get("model_lock")
+    if status == "verified":
+        return (f" Model lock fingerprint `{report['model_lock_fingerprint']}`: the loaded files match "
+                "backend/models.lock.json.")
+    if status == "not pinned":
+        return (" Model not pinned in backend/models.lock.json: these numbers do not name exact model files "
+                "and cannot be compared with docs/RAG_EVALUATION_REPORT.md.")
+    if status:
+        return (f" The loaded model files do NOT match backend/models.lock.json ({status.removeprefix('mismatch: ')}); "
+                "no fingerprint is given and these numbers cannot be compared with docs/RAG_EVALUATION_REPORT.md.")
+    return ""
+
+
 def _is_semantic(report: dict[str, Any]) -> bool:
     """What the embedder declared (``semantic``); older reports without it are read from the name."""
     if "embedder_semantic" in report:
@@ -352,7 +386,7 @@ def to_markdown(report: dict[str, Any]) -> str:
         f"Answers: {report.get('answer_mode', 'extractive')}"
         f"{' with ' + str(report['generator']) if report.get('generator') else ''}; "
         f"reranker: {report.get('reranker') or 'none'}."
-        f"{' Model lock fingerprint `' + str(report['model_lock_fingerprint']) + '` (backend/models.lock.json).' if report.get('model_lock_fingerprint') else ''}"), "",
+        f"{_lock_line(report)}"), "",
         (f"Latency per question (retrieval + answer): p50 {report['latency_ms']['p50']} ms, "
          f"p95 {report['latency_ms']['p95']} ms, max {report['latency_ms']['max']} ms."
          if report.get("latency_ms") else ""),

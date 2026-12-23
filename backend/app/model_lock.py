@@ -108,14 +108,20 @@ def load_lock(path: Path = LOCK) -> dict[str, object]:
 
 
 def fingerprint(model: str, lock: dict[str, object] | None = None) -> str | None:
-    """A short hash over every file the lock pins for ``model`` (weights, tokenizer, configuration), so a
-    measurement can name the exact model it ran with; None when the lock does not list the model. A change
-    to any pinned file, not only the ONNX weights, gives another fingerprint."""
+    """A short hash over everything the lock pins for ``model``: every file (weights, tokenizer,
+    configuration), the hub repository it comes from and the fastembed version that loads it, so a
+    measurement can name the exact model it ran with. None when the lock does not list the model. A change
+    to any of these gives another fingerprint."""
     entry = (load_lock() if lock is None else lock).get(model)
     files = dict(entry.get("files_sha256") or {}) if isinstance(entry, dict) else {}
-    if not files:
+    if not isinstance(entry, dict) or not files:
         return None
-    canonical = json.dumps({str(k): str(v) for k, v in files.items()}, sort_keys=True, separators=(",", ":"))
+    pinned = {
+        "files_sha256": {str(k): str(v) for k, v in files.items()},
+        "source": str(entry.get("source", "")),
+        "fastembed": str(entry.get("fastembed", "")),
+    }
+    canonical = json.dumps(pinned, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
