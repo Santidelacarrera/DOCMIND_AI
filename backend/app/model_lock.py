@@ -107,6 +107,18 @@ def load_lock(path: Path = LOCK) -> dict[str, object]:
     return models if isinstance(models, dict) else {}
 
 
+def fingerprint(model: str, lock: dict[str, object] | None = None) -> str | None:
+    """A short hash over every file the lock pins for ``model`` (weights, tokenizer, configuration), so a
+    measurement can name the exact model it ran with; None when the lock does not list the model. A change
+    to any pinned file, not only the ONNX weights, gives another fingerprint."""
+    entry = (load_lock() if lock is None else lock).get(model)
+    files = dict(entry.get("files_sha256") or {}) if isinstance(entry, dict) else {}
+    if not files:
+        return None
+    canonical = json.dumps({str(k): str(v) for k, v in files.items()}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
 def default_cache_dir() -> Path:
     """Where fastembed keeps its models when ``EMBEDDING_CACHE_DIR`` is not set: ``FASTEMBED_CACHE_PATH``,
     else ``fastembed_cache`` in the system's temp directory (as ``fastembed.common.utils.define_cache_dir``)."""
