@@ -11,6 +11,8 @@ from fastapi import (
     HTTPException,
     Query,
 )
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -39,6 +41,18 @@ _production = _config.is_production
 router = APIRouter()
 
 
+def _check_schema(json_schema: dict[str, object]) -> None:
+    """422 SCHEMA_INVALID unless the schema is an object schema, small enough, and valid JSON Schema
+    2020-12 (known types, numbers where numbers go, patterns that compile). A schema that only passed the
+    first two checks used to be saved and then fail every extraction that used it."""
+    if json_schema.get("type") != "object" or len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
+        raise HTTPException(422, "SCHEMA_INVALID")
+    try:
+        Draft202012Validator.check_schema(json_schema)
+    except SchemaError:
+        raise HTTPException(422, "SCHEMA_INVALID") from None
+
+
 @router.post("/api/v1/schemas", status_code=201)
 def create_schema(
     organization_id: str,
@@ -52,8 +66,7 @@ def create_schema(
 ) -> dict[str, object]:
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member)
-    if json_schema.get("type") != "object" or len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
-        raise HTTPException(422, "SCHEMA_INVALID")
+    _check_schema(json_schema)
     if not name.strip():
         raise HTTPException(422, "Schema name is required")
     if project_id and not db.scalar(
@@ -155,8 +168,7 @@ def create_schema_version(
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member)
     schema = _owned_schema(db, org_id, schema_id)
-    if json_schema.get("type") != "object" or len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
-        raise HTTPException(422, "SCHEMA_INVALID")
+    _check_schema(json_schema)
     latest = db.scalar(
         select(func.coalesce(func.max(ExtractionSchemaVersion.version), 0)).where(
             ExtractionSchemaVersion.schema_id == schema_id

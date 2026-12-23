@@ -30,7 +30,7 @@ import math
 from typing import Any
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import ValidationError
+from jsonschema.exceptions import SchemaError, ValidationError
 
 from app import rut
 from app.core import settings
@@ -138,9 +138,12 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
     if not json_schema:
         return []
     try:
+        # The constructor accepts any dict, and a bad keyword ("type": "nope", a broken "pattern") only
+        # raises while validating, so check the schema itself first. Schemas saved before the API checked
+        # them can still be malformed; surface that instead of failing the whole job.
+        Draft202012Validator.check_schema(json_schema)
         validator = Draft202012Validator(json_schema)
-    except Exception:
-        # A malformed tenant schema should not crash processing; surface it instead.
+    except (SchemaError, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
     issues: list[dict[str, Any]] = []
     error: ValidationError
