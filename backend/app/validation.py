@@ -28,8 +28,8 @@ the ``{"fields": {...}, "confidence": {...}}`` envelope is never stored at all.
 
 import math
 import re
-import re._constants as sre_constants
-import re._parser as sre_parse
+import re._constants as sre_constants  # type: ignore[import-not-found]  # no stubs; the deprecated sre_* aliases warn
+import re._parser as sre_parse  # type: ignore[import-not-found]
 from typing import Any
 
 from jsonschema import Draft202012Validator
