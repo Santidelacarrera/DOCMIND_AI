@@ -42,22 +42,35 @@ _production = _config.is_production
 router = APIRouter()
 
 
-def _check_schema(json_schema: dict[str, object]) -> None:
-    """422 SCHEMA_INVALID unless the schema is an object schema, small enough, and valid JSON Schema
-    2020-12 (known types, numbers where numbers go, patterns that compile). A schema that only passed the
-    first two checks used to be saved and then fail every extraction that used it. References must point
-    inside the schema."""
-    if json_schema.get("type") != "object" or len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
-        raise HTTPException(422, "SCHEMA_INVALID")
+def schema_problem(json_schema: object) -> str | None:
+    """Why a tenant schema would be refused on save, or None. It must be an object schema, small enough,
+    and valid JSON Schema 2020-12 (known types, numbers where numbers go, patterns that compile). A schema
+    that only passed the first two checks used to be saved and then fail every extraction that used it.
+    References must point inside the schema. scripts/audit_saved_schemas.py runs the same checks over
+    schemas saved before them."""
+    if not isinstance(json_schema, dict) or json_schema.get("type") != "object":
+        return "not an object schema"
+    if len(json.dumps(json_schema)) > MAX_SCHEMA_BYTES:
+        return f"larger than {MAX_SCHEMA_BYTES} bytes"
     # Our own checks first: they never recurse, so a schema nested deep enough to break check_schema is
     # refused here. Only references into the schema itself ("#/$defs/x"), no keyword that moves "#", and
     # no reference loop: any of those would fail every extraction that used the schema.
-    if definition_problem(json_schema):
-        raise HTTPException(422, "SCHEMA_INVALID")
+    problem = definition_problem(json_schema)
+    if problem:
+        return problem
     try:
         Draft202012Validator.check_schema(json_schema)
-    except (SchemaError, RecursionError):
-        raise HTTPException(422, "SCHEMA_INVALID") from None
+    except SchemaError as exc:
+        return f"not valid JSON Schema: {exc.message}"
+    except RecursionError:
+        return "too deeply nested to check"
+    return None
+
+
+def _check_schema(json_schema: dict[str, object]) -> None:
+    """422 SCHEMA_INVALID when schema_problem finds anything."""
+    if schema_problem(json_schema):
+        raise HTTPException(422, "SCHEMA_INVALID")
 
 
 @router.post("/api/v1/schemas", status_code=201)
