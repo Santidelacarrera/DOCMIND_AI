@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 
-from app import intelligence
+from app import field_index, intelligence
 from app.core import settings
 from app.db import SessionLocal
 from app.extraction_merge import _Computed
@@ -151,6 +151,9 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
                     source_text=found.snippet,
                 )
             )
+        # The new run's fields become the document's searchable values (filters of GET /documents).
+        db.flush()
+        field_index.index_run(db, run)
         db.add(UsageRecord(organization_id=job.organization_id, metric="documents_processed", quantity=1, document_id=document.id))
         db.add(UsageRecord(organization_id=job.organization_id, metric="pages_processed", quantity=pages, document_id=document.id))
         total_tokens = int(prompt_tokens or 0) + int(completion_tokens or 0)

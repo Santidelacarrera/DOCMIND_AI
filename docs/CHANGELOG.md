@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Búsqueda por datos extraídos (DocuMind 2.0, etapa A)
+- `GET /api/v1/documents` filtra por RUT, folio, campo y valor, rango de montos y rango de fechas sobre los valores de la última extracción de cada documento, con las correcciones de revisión aplicadas. Los filtros se aplican en SQL antes del límite de 100. Ver `docs/API.md`.
+- Migración `0018_document_field_index`: tabla nueva con política RLS de tenant y relleno de los documentos ya extraídos. Solo agrega; no cambia filas existentes.
+- Al borrar un documento se borran también sus valores buscables (son datos derivados, como el texto de las páginas); al restaurarlo vuelven desde su extracción.
+- La página Documentos tiene los filtros de RUT, folio, montos y fechas.
+
 ### Cambios visibles en la API de extracción
 - `fields[].trust` tiene un valor nuevo, `automatic_evidenced_ocr` (#154): el valor se encontró en texto leído por OCR, sin incidencias abiertas. Antes salía como `automatic_evidenced`. Un cliente que solo acepte `automatic_evidenced` sin revisión ahora deja fuera también estos valores; uno con una lista cerrada de valores de `trust` tiene que agregarlo. Los webhooks no llevan `trust` (solo `document_id`); la exportación CSV sí, con el valor tal cual.
 - `fields[].evidence.source` (`embedded_text`, `ocr` o `docx`) indica de dónde salió el texto citado (#143). Los PDF mixtos procesados antes de #143 muestran `ocr` en todas sus páginas, y por eso `automatic_evidenced_ocr`, hasta que se reprocesan (ver `docs/API.md`).

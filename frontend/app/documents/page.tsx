@@ -54,6 +54,15 @@ function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral"
   return "neutral";
 }
 
+// Messages for the 422 codes of the extracted-value filters.
+const FILTER_ERRORS: Record<string, string> = {
+  RUT_INVALID: "El RUT no es válido (revisa el dígito verificador).",
+  AMOUNT_RANGE_INVALID: "El monto desde no puede ser mayor que el monto hasta.",
+  DATE_RANGE_INVALID: "La fecha desde no puede ser posterior a la fecha hasta.",
+};
+const FILTER_FALLBACK = "Revisa los filtros de búsqueda.";
+const FILTER_MESSAGES = [...Object.values(FILTER_ERRORS), FILTER_FALLBACK];
+
 export default function DocumentsPage() {
   const { orgs, orgId, role, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
@@ -69,6 +78,13 @@ export default function DocumentsPage() {
   const [filterCategory, setFilterCategory] = useState("");
   const [filterProject, setFilterProject] = useState("");
   const [includeDeleted, setIncludeDeleted] = useState(false);
+  // Filters on the values of each document's latest extraction (GET /documents, app/field_index.py).
+  const [filterRut, setFilterRut] = useState("");
+  const [filterFolio, setFilterFolio] = useState("");
+  const [filterAmountMin, setFilterAmountMin] = useState("");
+  const [filterAmountMax, setFilterAmountMax] = useState("");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
 
   const [files, setFiles] = useState<File[]>([]);
   const [queueStatus, setQueueStatus] = useState<QueueUpload[]>([]);
@@ -94,6 +110,12 @@ export default function DocumentsPage() {
     if (filterCategory) params.set("category", filterCategory);
     if (filterProject) params.set("project_id", filterProject);
     if (includeDeleted) params.set("include_deleted", "true");
+    if (filterRut.trim()) params.set("rut", filterRut.trim());
+    if (filterFolio.trim()) params.set("folio", filterFolio.trim());
+    if (filterAmountMin.trim()) params.set("amount_min", filterAmountMin.trim());
+    if (filterAmountMax.trim()) params.set("amount_max", filterAmountMax.trim());
+    if (filterDateFrom) params.set("date_from", filterDateFrom);
+    if (filterDateTo) params.set("date_to", filterDateTo);
 
     const [projRes, docsRes, schemaRes] = await Promise.all([
       api(`/api/v1/projects?organization_id=${orgId}`),
@@ -112,6 +134,10 @@ export default function DocumentsPage() {
     }
     if (docsRes.ok) {
       setDocs((await docsRes.json()) as DocItem[]);
+      setError((prev) => (prev && FILTER_MESSAGES.includes(prev) ? null : prev));
+    } else if (docsRes.status === 422) {
+      const detail = ((await docsRes.json().catch(() => ({}))) as { detail?: unknown }).detail;
+      setError(FILTER_ERRORS[String(detail)] ?? FILTER_FALLBACK);
     }
     if (schemaRes.ok) {
       const rawSchemas = (await schemaRes.json()) as Array<{ id: string; name: string }>;
@@ -126,7 +152,20 @@ export default function DocumentsPage() {
       );
       setSchemas(withVersions);
     }
-  }, [orgId, filterText, filterStatus, filterCategory, filterProject, includeDeleted]);
+  }, [
+    orgId,
+    filterText,
+    filterStatus,
+    filterCategory,
+    filterProject,
+    includeDeleted,
+    filterRut,
+    filterFolio,
+    filterAmountMin,
+    filterAmountMax,
+    filterDateFrom,
+    filterDateTo,
+  ]);
 
   useEffect(() => {
     void Promise.resolve().then(loadData);
@@ -477,6 +516,53 @@ export default function DocumentsPage() {
               </select>
             </label>
           </div>
+
+          <fieldset className="grid-3" aria-label="Filtros por datos extraídos">
+            <label>
+              RUT
+              <input
+                value={filterRut}
+                onChange={(e) => setFilterRut(e.target.value)}
+                placeholder="Ej. 76.086.428-5"
+                maxLength={20}
+              />
+            </label>
+            <label>
+              Folio o número
+              <input
+                value={filterFolio}
+                onChange={(e) => setFilterFolio(e.target.value)}
+                placeholder="Ej. 12345"
+                maxLength={64}
+              />
+            </label>
+            <label>
+              Monto desde
+              <input
+                type="number"
+                inputMode="decimal"
+                value={filterAmountMin}
+                onChange={(e) => setFilterAmountMin(e.target.value)}
+              />
+            </label>
+            <label>
+              Monto hasta
+              <input
+                type="number"
+                inputMode="decimal"
+                value={filterAmountMax}
+                onChange={(e) => setFilterAmountMax(e.target.value)}
+              />
+            </label>
+            <label>
+              Fecha desde
+              <input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} />
+            </label>
+            <label>
+              Fecha hasta
+              <input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} />
+            </label>
+          </fieldset>
 
           <div className="toolbar">
             <label style={{ minWidth: 220 }}>

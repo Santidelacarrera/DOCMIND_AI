@@ -26,6 +26,7 @@ PROTECTED_TABLES = (
     *rls.TENANT_TABLES_0012,
     *rls.TENANT_TABLES_0014,
     *rls.TENANT_TABLES_0015,
+    *rls.TENANT_TABLES_0018,
     *rls.CHILD_TABLES,
     "organizations",
 )

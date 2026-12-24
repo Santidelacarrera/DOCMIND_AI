@@ -27,7 +27,7 @@ pytestmark = [
 PROBE = "docmind_rls_probe"
 # Every migration's tenant tables: 0014 and 0015 were missing here, so their policies went unchecked.
 TENANT = (*rls.TENANT_TABLES, *rls.TENANT_TABLES_0011, *rls.TENANT_TABLES_0012, *rls.TENANT_TABLES_0014,
-          *rls.TENANT_TABLES_0015)
+          *rls.TENANT_TABLES_0015, *rls.TENANT_TABLES_0018)
 PROTECTED = (*TENANT, *rls.CHILD_TABLES)
 
 

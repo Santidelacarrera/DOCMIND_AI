@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from app import vector_index
+from app import field_index, vector_index
 from app.core import settings
 from app.db import SystemSessionLocal
 from app.metrics import RETENTION_PURGED_TOTAL
@@ -47,6 +47,8 @@ logger = logging.getLogger("docmind.retention")
 def scrub_derived_text(db: Session, document_id: uuid.UUID) -> None:
     """Immediately drop the extracted page text of a deleted document."""
     db.execute(delete(DocumentPage).where(DocumentPage.document_id == document_id))
+    # Searchable copies of extracted values (RUTs, amounts) are derived data too.
+    field_index.drop_document(db, document_id)
 
 
 def delete_objects(organization_id: uuid.UUID, keys: set[str]) -> int:
@@ -75,6 +77,7 @@ def hard_delete_document(db: Session, document: Document) -> int:
     vector_index.queue_deletion(db, document.organization_id, document.id)
     run_ids = select(ExtractionRun.id).where(ExtractionRun.document_id == document.id)
     job_ids = select(ProcessingJob.id).where(ProcessingJob.document_id == document.id)
+    field_index.drop_document(db, document.id)
     db.execute(delete(ExtractionField).where(ExtractionField.extraction_run_id.in_(run_ids)))
     db.execute(delete(ExtractionRun).where(ExtractionRun.document_id == document.id))
     db.execute(delete(ProcessingStep).where(ProcessingStep.job_id.in_(job_ids)))
