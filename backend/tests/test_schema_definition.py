@@ -206,3 +206,34 @@ def test_a_value_deeper_than_the_limit_is_reported_not_validated() -> None:
     for _ in range(MAX_FIELDS_DEPTH - 2):
         shallow = {"child": shallow}
     assert _schema_issues(TREE, {"x": shallow}) == []
+
+
+def _diamond_items(levels: int) -> dict[str, object]:
+    """An accepted schema (2^levels subschemas, under the expansion cap) applied to every array element."""
+    schema = _diamond(levels)
+    schema["properties"] = {"x": {"type": "array", "items": {"$ref": f"#/$defs/l{levels}"}}}
+    return schema
+
+
+def test_a_long_array_under_a_heavy_schema_is_reported_not_validated() -> None:
+    """Mejora 95: "items" applies the schema to every element, so the expansion cap alone does not bound
+    the work. Past MAX_VALIDATION_WORK the answer is reported (FIELDS_TOO_LARGE) instead of validated."""
+    import time
+
+    from app.validation import NOT_REPAIRABLE, definition_problem
+
+    schema = _diamond_items(12)  # 16 384 subschemas per element: accepted when saved
+    assert definition_problem(schema) is None
+    started = time.monotonic()
+    assert _schema_issues(schema, {"x": ["v"] * 500}) == [
+        {"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"}]
+    assert time.monotonic() - started < 1
+    assert "FIELDS_TOO_LARGE" in NOT_REPAIRABLE  # asking the model again cannot make the schema lighter
+
+
+def test_an_ordinary_schema_still_validates_long_arrays() -> None:
+    schema = {"type": "object", "properties": {"lines": {"type": "array", "items": {
+        "type": "object", "properties": {"name": {"type": "string"}, "qty": {"type": "number"}}}}}}
+    assert _schema_issues(schema, {"lines": [{"name": "a", "qty": 1}] * 2000}) == []
+    issues = _schema_issues(schema, {"lines": [{"name": "a", "qty": "x"}] + [{"name": "a", "qty": 1}] * 1999})
+    assert [i["field"] for i in issues] == ["lines.0.qty"]
