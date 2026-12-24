@@ -42,6 +42,17 @@ npm run test:e2e   # E2E_BASE_URL (default :3000) and E2E_API_URL (default :8000
 
 The integration fixture flushes Redis DB 0 between tests: run it only against a disposable stack (use `COMPOSE_PROJECT_NAME` to target a separate project). Rate limits are low by default; raise `RATE_LIMIT_*` when running the browser suite repeatedly.
 
+## SSO with a local test identity provider
+
+The API accepts plain http for `OIDC_ISSUER_URL` and the provider's endpoints only towards the same machine (`localhost`, `127.0.0.1`, `::1`), and never in production. Everything else must be https, because the API sends the client secret to the token endpoint.
+
+That matters when the test provider (Keycloak, Dex and the like) runs in its own container. Inside the compose network the API would reach it at a service name such as `http://keycloak:8080`, which is not loopback, so sign-in answers 503 `SSO_OIDC_UNSAFE_ISSUER` (or `SSO_OIDC_UNSAFE_ENDPOINT` when only the provider's endpoints use such a name). Two setups work:
+
+- Run the API on the host (see [Backend without Docker](#backend-without-docker)) and publish the provider's port, so both the API and the browser reach it at `http://localhost:8080`.
+- Keep the API in compose and serve the provider over https under a name that both the containers and the browser resolve, with a local certificate the API trusts: point `SSL_CERT_FILE` at it in the API's environment, which httpx reads.
+
+Whichever you pick, the provider's discovery document must name the same `issuer` as `OIDC_ISSUER_URL`, or sign-in answers 503 `SSO_OIDC_ISSUER_MISMATCH`.
+
 ## Migrations
 
 ```bash
