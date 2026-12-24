@@ -735,9 +735,12 @@ class DocumentFieldIndex(Base):
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
-    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id"), index=True)
-    extraction_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extraction_runs.id"), index=True)
-    field_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extraction_fields.id"), unique=True)
+    # Derived rows: they go with the document, run or field they were built from.
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    extraction_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extraction_runs.id", ondelete="CASCADE"), index=True
+    )
+    field_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extraction_fields.id", ondelete="CASCADE"), unique=True)
     field_name: Mapped[str] = mapped_column(String(256))
     value_text: Mapped[str | None] = mapped_column(String(256))
     value_number: Mapped[float | None]

@@ -3,9 +3,10 @@
 Revision ID: 0018_document_field_index
 Revises: 0017_job_spent_usage
 
-Additive only: a new table, its indexes and its tenant policy. The backfill reads the latest completed
-extraction of every live document and writes one normalized row per field (app.field_index); it never
-changes existing rows and running it again starts from an empty table.
+Additive only: a new table, its indexes and its tenant policy. Its rows are derived data, so their
+foreign keys cascade: deleting a document, run or field never fails because of the index. The backfill
+reads the latest completed extraction of every live document and writes one normalized row per field
+(app.field_index); it never changes existing rows and running it again starts from an empty table.
 """
 
 import uuid
@@ -99,9 +100,9 @@ def upgrade() -> None:
             TABLE,
             sa.Column("id", sa.Uuid(), primary_key=True),
             sa.Column("organization_id", sa.Uuid(), sa.ForeignKey("organizations.id"), nullable=False),
-            sa.Column("document_id", sa.Uuid(), sa.ForeignKey("documents.id"), nullable=False),
-            sa.Column("extraction_run_id", sa.Uuid(), sa.ForeignKey("extraction_runs.id"), nullable=False),
-            sa.Column("field_id", sa.Uuid(), sa.ForeignKey("extraction_fields.id"), nullable=False, unique=True),
+            sa.Column("document_id", sa.Uuid(), sa.ForeignKey("documents.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("extraction_run_id", sa.Uuid(), sa.ForeignKey("extraction_runs.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("field_id", sa.Uuid(), sa.ForeignKey("extraction_fields.id", ondelete="CASCADE"), nullable=False, unique=True),
             sa.Column("field_name", sa.String(256), nullable=False),
             sa.Column("value_text", sa.String(256), nullable=True),
             sa.Column("value_number", sa.Float(), nullable=True),
