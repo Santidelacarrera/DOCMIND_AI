@@ -305,11 +305,6 @@ def _expansion_size(json_schema: Any, cap: int = MAX_SCHEMA_EXPANSION) -> int:
     return count
 
 
-def _expansion_too_large(json_schema: Any) -> bool:
-    """Whether following every "$ref" unfolds the schema into more than MAX_SCHEMA_EXPANSION subschemas."""
-    return _expansion_size(json_schema) > MAX_SCHEMA_EXPANSION
-
-
 # The expansion cap bounds the work for one value, but "items", "additionalProperties" and the like apply a
 # subschema to every element, so a long array (or arrays of arrays) multiplies it. Validation applies at
 # most (subschemas in the expansion) x (values in the fields) checks; past this budget the answer is
@@ -345,18 +340,25 @@ def definition_problem(json_schema: Any) -> str | None:
     """Why a tenant schema cannot be used as it is, beyond JSON Schema's own meta-schema, or None: too
     deep to check safely, a keyword that moves "#", a reference outside the schema, or a reference loop
     that would recurse forever on any value, or references that unfold into too much work per value."""
+    return _definition_problem_and_expansion(json_schema)[0]
+
+
+def _definition_problem_and_expansion(json_schema: Any) -> tuple[str | None, int]:
+    """definition_problem, plus the expansion size it measured (0 when it stopped before measuring), so
+    _schema_issues can bound the validation work without walking the schema a second time."""
     if _too_deep(json_schema):
-        return f"nested deeper than {MAX_SCHEMA_DEPTH} levels"
+        return f"nested deeper than {MAX_SCHEMA_DEPTH} levels", 0
     for node in _nodes(json_schema):
         if isinstance(node, dict) and any(key in node for key in _BASE_KEYWORDS):
-            return "uses $id, $anchor or $dynamicAnchor"
+            return "uses $id, $anchor or $dynamicAnchor", 0
     if bad_references(json_schema):
-        return "has a reference outside the schema"
+        return "has a reference outside the schema", 0
     if _has_reference_loop(json_schema):
-        return "has a reference loop"
-    if _expansion_too_large(json_schema):
-        return f"unfolds into more than {MAX_SCHEMA_EXPANSION} subschemas once its references are followed"
-    return None
+        return "has a reference loop", 0
+    expansion = _expansion_size(json_schema)
+    if expansion > MAX_SCHEMA_EXPANSION:
+        return f"unfolds into more than {MAX_SCHEMA_EXPANSION} subschemas once its references are followed", expansion
+    return None, expansion
 
 
 # Schema issues that asking the model again cannot fix: the schema itself is unusable, or the value was
@@ -372,7 +374,7 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
         # raises while validating, so check the schema itself first. Schemas saved before the API checked
         # them can still be malformed; surface that instead of failing the whole job.
         # A reference outside the schema is never fetched (see _LOCAL_ONLY) and counts as malformed.
-        problem = definition_problem(json_schema)
+        problem, expansion = _definition_problem_and_expansion(json_schema)
         if problem:
             raise SchemaError(problem)
         Draft202012Validator.check_schema(json_schema)
@@ -380,7 +382,7 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
         # model) could unfold a recursive schema further, so it is reported instead of validated.
         if _fields_too_deep(fields):
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
-        if _expansion_size(json_schema) * _value_count(fields) > MAX_VALIDATION_WORK:
+        if expansion * _value_count(fields) > MAX_VALIDATION_WORK:
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"}]
         errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
     except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
