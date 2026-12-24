@@ -20,6 +20,7 @@
 ### Interfaz web
 - La política de seguridad de contenido (CSP) ya no permite scripts en línea: cada página lleva un nonce nuevo por petición (`proxy.ts`) y `strict-dynamic` (mejora 38). Por eso todas las páginas se generan en cada petición y no se prerenderizan; los estilos siguen con `'unsafe-inline'` porque React escribe atributos `style`.
 - Las páginas salen con `Cache-Control: private, no-store`, porque cada una lleva su propio nonce y una caché compartida (un CDN o proxy delante del frontend) no debe guardarla ni servirla a otra persona. El test e2e de CSP lo comprueba en `/login`.
+- Un test e2e comprueba también una página con la sesión iniciada (el panel) y la carga que pide el router al precargar un enlace (que `proxy.ts` no ve): ninguna puede salir con un `Cache-Control` que permita guardarla en una caché compartida. El control de CSP de los e2e espera a que la página termine de cargar antes de revisar, para no perder una violación tardía.
 - Una fecha sin hora («2026-12-22», como las fechas de factura o de contrato) se muestra como ese mismo día; antes salía el día anterior en Chile (#150), y en formato fecha y hora ya no muestra un «00:00» inventado (#160).
 - Un RUT escrito con espacios o con ceros adelante se valida y se formatea igual que el normal (#160).
 - Todos los tests e2e fallan si una página que abren rompe la política de seguridad de contenido (un script, una petición, un marco, una imagen o un audio `blob:` bloqueados), no solo el de `/login` (`tests/e2e/test.ts`). Un test comprueba que ese control de verdad detecta una carga bloqueada.
@@ -27,6 +28,7 @@
 - El build del frontend exige la versión de Node que declara `package.json` (`engine-strict`, #165).
 - Si `NEXT_PUBLIC_API_URL` está mal configurada, la página del documento y la de inicio de sesión ya no fallan al dibujarse: el motivo queda en la consola del navegador (#174), y desde #179 los botones con ese enlace inválido (SSO, descarga y exportaciones JSON, CSV y XLSX) ya no se dibujan.
 - `NEXT_PUBLIC_API_URL` tiene que ser un origen http o https sin ruta, usuario, parámetros ni espacios (por ejemplo `https://api.docmind.cl`). Si no lo es, el build del frontend falla con el motivo, porque ese valor entra en la política de seguridad de contenido y un `;` o una comilla podrían agregarle directivas.
+- Desde la mejora 86, `NEXT_PUBLIC_API_URL` tiene que ser https salvo que apunte a la misma máquina (`localhost`, `127.0.0.1`, `[::1]`), porque la cookie de sesión y el token CSRF van a ese origen. Con un http a otro host el build falla con el motivo. `docs/ENVIRONMENT.md` ahora describe la variable.
 
 ### Operación
 - El informe de la evaluación RAG con un embedder semántico explica cada fallo con la similitud y el puesto de la mejor frase y de la esperada, y muestra qué tan cerca quedan las preguntas que deben abstenerse (#187). Desde #191 solo cuenta las frases que el paso de respuesta puede citar (sin contenido activo), así que un puesto del informe puede cambiar respecto de #187.
