@@ -6,8 +6,14 @@ punta a punta y con pruebas que pasan), `Parcial`, `Defectuoso`, `No implementad
 externa real).
 
 Regla de trabajo: un bloque lógico por PR en una rama propia, que se fusiona a `main` solo con todos los
-checks requeridos en verde en el commit exacto (el check «Graphify» es de una app externa y no cuenta). Nada
-en producción ni en staging, sin gasto, sin credenciales inventadas; los datos sintéticos van etiquetados.
+checks requeridos en verde en el commit exacto (el check «Graphify» es de una app externa y no cuenta). QA y
+seguridad revisan cada diff y sus notas vuelven como mejoras. Un PR con código sensible (migraciones, auth,
+permisos, aislamiento entre tenants, SQL o filtros de búsqueda, subida de archivos, webhooks, agente) espera
+además el OK de QA y de seguridad al commit exacto antes de fusionarse; uno solo de documentación o pruebas se
+fusiona al quedar en verde. Nada en producción ni en staging, sin gasto, sin credenciales inventadas; los datos
+sintéticos van etiquetados.
+
+Este repositorio es público: el detalle de configuración pendiente de producción se lleva fuera de él.
 
 ## Fase 0: auditoría inicial (24 dic 2026, `main` en `8369c66`)
 
@@ -17,8 +23,9 @@ en producción ni en staging, sin gasto, sin credenciales inventadas; los datos 
 - PRs abiertos:
   - **#220** (`claude/auditar-esquemas`, mejora 73): script `scripts/audit_saved_schemas.py` que lista versiones de
     esquema guardadas que hoy se rechazarían, y extrae `schema_problem()` en `app/routers/schemas.py`. Útil y
-    acotado; lo lleva otro hilo, con notas pendientes de QA y seguridad (no imprimir valores del esquema).
-    Decisión: no se integra desde este programa y no se toca `app/routers/schemas.py` mientras siga abierto.
+    acotado; lo lleva otro hilo. Tiene OK de QA y de seguridad en `58dcc22` y espera el sí de merge de
+    Santiago. Decisión: no se integra desde este programa y no se toca `app/routers/schemas.py` hasta que
+    #220 esté en `main`.
   - **#108** (borrador "NO MERGEAR"): propuesta del contrato `extraction.v1` en `docs/contracts/`. Es una
     propuesta de diseño de dic 21; el código real ya valida esquemas y evidencia por otro camino. Decisión: no
     se integra; se mantiene como referencia.
@@ -30,7 +37,7 @@ en producción ni en staging, sin gasto, sin credenciales inventadas; los datos 
 |---|---|---|
 | API | FastAPI, `backend/app/main.py`, 14 routers en `app/routers/`, ~110 rutas bajo `/api/v1` | OpenAPI automático |
 | Web | Next.js 16.5 + React 19.3, 22 páginas en `frontend/app/` | Pruebas: e2e Playwright y unitarias con `node --test` |
-| Base de datos | PostgreSQL 17 (SQLAlchemy 2, Alembic 0001–0017); SQLite en pruebas | RLS escrita y probada en CI, **no activada en Railway** |
+| Base de datos | PostgreSQL 17 (SQLAlchemy 2, Alembic 0001–0017); SQLite en pruebas | RLS escrita y probada en CI (job `backend-postgres-rls`) |
 | Colas | Celery + Redis (`app/worker.py`), estados PENDING/PROCESSING/COMPLETED/FAILED, reintentos idempotentes | |
 | Vectores | Qdrant (`app/ingestion/vectorstore.py`) con `organization_id` y `project_id` dentro del filtro | |
 | OCR | Tesseract + Poppler (`app/ocr.py`), confianza por palabra | |
@@ -42,8 +49,8 @@ en producción ni en staging, sin gasto, sin credenciales inventadas; los datos 
 
 | Dónde | Qué | Resultado |
 |---|---|---|
-| Local (contenedor, Python 3.13) | `pytest -q` del backend sobre `8369c66` | ver "Registro de sesiones" |
-| CI (GitHub Actions) | Suite completa en el PR de esta fase | ver el PR |
+| Local (contenedor, Python 3.13) | `pytest -q` del backend sobre `8369c66` | 1106 pasaron, 97 omitidas, 1 falla solo local: `test_celery_redis.py::test_worker_killed_with_sigkill_mid_job_is_recovered` (el worker del contenedor no llega al paso a tiempo; en CI pasa) |
+| CI (GitHub Actions) | Suite completa sobre `8369c66` | [CI en verde](https://github.com/Santidelacarrera/DOCMIND_AI/actions/runs/51647666598) (backend SQLite, PostgreSQL, PostgreSQL con RLS, frontend, e2e, docker) |
 | Staging / producción | — | no se ejecuta desde aquí (no se despliega ni se cambian variables) |
 
 ## Matriz de estado
@@ -110,23 +117,25 @@ en producción ni en staging, sin gasto, sin credenciales inventadas; los datos 
 | Ítem | Estado | Evidencia |
 |---|---|---|
 | Aislamiento entre tenants (API, SQL, Qdrant, archivos, exportes, webhooks) | Implementado | `tests/test_cross_org_negative.py`, `tests/test_tenant_isolation.py`, `cross_tenant_leaks` 0 en la evaluación RAG |
-| RLS PostgreSQL como segunda barrera | Bloqueado | Probada en CI (`backend-postgres-rls`); activarla en Railway es de Santiago (`docs/rls/ACTIVATION_RAILWAY.md`) |
+| RLS PostgreSQL como segunda barrera | Parcial | Políticas en todas las tablas de tenant, probadas en CI (`backend-postgres-rls`); su activación por entorno se sigue fuera del repositorio |
 | Archivos (extensión, MIME real, tamaño, contenido activo, zip bombs) | Implementado | `tests/test_ingestion.py`, `tests/test_hardening_audit.py` |
 | Prompt injection | Implementado | `app/rag/safety.py`, `tests/test_prompt_injection.py`, corpus extendido |
 | Ley 21.719 | Parcial | `docs/PRIVACY_COMPLIANCE_CL_21719.md`; requiere validación jurídica |
 
-## Bloqueos externos (de Santiago)
+## Bloqueos y pendientes externos
 
-| Bloqueo | Qué destraba |
+| Pendiente | Qué destraba |
 |---|---|
-| Ruleset de protección de `main` y "Wait for CI" en Railway | Que nada sin CI verde llegue a producción |
-| Activar RLS en Railway (`docs/rls/ACTIVATION_RAILWAY.md`) | Segunda barrera de aislamiento en producción |
-| Facturación de Google Cloud (cancelada el 12 dic) / Vertex | LLM real para extracción y evaluación |
-| 30–50 documentos reales anonimizados | Evaluación con datos reales (mejora 41) |
-| `MODEL_LOCK_POLICY=enforce` en Railway | Bloqueo de modelos no fijados |
-| Revisión SSRF en producción (`revision-ssrf-ref.md`, fuera del repo) | Cerrar el hallazgo de `$ref` externos |
-| Credenciales de prueba de Stripe / Mercado Pago / Transbank (mejora 53) | Cobros reales |
+| Configuración de producción del propietario | Se sigue fuera de este repositorio público |
+| Cuenta de un proveedor LLM real (Vertex u otro) | Extracción y evaluación con un modelo real |
+| 30–50 documentos reales anonimizados (mejora 41) | Evaluación con datos reales |
+| Holdout real de al menos 100 campos | Calibrar la confianza (hoy apagada; ECE 0,124 en el corpus sintético) |
+| Documentos reales | Medir los límites `FIELDS_TOO_DEEP` (8 niveles) y `FIELDS_TOO_LARGE` (200.000 aplicaciones) |
+| Traducción de eventos de Stripe, Mercado Pago y Transbank (#186, mejora 53) y sus credenciales de prueba | Cobros reales: hoy un evento real se rechaza (falla cerrado) |
+| Prueba de caída y recuperación de Redis (#200) | Confirmar la recuperación de colas ante una caída del broker |
+| `pillow` 13.1.0 en PyPI | Quitar el ignore de CVE-2026-137940 en `pip-audit` de CI (mejora 9) |
 | Cuentas de correo autorizadas (M15), proveedor de firma (M14), proveedor de voz real (M10) | Integraciones reales de esos módulos |
+| URL y credenciales de staging | `staging_smoke.py --acceptance` |
 
 ## Plan de bloques (orden de ejecución)
 

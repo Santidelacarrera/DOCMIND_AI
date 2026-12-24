@@ -237,3 +237,45 @@ def test_an_ordinary_schema_still_validates_long_arrays() -> None:
     assert _schema_issues(schema, {"lines": [{"name": "a", "qty": 1}] * 2000}) == []
     issues = _schema_issues(schema, {"lines": [{"name": "a", "qty": "x"}] + [{"name": "a", "qty": 1}] * 1999})
     assert [i["field"] for i in issues] == ["lines.0.qty"]
+
+
+def test_the_schema_expansion_is_walked_once_per_check(monkeypatch) -> None:
+    # Mejora 103 (QA note on #214): the definition check and the work bound share one walk.
+    from app import validation
+
+    calls = []
+    real = validation._expansion_size
+    monkeypatch.setattr(validation, "_expansion_size", lambda schema, *a: calls.append(1) or real(schema, *a))
+    schema = {"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}}}}
+    assert validation._schema_issues(schema, {"lines": ["a", "b"]}) == []
+    assert len(calls) == 1
+
+
+RISKY = [r"^(a+)+$", r"^(\w*\s?)*$", r"^((ab)*)*$", r"^(?:\s*\w+)*$", "x" * 1001]
+SAFE = [r"^[A-Z]{2}-\d+$", r"^\d{1,3}(\.\d{3})*,\d{2}$", r"^(\d+-)?\d+$", r"^(a++)+$", r"^(?>a+)+$"]
+
+
+@pytest.mark.parametrize("pattern", RISKY)
+def test_a_pattern_that_can_backtrack_forever_is_refused(client, register, pattern) -> None:
+    # Mejoras 74 and 104 (security note on #214): validation has no timeout, so a nested unbounded repeat
+    # could hold the worker on a string that almost matches.
+    acct = register()
+    schema = {"type": "object", "properties": {"a": {"type": "string", "pattern": pattern}}}
+    response = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=redos", json=schema,
+                           headers=acct.headers)
+    assert response.status_code == 422 and response.json()["detail"] == "SCHEMA_INVALID"
+    assert _schema_issues(schema, {"a": "a" * 40 + "!"}) == [
+        {"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
+
+
+def test_a_risky_pattern_property_name_is_refused_too() -> None:
+    from app.validation import definition_problem
+
+    assert definition_problem({"type": "object", "patternProperties": {r"^(a+)+$": {"type": "string"}}})
+
+
+@pytest.mark.parametrize("pattern", SAFE)
+def test_ordinary_and_possessive_patterns_are_kept(pattern) -> None:
+    from app.validation import definition_problem
+
+    assert definition_problem({"type": "object", "properties": {"a": {"type": "string", "pattern": pattern}}}) is None
