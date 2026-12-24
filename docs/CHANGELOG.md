@@ -44,6 +44,7 @@
 - Un `userinfo` del proveedor OIDC que no es un objeto responde 401 `OIDC_EXCHANGE_FAILED` en vez de 500 (#171).
 - El inicio de sesión con SSO comprueba que el documento de descubrimiento del proveedor OIDC nombre el mismo `issuer` que `OIDC_ISSUER_URL` (con o sin barra final), y en producción que sus direcciones de autorización, token y userinfo sean https. Si no, responde 503 `SSO_OIDC_ISSUER_MISMATCH` o `SSO_OIDC_UNSAFE_ENDPOINT`, sin mandar el código ni el secreto del cliente.
 - Desde la mejora 91, la regla de https para `OIDC_ISSUER_URL` y para las direcciones del proveedor rige en todos los entornos, no solo en producción: un staging con un proveedor real también manda el secreto del cliente. Fuera de producción solo se acepta http hacia la misma máquina (`localhost`, `127.0.0.1`, `::1`), para un proveedor de prueba local.
+- `python scripts/audit_saved_schemas.py` (solo lectura) lista las versiones de esquema guardadas que hoy se rechazarían al guardarlas (tipo desconocido, `pattern` que no compila, `$ref` fuera del esquema, bucle, demasiada expansión), con organización, esquema, versión, si es la última y si el esquema está activo, y el motivo, sin imprimir el esquema. Sirve para corregirlas con una versión nueva antes de que lleguen documentos, que si no van a revisión con `SCHEMA_DEFINITION_INVALID`. Sale con 1 si encuentra alguna.
 
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
