@@ -27,6 +27,9 @@ the ``{"fields": {...}, "confidence": {...}}`` envelope is never stored at all.
 """
 
 import math
+import re
+import re._constants as sre_constants
+import re._parser as sre_parse
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -199,6 +202,56 @@ def _nodes(json_schema: Any) -> list[Any]:
     return out
 
 
+# A "pattern" runs with Python's backtracking re module, on text the model returned. An unbounded repeat
+# inside another one, such as (a+)+ or (\w*\s?)*, can take exponential time on a string that almost
+# matches, and validation has no timeout, so such patterns are refused when the schema is saved.
+# Possessive repeats (a++) and atomic groups ((?>...)) don't backtrack and are allowed.
+MAX_PATTERN_LENGTH = 1000
+_UNBOUNDED_REPEAT = 100  # a repeat that can run at least this many times counts as unbounded
+
+
+def _nested_repeat(pattern: str) -> bool:
+    try:
+        parsed = sre_parse.parse(pattern)
+    except (re.error, RecursionError, OverflowError):
+        return False  # check_schema reports a pattern that doesn't compile
+    stack: list[tuple[Any, bool]] = [(parsed, False)]
+    while stack:
+        items, inside = stack.pop()
+        for op, arg in items:
+            if op in (sre_constants.MAX_REPEAT, sre_constants.MIN_REPEAT):
+                _low, high, body = arg
+                unbounded = high >= _UNBOUNDED_REPEAT
+                if unbounded and inside:
+                    return True
+                stack.append((body, inside or unbounded))
+            elif op in (sre_constants.POSSESSIVE_REPEAT, sre_constants.ATOMIC_GROUP):
+                continue
+            elif op is sre_constants.SUBPATTERN:
+                stack.append((arg[-1], inside))
+            elif op is sre_constants.BRANCH:
+                stack.extend((branch, inside) for branch in arg[1])
+            elif op in (sre_constants.ASSERT, sre_constants.ASSERT_NOT):
+                stack.append((arg[1], inside))
+            elif op is sre_constants.GROUPREF_EXISTS:
+                stack.extend((branch, inside) for branch in arg[1:] if branch is not None)
+    return False
+
+
+def _risky_patterns(json_schema: Any) -> bool:
+    """Whether any "pattern" (or "patternProperties" key) is too long or nests unbounded repeats."""
+    for node in _nodes(json_schema):
+        if not isinstance(node, dict):
+            continue
+        patterns = [node["pattern"]] if isinstance(node.get("pattern"), str) else []
+        if isinstance(node.get("patternProperties"), dict):
+            patterns.extend(node["patternProperties"])
+        for pattern in patterns:
+            if len(pattern) > MAX_PATTERN_LENGTH or _nested_repeat(pattern):
+                return True
+    return False
+
+
 def bad_references(json_schema: Any) -> list[str]:
     """Every "$ref" / "$dynamicRef" in the schema that is not a JSON pointer into the schema itself
     ("#" or "#/..." that exists). An empty list means every reference can be resolved without a fetch."""
@@ -355,6 +408,8 @@ def _definition_problem_and_expansion(json_schema: Any) -> tuple[str | None, int
         return "has a reference outside the schema", 0
     if _has_reference_loop(json_schema):
         return "has a reference loop", 0
+    if _risky_patterns(json_schema):
+        return f"has a pattern longer than {MAX_PATTERN_LENGTH} characters or with nested unbounded repeats", 0
     expansion = _expansion_size(json_schema)
     if expansion > MAX_SCHEMA_EXPANSION:
         return f"unfolds into more than {MAX_SCHEMA_EXPANSION} subschemas once its references are followed", expansion
