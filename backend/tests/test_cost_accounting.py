@@ -145,6 +145,29 @@ def test_a_value_too_deep_to_validate_goes_to_review_without_a_paid_repair(clien
     assert _job_status(upload["job_id"]) == "COMPLETED"
 
 
+def test_a_value_too_large_to_validate_goes_to_review_without_a_paid_repair(client, register, paid, monkeypatch) -> None:
+    """Mejora 95 (QA note): an answer whose validation would pass MAX_VALIDATION_WORK is refused before
+    validation (FIELDS_TOO_LARGE). A repair request can't fix that either, so it must not be paid for.
+    The cap is lowered here so a small answer reaches it."""
+    from app import validation
+
+    monkeypatch.setattr(validation, "MAX_VALIDATION_WORK", 10)
+    acct = register()
+    client.post(
+        f"/api/v1/schemas?organization_id={acct.org}&name=invoice",
+        json={"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}}}},
+        headers=acct.headers,
+    )
+    lines = [f"line {i}" for i in range(20)]
+    provider = Scripted(({"fields": {"lines": lines}, "confidence": {"lines": 0.95}}, 100, 10))
+    upload = _process(acct, provider, monkeypatch)
+    run = _run(upload["document_id"])
+    assert provider.calls == 1  # the extraction only, no repair
+    assert run.requires_review
+    assert {"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"} in run.validation_issues
+    assert _job_status(upload["job_id"]) == "COMPLETED"
+
+
 def _job_status(job_id: str) -> str:
     with SessionLocal() as db:
         job = db.get(ProcessingJob, uuid.UUID(job_id))
