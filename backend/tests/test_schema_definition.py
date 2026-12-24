@@ -9,6 +9,8 @@ BAD = [
     {"type": "object", "properties": {"a": {"type": "nope"}}},
     {"type": "object", "properties": {"a": {"type": "string", "pattern": "("}}},
     {"type": "object", "properties": {"a": {"type": "string", "minLength": "x"}}},
+    # An ECMAScript Unicode class: Python's re refuses it (mejora 83, see docs/API.md).
+    {"type": "object", "properties": {"a": {"type": "string", "pattern": "^\\p{L}+$"}}},
 ]
 
 
