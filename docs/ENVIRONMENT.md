@@ -10,7 +10,7 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `JWT_SECRET` | Firma de sesiones | ≥ 32 caracteres aleatorios, distinto por entorno |
 | `METRICS_TOKEN` | Bearer opcional para proteger `/metrics` junto al filtro de red | Token aleatorio si `/metrics` es alcanzable |
 | `COOKIE_SECURE`, `CORS_ORIGINS` | Cookies solo HTTPS, orígenes permitidos | `true`, solo `https://` |
-| `NEXT_PUBLIC_API_URL` (web) | Origen de la API que usa la web y que entra en su política de seguridad de contenido. Se fija al compilar la imagen `web` (argumento de build), así que hay que reconstruirla al cambiarlo, y conviene definir el mismo valor en el servicio web. Tiene que ser un origen sin ruta y https, salvo `localhost` o `127.0.0.1`. Si no lo es, el build falla con el motivo | `https://api.ejemplo.cl` |
+| `NEXT_PUBLIC_API_URL` (web) | Origen de la API que usa la web y que entra en su política de seguridad de contenido. Se fija al compilar la imagen `web` (argumento de build), así que hay que reconstruirla al cambiarlo, y conviene definir el mismo valor en el servicio web. Tiene que ser un origen sin ruta y https, salvo hacia la misma máquina: `localhost`, `127.0.0.1` o `[::1]`. Si no lo es, el build falla con el motivo | `https://api.ejemplo.cl` |
 | `ANTIVIRUS_PROVIDER` | `disabled` / `clamav` | `clamav` (obligatorio en staging/producción) |
 | `DATABASE_URL`, `REDIS_URL` | Conexiones | Servicios gestionados, con TLS y contraseña; usuario de base de datos sin superusuario ni `BYPASSRLS` |
 | `RLS_ENFORCED` | RLS fase 3 (ADR-004): `DATABASE_URL` es `docmind_app` y `/ready` responde 503 `RLS_ROLE_UNSAFE` si ese rol es superusuario, tiene `BYPASSRLS` o es dueño de tablas | `true` tras el periodo de prueba en staging |

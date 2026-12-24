@@ -49,7 +49,7 @@ The API accepts plain http for `OIDC_ISSUER_URL` and the provider's endpoints on
 That matters when the test provider (Keycloak, Dex and the like) runs in its own container. Inside the compose network the API would reach it at a service name such as `http://keycloak:8080`, which is not loopback, so sign-in answers 503 `SSO_OIDC_UNSAFE_ISSUER` (or `SSO_OIDC_UNSAFE_ENDPOINT` when only the provider's endpoints use such a name). Two setups work:
 
 - Run the API on the host (see [Backend without Docker](#backend-without-docker)) and publish the provider's port, so both the API and the browser reach it at `http://localhost:8080`.
-- Keep the API in compose and serve the provider over https under a name that both the containers and the browser resolve, with a local certificate the API trusts: point `SSL_CERT_FILE` at it in the API's environment, which httpx reads.
+- Keep the API in compose and serve the provider over https under a name that both the containers and the browser resolve, with a local certificate the API trusts. httpx reads `SSL_CERT_FILE` from the API's environment and then uses that file *instead of* its built-in list of public certificate authorities, so the file must hold both: append the local certificate to a copy of certifi's bundle (`python -m certifi` prints its path). A file with only the local certificate breaks the API's other https calls, such as the one to the LLM provider. This is for local development only: never set `SSL_CERT_FILE` this way in staging or production, and never turn off certificate verification to get a provider working.
 
 Whichever you pick, the provider's discovery document must name the same `issuer` as `OIDC_ISSUER_URL`, or sign-in answers 503 `SSO_OIDC_ISSUER_MISMATCH`.
 

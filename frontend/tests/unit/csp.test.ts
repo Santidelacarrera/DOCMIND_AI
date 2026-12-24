@@ -33,7 +33,10 @@ describe("contentSecurityPolicy", () => {
   });
 });
 
-const GOOD = ["https://api.example.cl", "https://api.example.cl/", "http://localhost:8000", "http://127.0.0.1:8000"];
+const GOOD = [
+  "https://api.example.cl", "https://api.example.cl/", "http://localhost:8000", "http://127.0.0.1:8000",
+  "http://[::1]:8000",
+];
 const BAD = [
   "api.example.cl",
   "https://api.example.cl/v1",
@@ -47,12 +50,14 @@ const BAD = [
   "http://api.example.cl",
   "http://10.0.0.5:8000",
   "http://localhost.example.cl",
+  "http://[::2]:8000",
 ];
 
 describe("apiOrigin", () => {
   it("keeps only the origin of a good API URL", () => {
     assert.deepEqual(GOOD.map(apiOrigin),
-      ["https://api.example.cl", "https://api.example.cl", "http://localhost:8000", "http://127.0.0.1:8000"]);
+      ["https://api.example.cl", "https://api.example.cl", "http://localhost:8000", "http://127.0.0.1:8000",
+        "http://[::1]:8000"]);
   });
 
   it("refuses anything that is not a bare http(s) origin, so it cannot add a CSP directive", () => {
