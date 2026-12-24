@@ -6,6 +6,7 @@ Qué está vigente y qué es histórico. Revisado el 2026-12-16 (DOCMIND AI 1.0)
 
 | Documento | Para qué |
 |---|---|
+| [AGENT_STATE.md](AGENT_STATE.md) | Programa DocuMind 2.0: matriz de estado de la etapa A y los 22 módulos, bloqueos y siguiente tarea (fuente única de verdad del trabajo del agente) |
 | [FINAL_AUDIT_AND_READINESS_REPORT.md](FINAL_AUDIT_AND_READINESS_REPORT.md) | Auditoría final punto por punto del Prompt Maestro, resultados de pruebas y preparación comercial |
 | [MASTER_IMPLEMENTATION_PLAN.md](MASTER_IMPLEMENTATION_PLAN.md) | Auditoría de repositorio y cierres verificados de Fases A–H (DOCMIND AI 1.0) |
 | [AI_AGENT_ARCHITECTURE.md](AI_AGENT_ARCHITECTURE.md) | Arquitectura de DocMind Assistant, herramientas ORM, anti-alucinación y costos IA |
