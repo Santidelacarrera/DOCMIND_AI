@@ -237,3 +237,15 @@ def test_an_ordinary_schema_still_validates_long_arrays() -> None:
     assert _schema_issues(schema, {"lines": [{"name": "a", "qty": 1}] * 2000}) == []
     issues = _schema_issues(schema, {"lines": [{"name": "a", "qty": "x"}] + [{"name": "a", "qty": 1}] * 1999})
     assert [i["field"] for i in issues] == ["lines.0.qty"]
+
+
+def test_the_schema_expansion_is_walked_once_per_check(monkeypatch) -> None:
+    # Mejora 103 (QA note on #214): the definition check and the work bound share one walk.
+    from app import validation
+
+    calls = []
+    real = validation._expansion_size
+    monkeypatch.setattr(validation, "_expansion_size", lambda schema, *a: calls.append(1) or real(schema, *a))
+    schema = {"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}}}}
+    assert validation._schema_issues(schema, {"lines": ["a", "b"]}) == []
+    assert len(calls) == 1
