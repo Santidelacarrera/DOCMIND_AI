@@ -350,6 +350,7 @@ def test_the_lock_names_the_fastembed_version_the_lockfiles_install() -> None:
         pinned = re.search(r"^fastembed==([^\s\\]+)", (root / name).read_text(encoding="utf-8"), re.MULTILINE)
         assert pinned, f"{name} no longer pins fastembed"
         for model, entry in lock["models"].items():
+            assert "fastembed" in entry, f"models.lock.json has no fastembed version for {model}"
             assert entry["fastembed"] == pinned.group(1), (
                 f"{name} installs fastembed {pinned.group(1)} but models.lock.json measured {model} with "
                 f"{entry['fastembed']}: update the lock and measure again")
