@@ -205,7 +205,8 @@ def _nodes(json_schema: Any) -> list[Any]:
 # A "pattern" runs with Python's backtracking re module, on text the model returned. An unbounded repeat
 # inside another one, such as (a+)+ or (\w*\s?)*, can take exponential time on a string that almost
 # matches, and validation has no timeout, so such patterns are refused when the schema is saved.
-# Possessive repeats (a++) and atomic groups ((?>...)) don't backtrack and are allowed.
+# Possessive repeats (a++) and atomic groups ((?>...)) don't backtrack into what they matched, so a repeat
+# around one is allowed, but a nested repeat inside one is still refused.
 MAX_PATTERN_LENGTH = 1000
 _UNBOUNDED_REPEAT = 100  # a repeat that can run at least this many times counts as unbounded
 
@@ -225,8 +226,12 @@ def _nested_repeat(pattern: str) -> bool:
                 if unbounded and inside:
                     return True
                 stack.append((body, inside or unbounded))
-            elif op in (sre_constants.POSSESSIVE_REPEAT, sre_constants.ATOMIC_GROUP):
-                continue
+            elif op is sre_constants.POSSESSIVE_REPEAT:
+                # The possessive repeat itself never gives back what it matched, but each attempt to
+                # match its body can still backtrack: (a++)+ is fine, ((a+)+b)++ is not.
+                stack.append((arg[2], False))
+            elif op is sre_constants.ATOMIC_GROUP:
+                stack.append((arg, False))  # same for (?>...): (?>a+)+ is fine, (?>(a+)+b) is not
             elif op is sre_constants.SUBPATTERN:
                 stack.append((arg[-1], inside))
             elif op is sre_constants.BRANCH:

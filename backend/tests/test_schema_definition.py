@@ -251,7 +251,8 @@ def test_the_schema_expansion_is_walked_once_per_check(monkeypatch) -> None:
     assert len(calls) == 1
 
 
-RISKY = [r"^(a+)+$", r"^(\w*\s?)*$", r"^((ab)*)*$", r"^(?:\s*\w+)*$", "x" * 1001]
+RISKY = [r"^(a+)+$", r"^(\w*\s?)*$", r"^((ab)*)*$", r"^(?:\s*\w+)*$", "x" * 1001,
+         r"^(?>(a+)+b)$", r"^((a+)+b)++$"]  # an atomic or possessive wrapper doesn't hide the nesting
 SAFE = [r"^[A-Z]{2}-\d+$", r"^\d{1,3}(\.\d{3})*,\d{2}$", r"^(\d+-)?\d+$", r"^(a++)+$", r"^(?>a+)+$"]
 
 
