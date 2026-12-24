@@ -48,6 +48,21 @@ def test_it_lists_refused_versions_and_nothing_else(client, register, capsys) ->
     assert secret not in json.dumps(lines)
 
 
+def test_a_reason_never_quotes_the_schema(client, register, capsys) -> None:
+    # A broken pattern and an enum entry that fail check_schema: jsonschema's own message would quote them.
+    acct = register()
+    saved = client.post(f"/api/v1/schemas?organization_id={acct.org}&name=bad", json=GOOD, headers=acct.headers)
+    secret = "secret-pattern-text"
+    _saved_bad_version(saved.json()["id"], {"type": "object", "properties": {
+        "a": {"type": "string", "pattern": f"({secret}"}}})
+
+    assert _script().main() == 1
+    out = capsys.readouterr().out
+    mine = [json.loads(line) for line in out.splitlines() if acct.org in line]
+    assert len(mine) == 1 and mine[0]["reason"] == "not valid JSON Schema (format check failed)"
+    assert secret not in out
+
+
 def test_a_clean_database_exits_zero(client, register, capsys, monkeypatch) -> None:
     module = _script()
     monkeypatch.setattr(module, "schema_problem", lambda _schema: None)

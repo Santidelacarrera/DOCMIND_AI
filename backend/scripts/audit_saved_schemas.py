@@ -9,7 +9,16 @@ them so they can be fixed, with a new version, before documents arrive.
 
 Requires DATABASE_URL. Prints one JSON line per refused version (organization, schema, version, whether
 it is the schema's latest version and whether the schema is active, and the reason), then a JSON line of
-counts. The schema itself is never printed. Exit status 1 when any version would be refused.
+counts. Neither the schema nor any value from it is printed: the reason names only the check that
+failed. Exit status 1 when any version would be refused.
+
+It reads every organization's schemas through the system database session (no row-level security), so
+it is for an operator to run by hand, with the operation DATABASE_URL, never from the API or a scheduled
+job. Its output names organizations and schemas: keep it out of tickets and the repository.
+
+It also helps the review of #199 (documind/revision-ssrf-ref.md): a version reported with "has a
+reference outside the schema" is one the worker may have fetched before #199, to cross-check against
+the worker's outbound network logs from before that merge.
 """
 
 import json

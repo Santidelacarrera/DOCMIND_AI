@@ -61,7 +61,9 @@ def schema_problem(json_schema: object) -> str | None:
     try:
         Draft202012Validator.check_schema(json_schema)
     except SchemaError as exc:
-        return f"not valid JSON Schema: {exc.message}"
+        # Only the meta-schema keyword that failed: exc.message quotes the tenant's own value (a broken
+        # pattern, an enum entry), and the reason is printed by scripts/audit_saved_schemas.py.
+        return f"not valid JSON Schema ({exc.validator} check failed)"
     except RecursionError:
         return "too deeply nested to check"
     return None
