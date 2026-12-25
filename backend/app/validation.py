@@ -457,7 +457,9 @@ def _time_limit(seconds: float) -> Iterator[None]:
     """Raise _ValidationTimeout after ``seconds``, where a timer can be set safely: the main thread (where
     a Celery prefork worker runs its task) with no other real-time timer running and a SIGALRM handler that
     is the default one or billiard's (see _replaceable_alarm_handler); that handler is put back afterwards.
-    Elsewhere nothing is bounded here and the task's own time limit stays the backstop. Today only the worker
+    Elsewhere nothing is bounded here and the task's own time limits (task_soft_time_limit and task_time_limit in
+    app.worker, from PROCESSING_TIMEOUT_SECONDS) stay the backstop, which Celery applies with its default prefork
+    pool; docs/OPERATIONS.md says to run the worker with it. Today only the worker
     validates extracted values: the API hands documents to it with process_document.delay."""
     if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
         yield
@@ -472,6 +474,9 @@ def _time_limit(seconds: float) -> Iterator[None]:
         if armed[0]:
             raise _ValidationTimeout
 
+    # While the timer runs, a SIGALRM sent from outside to stop a billiard child reads as a validation
+    # timeout and the child is not stopped then. billiard does not send SIGALRM in its normal flow, and
+    # the task's own time limits still apply.
     signal.signal(signal.SIGALRM, _expire)
     signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
