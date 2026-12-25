@@ -36,6 +36,31 @@ def _key_rows(db: Session, org_id: uuid.UUID, document_ids: list[uuid.UUID] | No
     return list(db.execute(query).all())
 
 
+# Documents per IN (...) list when reading key fields (SQLite and PostgreSQL both take this comfortably).
+_ID_CHUNK = 500
+
+
+def _key_value_rows(db: Session, org_id: uuid.UUID, document_ids: list[uuid.UUID]) -> list[Any]:
+    """Folio- and total-like index rows of these documents (the names are re-checked in Python)."""
+    index = DocumentFieldIndex
+    name_filter = or_(
+        *(index.field_name.contains(h, autoescape=True) for h in duplicates.FOLIO_CONTAINS),
+        *(index.field_name.contains(h, autoescape=True) for h in duplicates.TOTAL_CONTAINS),
+        index.field_name.in_(duplicates.FOLIO_EXACT),
+    )
+    rows: list[Any] = []
+    for i in range(0, len(document_ids), _ID_CHUNK):
+        chunk = document_ids[i : i + _ID_CHUNK]
+        rows.extend(
+            db.execute(
+                select(index.document_id, index.field_name, index.value_text, index.value_number).where(
+                    index.organization_id == org_id, index.document_id.in_(chunk), name_filter
+                )
+            ).all()
+        )
+    return rows
+
+
 @router.get("/api/v1/documents/{document_id}/duplicates")
 def document_duplicates(
     document_id: uuid.UUID,
@@ -72,7 +97,7 @@ def document_duplicates(
         entry = found.setdefault(row.id, {
             "document_id": str(row.id), "filename": row.filename, "project_id": str(row.project_id),
             "created_at": row.created_at, "reasons": [], "distance_bits": None, "similarity": None,
-            "shared_keys": [],
+            "shared_keys": [], "different_key_fields": [],
         })
         if reason not in entry["reasons"]:
             entry["reasons"].append(reason)
@@ -83,6 +108,7 @@ def document_duplicates(
                 entry[key] = value
 
     by_id = {row.id: row for row in rows}
+    text_hits: list[tuple[Any, str, int]] = []
     for row in rows:
         if row.checksum == doc.checksum:
             hit(row, "identical")
@@ -90,7 +116,15 @@ def document_duplicates(
             bits = duplicates.distance(doc.text_simhash, row.text_simhash)
             kind = duplicates.classify(bits)
             if kind:
-                hit(row, kind, distance_bits=bits, similarity=round(1 - bits / 64, 3))
+                text_hits.append((row, kind, bits))
+    if text_hits:
+        # Same template, different invoice: with different folios a text match is at most "similar".
+        keys = duplicates.key_values(_key_value_rows(db, org_id, [doc.id, *(r.id for r, _, _ in text_hits)]))
+        own_keys = keys.get(doc.id, {})
+        for row, kind, bits in text_hits:
+            different = duplicates.different_key_fields(own_keys, keys.get(row.id, {}))
+            hit(row, duplicates.guard_text_kind(kind, different), distance_bits=bits,
+                similarity=round(1 - bits / 64, 3), different_key_fields=different)
 
     own_pairs = duplicates.key_pairs(_key_rows(db, org_id, [doc.id])).get(doc.id, set())
     if own_pairs:

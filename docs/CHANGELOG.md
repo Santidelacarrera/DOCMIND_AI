@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Duplicados: facturas de una misma plantilla (notas de QA y seguridad)
+- Dos facturas distintas de la misma plantilla (mismo emisor, otro folio y monto) ya no salen como «texto casi idéntico»: si ambos documentos tienen folio indexado y los folios difieren, el parecido de texto baja a «parecido» y la respuesta trae `different_key_fields` (`folio`, `total`). La pestaña «Duplicados» lo muestra.
+- La migración `0020_document_text_simhash` lleva su propia copia de la función SimHash y ya no importa código de la aplicación; una prueba verifica que ambas den el mismo valor.
+
 ### Duplicados y versiones (DocuMind 2.0, M4)
 - `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
 - Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.
