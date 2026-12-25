@@ -46,6 +46,7 @@ BODIES: dict[tuple[str, str], Any] = {
         "topic": "audit",
     },
     ("POST", "/api/v1/ask"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/ask/multidoc"): {"question": "vacaciones del personal", "mode": "answer"},
     ("POST", "/api/v1/assistant/chat"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/confirm/{action_id}"): {"approved": True},

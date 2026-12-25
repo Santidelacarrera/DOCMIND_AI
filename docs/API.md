@@ -29,6 +29,7 @@ User-only endpoints reject API keys with `403`.
 | `GET /documents?organization_id=[&q=&status=&project_id=&category=&tag=&include_deleted=&rut=&folio=&field=&value=&amount_min=&amount_max=&date_from=&date_to=]` | scope `documents:read` (`include_deleted`: admin) | Documents of the caller's visible projects, newest first (max 100). Filters combine with AND. `q` searches file name, category and page text. The extracted-value filters read the normalized values of each document's latest completed extraction, with reviewer corrections applied (`document_field_index`, `app/field_index.py`): `rut` (any spelling, matched as canonical `12345678-5` in any field or in the page text; invalid → `422 RUT_INVALID`), `folio` (exact, in fields named folio / invoice_number / número…), `field` + `value` (exact after folding case, accents and spaces; `value` alone matches any field; `field` alone = documents that have it), `amount_min`/`amount_max` (amounts read in Chilean `1.234.567,50` or international `1,234,567.50` format, in `field` or else in amount-like fields: total, monto, neto, IVA…; `422 AMOUNT_RANGE_INVALID`), `date_from`/`date_to` (`YYYY-MM-DD`; values read as `2026-01-15`, `15-01-2026`, `15/01/2026` or `15.01.2026`, in `field` or else any date field; `422 DATE_RANGE_INVALID`). A value that cannot be read as an amount or date is never guessed: it only matches text filters |
 | `POST /ask?organization_id=` | scope `documents:read` | Body `{question (3–500 chars), top_k (1–8), document_ids?}` → `{answer, abstained, mode, dropped_claims, citations, conflicts}`. Enforces monthly query quota (`402 QUOTA_EXCEEDED`) and records masked query history (`GET /ask/history`). `document_ids` restricts retrieval strictly to accessible documents of the caller's projects |
 | `GET /ask/history?organization_id=[&project_id=&limit=]` | scope `documents:read` | Recent queries with withdrawn-source redaction when a cited document is deleted or access is revoked |
+| `POST /ask/multidoc?organization_id=` | scope `documents:read` | Multi-document chat (M6). Body `{question, mode: answer\|compare\|contradictions\|obligations, document_ids? (≤25), project_id?, tag?, category?, top_k (1–8)}`. Every document of the scope must be live and in a readable project: another organization's, an unreadable project's, a deleted or a missing id all return `404 DOCUMENT_NOT_FOUND`. Every statement carries verified citations (document, page, literal excerpt); without evidence the mode abstains. See *Chat multidocumento (M6)* below |
 | `GET /documents/{id}/preview?organization_id=` | scope `documents:read` | Extracted page/section text and OCR confidence across all supported formats |
 | `PATCH /documents/{id}/metadata?organization_id=` | member (`documents:write`) | Update `category` and `tags` on a document |
 | `GET /documents/{id}/entities?organization_id=` | scope `documents:read` | Deterministic source-cited entities (`dates`, `amounts`, `tax_ids`, `emails`, `phones`, `names`, `addresses`) |
@@ -173,6 +174,36 @@ Respuesta de las rutas de pregunta:
 * `dropped_claims`: frases generadas que se eliminaron porque ninguna fuente citada las respalda (solo en `ASK_MODE=generative`).
 * `conflicts`: posibles discrepancias de fechas, cifras o negación con una fuente citada. Es heurístico y nunca decide qué fuente tiene razón.
 * 503 `VECTOR_INDEX_UNAVAILABLE` (Qdrant caído) y 503 `LLM_UNAVAILABLE` (modelo caído en modo generativo) se pueden reintentar.
+
+### Chat multidocumento (M6)
+
+`POST /api/v1/ask/multidoc?organization_id=` hace una pregunta sobre varios documentos en uno de cuatro modos:
+
+| `mode` | Qué devuelve |
+|---|---|
+| `answer` (por omisión) | La respuesta de `/ask` sobre el alcance, en `result` (misma forma que arriba). |
+| `compare` | `columns`: por documento, la respuesta que `/ask` daría limitada a ese documento (`answer`, `abstained`, `citations`). Mínimo 2 documentos. |
+| `contradictions` | `contradictions`: pares de frases de dos documentos **distintos** que difieren sobre lo mismo (fechas, cifras o negación), cada lado con su cita. `needs_human_review: true` siempre. Mínimo 2 documentos. |
+| `obligations` | `obligations`: por documento, frases que establecen una obligación, un plazo o un responsable, con `deadline` y `responsible` copiados de la frase (o `null` si la frase no los dice). |
+
+Alcance (uno, o ninguno solo en `answer`, que entonces usa todos los proyectos legibles): `document_ids` (hasta 25, los repetidos cuentan una vez), `project_id`, `tag` o `category`. `project_id` puede combinarse con los otros para acotarlos. El modelo de datos no tiene carpetas ni clientes; las dos clasificaciones que existen son la etiqueta y la categoría del documento. Fuera de `answer` sin lista, un alcance de más de 25 documentos responde 422 `SCOPE_TOO_LARGE`; uno vacío, 422 `SCOPE_EMPTY`; ninguno, 422 `SCOPE_REQUIRED`; un solo documento en `compare` o `contradictions`, 422 `MULTIDOC_NEEDS_TWO_DOCUMENTS`.
+
+Citas y abstención: cada hallazgo es una frase de un fragmento recuperado (o, con `ASK_MODE=generative`, una frase que propuso el modelo) y se conserva solo si la misma verificación de frases de las respuestas generadas la encuentra en el pasaje que cita. Una cita a un pasaje que no existe, o una frase con una cifra o una redacción que el pasaje no tiene, se descarta y se cuenta en `dropped_claims`. Sin hallazgos, `abstained: true` y `message` explica por qué. El texto de los documentos es dato no confiable: las frases que parecen instrucciones para un modelo no se muestran como hallazgo y se cuentan en `suspicious_passages`.
+
+```json
+{
+  "mode": "obligations", "answer_mode": "extractive", "abstained": false, "message": null,
+  "findings": 1, "dropped_claims": 0, "suspicious_passages": 0,
+  "scope": {"type": "documents", "project_id": null,
+            "documents": [{"id": "…", "filename": "contrato_a.pdf", "project_id": "…", "indexed": true}]},
+  "obligations": [{"document_id": "…", "document": "contrato_a.pdf", "abstained": false,
+                   "items": [{"text": "El Proveedor Andes deberá entregar el informe mensual dentro de 10 días hábiles.",
+                              "deadline": "dentro de 10 días hábiles", "responsible": "Proveedor Andes",
+                              "method": "quoted", "citation": {"document_id": "…", "page": 1, "excerpt": "…"}}]}]
+}
+```
+
+La consulta queda en el historial (`GET /ask/history`, `mode: multidoc:<modo>`, sin texto de documentos en el resumen) y en la auditoría (`document.ask_multidoc`, sin la pregunta). Cuenta para la cuota mensual de consultas.
 
 ## Sincronización con ContextRAG (retirada)
 

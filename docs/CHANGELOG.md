@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Chat multidocumento (M6)
+- `POST /api/v1/ask/multidoc`: una pregunta sobre varios documentos en cuatro modos: `answer` (la respuesta de `/ask`), `compare` (la respuesta de cada documento lado a lado), `contradictions` (frases de dos documentos que difieren sobre lo mismo, con la cita de cada lado) y `obligations` (obligaciones, plazos y responsables por documento). Ver `docs/API.md`.
+- Alcance por documentos (hasta 25), proyecto, etiqueta o categoría. Cada documento se valida con `require_document`: uno de otra organización, de un proyecto sin acceso, borrado o inexistente responde el mismo 404.
+- Cada hallazgo lleva documento, página y fragmento literal, verificado contra los fragmentos recuperados con la verificación de frases existente; lo que no se verifica se descarta (`dropped_claims`) y sin evidencia el modo se abstiene. Las frases con instrucciones para un modelo no se muestran como hallazgo.
+- La página Consulta directa (`/ask`) tiene selector de modo y de alcance, columnas para comparar, pares para contradicciones y tabla para obligaciones, con citas que abren el documento en la página citada.
+
 ### Historial de correcciones (DocuMind 2.0, etapa A)
 - Cada corrección o confirmación de un campo queda en su historial: valor anterior, valor nuevo, motivo, quién y cuándo. Antes solo se guardaba la última. `GET /api/v1/extraction-fields/{id}/history` lo devuelve y la extracción trae `correction_count` por campo; la página del documento lo muestra con el botón «Historial».
 - Migración `0019_extraction_field_corrections`: tabla nueva con política RLS de tenant. El relleno convierte la última corrección ya guardada de cada campo en su primer paso de historial. Solo agrega.

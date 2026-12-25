@@ -201,6 +201,7 @@ from app.routers import (
     feedback,
     intelligence,
     members,
+    multidoc,
     multimodal,
     privacy,
     projects,
@@ -230,5 +231,6 @@ for _router in (
     billing.router,
     privacy.router,
     feedback.router,
+    multidoc.router,
 ):
     app.router.routes.extend(_router.routes)
