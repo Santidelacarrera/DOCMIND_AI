@@ -8,6 +8,8 @@ Lo que DocMind AI **no** garantiza ni da por validado en producción hoy.
 * **Proveedores por defecto en desarrollo (`mock`, `hashing`, `sandbox`).** Las pruebas locales utilizan `LLM_PROVIDER=mock`, `AUDIO_PROVIDER=mock`, `EMBEDDING_PROVIDER=hashing` y `BILLING_PROVIDER=sandbox`; los adaptadores reales de OpenAI, Vertex AI, Gemini y pasarelas de pago requieren credenciales y validación en staging antes de uso comercial.
 * **Voz bidireccional en tiempo real desactivada.** `FEATURE_REALTIME_VOICE_ENABLED=false` por defecto; el módulo multimodal 1.0 opera por turnos (STT con revisión previa + TTS interrumpible) ([MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md)).
 * **Fechas numéricas ambiguas** (`03/04/2025`) o campos posicionales (`counterparty`, `governing_law`) se envían a revisión humana; no se asumen como confirmados.
+* **Límites de los esquemas de extracción (diciembre de 2026).** Un esquema se rechaza al guardarlo (422 `SCHEMA_INVALID`) si al seguir sus `$ref` se despliega en más de 20.000 subesquemas, si un `pattern` mide más de 1000 caracteres o tiene una repetición sin tope dentro de otra (`(a+)+`), o si usa `$id`, `$anchor` o un `$ref` en bucle. Un valor extraído con más de 8 niveles de anidación (`FIELDS_TOO_DEEP`) o que pediría más de 200.000 aplicaciones del esquema (`FIELDS_TOO_LARGE`) no se valida y va a revisión. Los dos topes se fijaron sin documentos reales y son una cota alta: falta medirlos con los esquemas de los clientes. Detalle en [`API.md`](API.md).
+* **Patrones lentos que todavía pasan.** El chequeo de `pattern` no detecta alternativas que se solapan bajo una repetición, como `(a|a)*` o `(a|aa)+`: con el `re` de Python pueden tardar segundos con unas 25 letras, y la validación no tiene tope de tiempo. Las ramas de un grupo repetido no deben poder leer el mismo texto; si se puede, conviene una clase de caracteres (`[\w-]+` en vez de `(\w|-)+`).
 
 ## Seguridad y datos
 
@@ -19,6 +21,7 @@ Lo que DocMind AI **no** garantiza ni da por validado en producción hoy.
 
 ## Operación y producto
 
+* **Cobros reales sin traducción de eventos.** Con `BILLING_LIVE_ENABLED=true`, el webhook de facturación solo entiende el formato propio de DOCMIND: un evento real de Stripe, Mercado Pago o Transbank se rechaza (falla cerrado, no da de alta un plan por error). Falta traducir el formato de cada pasarela antes de activar cobros ([`BILLING_INTEGRATION.md`](BILLING_INTEGRATION.md), «Formato de los eventos»).
 * **Pendiente de despliegue en staging y producción reales.** Almacenamiento S3 con SSE-KMS real, SMTP real, Alertmanager conectado a destinatarios y backups automáticos en producción están documentados y probados en sintaxis/local, pero no validados en la infraestructura destino.
 * **Qdrant sin respaldo binario automático:** los vectores se reconstruyen reprocesando o con [`scripts/reindex_vectors.py`](../backend/scripts/reindex_vectors.py).
 * **Visor sin renderizado nativo de `.docx`:** Word y hojas/presentaciones muestran texto extraído y ofrecen descarga del original; la paginación de Word sin saltos explícitos es estimada.
