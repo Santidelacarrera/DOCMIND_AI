@@ -85,7 +85,17 @@ test("user can compare processed documents and generate a project summary on /in
 
   await expect(page.getByRole("heading", { name: /Resultado de comparación \(2 documentos\)/ })).toBeVisible();
 
+  // Clause diff with severity, and a real DOCX/PDF export of the same comparison.
+  await expect(page.getByRole("heading", { name: "Diferencias por cláusula" })).toBeVisible();
+  await expect(page.locator(".badge", { hasText: "Severidad alta" }).first()).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Descargar PDF" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("comparacion-documind.pdf");
+
   await page.getByRole("button", { name: "Resumir proyecto" }).click();
-  await expect(page.getByText(/Basado en 2 documento\(s\)/)).toBeVisible();
-  await expect(page.getByText(/Monthly rent is USD 1500/)).toBeVisible();
+  const projectSummary = page.locator("pre", { hasText: /Basado en 2 documento\(s\)/ });
+  await expect(projectSummary).toBeVisible();
+  await expect(projectSummary).toContainText("Monthly rent is USD 1500");
 });

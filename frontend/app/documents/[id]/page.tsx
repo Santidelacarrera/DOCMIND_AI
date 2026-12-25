@@ -60,6 +60,24 @@ function shownValue(value: unknown): string {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+type DuplicateCandidate = {
+  document_id: string;
+  filename: string;
+  project_name: string | null;
+  reasons: string[];
+  similarity: number | null;
+  shared_keys: Array<{ folio: string; rut: string }>;
+};
+
+type DuplicatesPayload = { text_fingerprint: boolean; candidates: DuplicateCandidate[]; truncated: boolean };
+
+const DUPLICATE_REASONS: Record<string, string> = {
+  identical: "Archivo idéntico",
+  near_identical: "Texto casi idéntico",
+  similar: "Texto parecido",
+  same_key_fields: "Mismo folio y RUT",
+};
+
 type ExtractionPayload = {
   run_id: string;
   requires_review: boolean;
@@ -127,7 +145,17 @@ function DocumentViewerInner() {
   const [viewMode, setViewMode] = useState<"text" | "embed">("text");
   const [activePage, setActivePage] = useState(initialPage);
   const [docSearch, setDocSearch] = useState(initialSearch);
-  const [rightTab, setRightTab] = useState<"fields" | "entities" | "summary" | "versions" | "metadata">("fields");
+  const [rightTab, setRightTab] = useState<"fields" | "entities" | "summary" | "versions" | "duplicates" | "metadata">("fields");
+  // Possible duplicates (GET /documents/{id}/duplicates), loaded when the tab opens.
+  const [dupes, setDupes] = useState<DuplicatesPayload | null>(null);
+  const [dupesError, setDupesError] = useState<string | null>(null);
+
+  async function loadDuplicates() {
+    setDupesError(null);
+    const res = await api(`/api/v1/documents/${docId}/duplicates?organization_id=${orgId}`);
+    if (res.ok) setDupes((await res.json()) as DuplicatesPayload);
+    else setDupesError("No se pudieron buscar duplicados.");
+  }
 
   const [edits, setEdits] = useState<Record<string, string>>({});
   // Correction history per field, loaded on demand (GET /extraction-fields/{id}/history).
@@ -535,6 +563,16 @@ function DocumentViewerInner() {
             </button>
             <button
               type="button"
+              className={rightTab === "duplicates" ? "active" : ""}
+              onClick={() => {
+                setRightTab("duplicates");
+                if (!dupes) void loadDuplicates();
+              }}
+            >
+              Duplicados
+            </button>
+            <button
+              type="button"
               className={rightTab === "metadata" ? "active" : ""}
               onClick={() => setRightTab("metadata")}
             >
@@ -766,6 +804,56 @@ function DocumentViewerInner() {
                     </div>
                   </div>
                 </>
+              )}
+            </div>
+          )}
+
+          {rightTab === "duplicates" && (
+            <div style={{ padding: 16 }} className="stack">
+              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                Posibles duplicados en los proyectos que puedes ver. Solo se informan: nada se borra ni se fusiona.
+              </p>
+              {dupesError && <AlertBanner tone="danger">{dupesError}</AlertBanner>}
+              {dupes && !dupes.text_fingerprint && (
+                <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                  Este documento tiene poco texto: solo se comparan el archivo y el folio con RUT.
+                </span>
+              )}
+              {dupes && dupes.candidates.length === 0 && (
+                <EmptyState title="Sin posibles duplicados" description="No se encontraron documentos parecidos." />
+              )}
+              {dupes && dupes.candidates.length > 0 && (
+                <ul className="clean-list">
+                  {dupes.candidates.map((c) => (
+                    <li key={c.document_id}>
+                      <div>
+                        <Link href={`/documents/${c.document_id}`}>
+                          <strong>{c.filename}</strong>
+                        </Link>
+                        <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                          {" "}
+                          · {c.project_name ?? "Proyecto"}
+                          {c.similarity !== null ? ` · similitud ${Math.round(c.similarity * 100)} %` : ""}
+                        </span>
+                      </div>
+                      <div className="toolbar" style={{ gap: 6 }}>
+                        {c.reasons.map((r) => (
+                          <Badge key={r}>{DUPLICATE_REASONS[r] ?? r}</Badge>
+                        ))}
+                        {c.shared_keys.map((k) => (
+                          <span key={`${k.folio}-${k.rut}`} style={{ fontSize: 12 }}>
+                            Folio {k.folio}, RUT {k.rut}
+                          </span>
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {dupes?.truncated && (
+                <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                  La organización tiene más documentos de los que se comparan en una consulta.
+                </span>
               )}
             </div>
           )}
