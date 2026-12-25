@@ -198,14 +198,18 @@ from app.routers import (
     billing,
     conversations,
     documents,
+    duplicates,
     feedback,
     intelligence,
     members,
     multimodal,
     privacy,
     projects,
+    reports,
+    risks,
     schemas,
     tax_cl,
+    timeline,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
     process_document,
@@ -232,5 +236,9 @@ for _router in (
     privacy.router,
     feedback.router,
     tax_cl.router,
+    reports.router,
+    timeline.router,
+    risks.router,
+    duplicates.router,
 ):
     app.router.routes.extend(_router.routes)
