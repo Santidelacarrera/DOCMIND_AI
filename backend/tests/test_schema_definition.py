@@ -299,6 +299,8 @@ def test_a_slow_pattern_that_passes_the_save_check_is_stopped_by_the_time_limit(
         {"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
     assert time.monotonic() - started < 1.5
     assert "FIELDS_VALIDATION_TIMEOUT" in NOT_REPAIRABLE  # asking the model again cannot make it faster
+    # Not an Exception, so an "except Exception" inside the validator cannot swallow the stop.
+    assert not issubclass(validation._ValidationTimeout, Exception)
     # The timer and the handler are left as they were, and an ordinary value still validates.
     assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
     assert signal.getsignal(signal.SIGALRM) is signal.SIG_DFL
@@ -329,3 +331,36 @@ def test_the_time_limit_stays_out_of_the_way_of_another_timer_and_of_threads(mon
     worker.start()
     worker.join()
     assert seen == [(0.0, 0.0)]  # no timer outside the main thread: the task's time limit is the backstop
+
+
+def _validate_slow_pattern_in_pool_child() -> tuple[bool, list[dict[str, object]], bool]:
+    """Runs inside a billiard pool child, as a Celery prefork task does."""
+    import signal
+
+    import billiard.common
+
+    from app import validation
+
+    validation.MAX_VALIDATION_SECONDS = 0.2
+    borrowed = signal.getsignal(signal.SIGALRM) is billiard.common._shutdown_cleanup
+    schema = {"type": "object", "properties": {"a": {"type": "string", "pattern": "^(a|aa)+$"}}}
+    issues = _schema_issues(schema, {"a": "a" * 60 + "!"})
+    restored = signal.getsignal(signal.SIGALRM) is billiard.common._shutdown_cleanup
+    return borrowed, issues, restored
+
+
+def test_the_time_limit_works_in_a_prefork_pool_child() -> None:
+    """Security on #236: billiard (the pool behind Celery's prefork worker) gives every child its own SIGALRM
+    handler, so a limit that only accepted the default handler never armed in the real worker. This runs the
+    validation in a real billiard pool child and expects the stop, with billiard's handler put back."""
+    import billiard.pool
+
+    pool = billiard.pool.Pool(processes=1)
+    try:
+        borrowed, issues, restored = pool.apply_async(_validate_slow_pattern_in_pool_child).get(timeout=60)
+    finally:
+        pool.terminate()
+        pool.join()
+    assert borrowed, "the pool child no longer has billiard's SIGALRM handler: revisit _replaceable_alarm_handler"
+    assert issues == [{"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
+    assert restored

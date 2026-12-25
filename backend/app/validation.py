@@ -438,18 +438,32 @@ NOT_REPAIRABLE = frozenset(
 MAX_VALIDATION_SECONDS = 2.0
 
 
-class _ValidationTimeout(Exception):
-    pass
+class _ValidationTimeout(BaseException):
+    """A BaseException, like KeyboardInterrupt, so that no ``except Exception`` inside the validator (a
+    format checker, for example) can swallow the stop."""
+
+
+def _replaceable_alarm_handler(handler: Any) -> bool:
+    """SIGALRM handlers that _time_limit may borrow for a moment: the default one, and the one billiard (the
+    pool behind Celery's prefork worker) installs in every child process, _shutdown_cleanup, which only
+    stops the child if SIGALRM arrives from outside. Any other handler belongs to someone else."""
+    return handler is signal.SIG_DFL or (
+        getattr(handler, "__module__", None) == "billiard.common"
+        and getattr(handler, "__name__", None) == "_shutdown_cleanup")
 
 
 @contextmanager
 def _time_limit(seconds: float) -> Iterator[None]:
     """Raise _ValidationTimeout after ``seconds``, where a timer can be set safely: the main thread (where
-    a Celery prefork worker runs its task) with no other real-time timer or SIGALRM handler in use.
-    Elsewhere nothing is bounded here and the task's own time limit stays the backstop."""
-    if (not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread()
-            or signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0)
-            or signal.getsignal(signal.SIGALRM) is not signal.SIG_DFL):
+    a Celery prefork worker runs its task) with no other real-time timer running and a SIGALRM handler that
+    is the default one or billiard's (see _replaceable_alarm_handler); that handler is put back afterwards.
+    Elsewhere nothing is bounded here and the task's own time limit stays the backstop. Today only the worker
+    validates extracted values: the API hands documents to it with process_document.delay."""
+    if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGALRM)
+    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0) or not _replaceable_alarm_handler(previous):
         yield
         return
     armed = [True]
@@ -465,7 +479,7 @@ def _time_limit(seconds: float) -> Iterator[None]:
     finally:
         armed[0] = False  # a timer that fires from here on does nothing
         signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
