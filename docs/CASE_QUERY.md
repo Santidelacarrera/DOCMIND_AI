@@ -203,3 +203,12 @@ No ejecutado: Qdrant real (no hay servicio en `127.0.0.1:6333` y el daemon de Do
 **ContextRAG** (`/home/user/santidelacarrera/contextrag_engine`): el índice que consume la sincronización no conoce todavía `project_id`. Antes de sincronizar documentos por expediente hay que añadir el campo al contrato de upsert (`app/integrations/contextrag.py`), reflejarlo en el outbox y verificar con el servicio real. La sincronización sigue desactivada.
 
 **NexusFlow-AI** (no disponible en este entorno): el cliente debe enviar solo la clave del servicio y el identificador del proyecto, nunca un identificador de usuario que el servicio confíe sin verificar. El servidor valida la membresía o la clave, y responde con el contrato anterior. La interfaz no forma parte de esta fase.
+
+## Datos del expediente y plazos (Jurídico Chile, M20)
+
+Además de la consulta por expediente, el proyecto expone su ficha y sus plazos, calculados en cada petición desde el texto de las páginas de sus documentos vivos (y los fragmentos con evidencia de los campos extraídos). No hay tablas nuevas ni datos guardados, salvo la auditoría.
+
+* `GET /api/v1/legal/cl/projects/{project_id}/case?organization_id=`: ROL, RIT, RUC, tribunal, partes y materia, cada uno con documento, página y fragmento literal. `conflicts` cuando dos documentos dicen identificadores distintos (una apelación puede tener su propio Rol: lo decide una persona).
+* `GET /api/v1/legal/cl/deadlines?organization_id=&project_id=&date_from=&date_to=[&format=csv|xlsx]`: plazos con fecha base, vencimiento y días restantes. Regla por defecto: días hábiles del CPC (art. 66; se saltan domingos y festivos, el sábado cuenta); días corridos si el texto lo dice; art. 14 CPP cuando el tribunal que encabeza el documento es penal. Tabla de feriados 2024-2027 en `backend/app/legal_cl.py`; fuera de ella, «no calculable».
+* Mismo control que `/ask` por expediente: `membership` con `documents:read` (`exports:read` para CSV/XLSX), `require_project` (404 uniforme) o `accessible_project_ids` sin proyecto, `deleted_at IS NULL`, límite de peticiones (bucket `legal_cl`), tope de 200 documentos y 3.000.000 caracteres por petición. El texto de los documentos es dato: solo se buscan patrones con expresiones regulares lineales.
+* Todo lleva `needs_human_review: true` y el aviso de que no es asesoría legal. Pruebas: `backend/tests/test_legal_cl.py` (datos sintéticos).

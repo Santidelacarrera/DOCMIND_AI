@@ -201,6 +201,7 @@ from app.routers import (
     duplicates,
     feedback,
     intelligence,
+    legal_cl,
     members,
     multimodal,
     privacy,
@@ -232,5 +233,6 @@ for _router in (
     privacy.router,
     feedback.router,
     duplicates.router,
+    legal_cl.router,
 ):
     app.router.routes.extend(_router.routes)
