@@ -7,8 +7,12 @@ import {
   buildRequest,
   citationHref,
   citationLabel,
+  askErrorMessage,
   contradictionKindLabel,
   errorMessage,
+  queryTarget,
+  resultHeading,
+  usesClassicAsk,
   toggleDocument,
   validateRequest,
   type ScopeState,
@@ -64,6 +68,37 @@ describe("buildRequest", () => {
     assert.equal(buildRequest("q?", "obligations", scope({ kind: "tag", tag: " Andes " })).tag, "andes");
     assert.equal(buildRequest("q?", "obligations", scope({ kind: "category", category: "Contract" })).category, "contract");
     assert.equal(buildRequest("q?", "obligations", scope({ kind: "project", projectId: "p1" })).project_id, "p1");
+  });
+});
+
+describe("queryTarget", () => {
+  it("keeps the default /ask flow: answer mode over all projects calls /api/v1/ask as before", () => {
+    assert.equal(usesClassicAsk("answer", scope()), true);
+    assert.deepEqual(queryTarget(" ¿Cuántos días de vacaciones? ", "answer", scope()), {
+      endpoint: "ask",
+      path: "/api/v1/ask",
+      body: { question: "¿Cuántos días de vacaciones?", top_k: 6 },
+    });
+    assert.equal(resultHeading("answer"), "Respuesta fundamentada");
+  });
+
+  it("uses /api/v1/ask/multidoc only for another mode or a chosen scope", () => {
+    const project = scope({ kind: "project", projectId: "p1" });
+    assert.equal(usesClassicAsk("answer", project), false);
+    const scoped = queryTarget("multa", "answer", project);
+    assert.equal(scoped.endpoint, "multidoc");
+    assert.equal(scoped.path, "/api/v1/ask/multidoc");
+    assert.deepEqual(scoped.body, { question: "multa", mode: "answer", top_k: 4, project_id: "p1" });
+    const docs = queryTarget("multa", "compare", scope({ kind: "documents", documentIds: ["a", "b"] }));
+    assert.equal(docs.path, "/api/v1/ask/multidoc");
+    assert.equal(resultHeading("compare"), "Comparar");
+    assert.equal(resultHeading("obligations"), "Obligaciones");
+  });
+
+  it("shows /ask errors as before, translating the codes it knows", () => {
+    assert.equal(askErrorMessage("LLM_UNAVAILABLE"), errorMessage("LLM_UNAVAILABLE"));
+    assert.equal(askErrorMessage("Pregunta inválida"), "Pregunta inválida");
+    assert.equal(askErrorMessage([{ msg: "x" }]), "No se pudo ejecutar la consulta.");
   });
 });
 

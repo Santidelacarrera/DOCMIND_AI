@@ -101,7 +101,7 @@ _MONTHS = (
 _UNITS = r"d[íi]as?(?:\s+(?:h[áa]biles|corridos|calendario))?|meses|mes|años?|semanas?|horas?|(?:business\s+)?days?|months?|years?|weeks?|hours?"
 _DEADLINE = re.compile(
     rf"(?:(?:a\s+m[áa]s\s+tardar|antes\s+del?|hasta\s+el|no\s+later\s+than|by|before|on)\s+(?:el\s+)?)?"
-    rf"(?:\d{{1,2}}\s+(?:de\s+)?(?:{_MONTHS})(?:\s+(?:de|del)?\s*\d{{4}})?|(?:{_MONTHS})\s+\d{{1,2}}(?:,?\s+\d{{4}})?"
+    rf"(?:\d{{1,2}}\s+(?:de\s+)?(?:{_MONTHS})(?:\s+(?:(?:de|del)\s*)?\d{{4}})?|(?:{_MONTHS})\s+\d{{1,2}}(?:,?\s+\d{{4}})?"
     rf"|\d{{1,2}}[/-]\d{{1,2}}[/-]\d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})"
     rf"|(?:(?:dentro\s+de(?:l\s+plazo\s+de)?|en\s+un\s+plazo\s+(?:m[áa]ximo\s+)?de|en\s+el\s+plazo\s+de|plazo\s+de|"
     rf"within|no\s+later\s+than)\s+(?:\w+\s+)?\(?\d+\)?\s+(?:{_UNITS}))",

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import uuid
 from collections.abc import Sequence
 from typing import Any
@@ -26,11 +25,10 @@ from app.models import AnswerFeedback, Conversation, Document, User, UserSemanti
 from app.project_access import accessible_project_ids
 from app.rag.reasoning import is_reasoning_llm
 from app.rag.safety import contains_secret_leak, defang_tag, has_active_content
-from app.rag.text import content_tokens, stem
+from app.rag.text import content_tokens, outer_braces, stem
 
 logger = logging.getLogger("docmind.rag.memory")
 
-_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _VALID_CATEGORIES = frozenset({"entity", "preference", "constraint", "confirmed_fact"})
 _MAX_MEMORIES_PER_USER = 40
 
@@ -208,10 +206,10 @@ def consolidate_conversation_memory(
     safe_ex = defang_tag(f"User: {latest_question[:400]}\nAssistant: {latest_answer[:800]}", "exchange")
     try:
         raw = generator.complete(_FACT_EXTRACTION_SYSTEM, f"<exchange>\n{safe_ex}\n</exchange>").strip()
-        match = _JSON_RE.search(raw)
-        if not match:
+        block = outer_braces(raw)
+        if block is None:
             return
-        items = json.loads(match.group(0)).get("facts")
+        items = json.loads(block).get("facts")
         if not isinstance(items, list):
             return
         existing_texts = {m["text"].casefold() for m in open_semantic_memories(db, org_id, user.id)}

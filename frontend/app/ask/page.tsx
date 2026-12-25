@@ -9,14 +9,17 @@ import { translateCategory } from "../../lib/format";
 import {
   MAX_SCOPE_DOCUMENTS,
   MODE_OPTIONS,
+  askErrorMessage,
   SCOPE_OPTIONS,
-  buildRequest,
   citationHref,
   citationLabel,
   contradictionKindLabel,
   errorMessage,
+  queryTarget,
+  resultHeading,
   toggleDocument,
   validateRequest,
+  type AskResponse,
   type Citation,
   type MultiDocMode,
   type MultiDocResponse,
@@ -150,6 +153,48 @@ function ObligationsView({ result }: { result: MultiDocResponse }) {
   );
 }
 
+/** La vista de /ask de siempre: respuesta, "Fuentes citadas" y cada fragmento con su enlace. */
+function AskResultView({ result }: { result: AskResponse }) {
+  return (
+    <section className="panel stack" aria-live="polite">
+      <div className="section-head">
+        <h2>Respuesta fundamentada</h2>
+        <Badge tone={result.abstained ? "warn" : "ok"}>
+          {result.abstained ? "Evidencia insuficiente" : "Con respaldo documental"}
+        </Badge>
+      </div>
+      <p style={{ whiteSpace: "pre-wrap", color: "var(--ink-primary)" }}>{result.answer}</p>
+
+      {result.citations.length > 0 && (
+        <div className="stack">
+          <h3 style={{ fontSize: 13.5 }}>Fuentes citadas</h3>
+          {result.citations.map((c, idx) => {
+            const docName = c.document || c.filename || "Documento";
+            const pageNum = c.page ?? c.page_number ?? 1;
+            const quoteText = c.excerpt || c.snippet || "";
+            return (
+              <blockquote key={`${c.document_id}-${idx}`} className="citation-quote">
+                <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                  <Link
+                    href={`/documents/${c.document_id}?page=${pageNum}`}
+                    style={{ color: "var(--accent)", fontWeight: 600 }}
+                  >
+                    {docName}, p.{pageNum}
+                  </Link>
+                  <span>fragmento {idx + 1}</span>
+                </div>
+                <div>{quoteText}</div>
+              </blockquote>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+type Outcome = { endpoint: "ask"; data: AskResponse } | { endpoint: "multidoc"; data: MultiDocResponse };
+
 function ResultView({ result }: { result: MultiDocResponse }) {
   if (result.mode === "answer") return <AnswerView result={result} />;
   if (result.mode === "compare") return <CompareView result={result} />;
@@ -171,7 +216,7 @@ export default function AskPage() {
   });
   const [projects, setProjects] = useState<Project[]>([]);
   const [docs, setDocs] = useState<DocItem[]>([]);
-  const [result, setResult] = useState<MultiDocResponse | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -216,17 +261,23 @@ export default function AskPage() {
       setError(null);
       setBusy(true);
       try {
-        const res = await api(`/api/v1/ask/multidoc?organization_id=${orgId}`, {
+        const target = queryTarget(question, mode, scope);
+        const res = await api(`${target.path}?organization_id=${orgId}`, {
           method: "POST",
-          body: JSON.stringify(buildRequest(question, mode, scope)),
+          body: JSON.stringify(target.body),
         });
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-          setResult(null);
-          setError(errorMessage(body.detail));
+          setOutcome(null);
+          setError(target.endpoint === "ask" ? askErrorMessage(body.detail) : errorMessage(body.detail));
           return;
         }
-        setResult((await res.json()) as MultiDocResponse);
+        const data: unknown = await res.json();
+        setOutcome(
+          target.endpoint === "ask"
+            ? { endpoint: "ask", data: data as AskResponse }
+            : { endpoint: "multidoc", data: data as MultiDocResponse },
+        );
       } catch {
         setError("No se pudo conectar con el servidor.");
       } finally {
@@ -251,6 +302,7 @@ export default function AskPage() {
 
   const modeHint = MODE_OPTIONS.find((m) => m.value === mode)?.hint;
   // A comparison that abstains still shows its columns: each says which document had no evidence.
+  const result = outcome?.endpoint === "multidoc" ? outcome.data : null;
   const showFindings = result !== null && (!result.abstained || result.mode === "compare");
 
   return (
@@ -390,10 +442,12 @@ export default function AskPage() {
           </form>
         </section>
 
+        {outcome?.endpoint === "ask" && <AskResultView result={outcome.data} />}
+
         {result && (
           <section className="panel stack" aria-live="polite">
             <div className="section-head">
-              <h2>{MODE_OPTIONS.find((m) => m.value === result.mode)?.label ?? "Resultado"}</h2>
+              <h2>{resultHeading(result.mode)}</h2>
               <Badge tone={result.abstained ? "warn" : "ok"}>
                 {result.abstained ? "Evidencia insuficiente" : "Con respaldo documental"}
               </Badge>

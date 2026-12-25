@@ -149,6 +149,56 @@ export function buildRequest(question: string, mode: MultiDocMode, scope: ScopeS
   return body;
 }
 
+/** Citas de POST /api/v1/ask, tal como las mostraba /ask antes del modo multidocumento. */
+export type AskCitation = {
+  document_id: string;
+  document?: string;
+  filename?: string;
+  page?: number;
+  page_number?: number;
+  excerpt?: string;
+  snippet?: string;
+};
+
+export type AskResponse = {
+  answer: string;
+  abstained: boolean;
+  citations: AskCitation[];
+  conflicts?: Array<{ topic: string; description: string }>;
+};
+
+/**
+ * Modo respuesta sin alcance elegido: es la consulta de siempre a POST /api/v1/ask (mismo cuerpo,
+ * misma vista). Solo los otros modos o un alcance elegido usan POST /api/v1/ask/multidoc.
+ */
+export function usesClassicAsk(mode: MultiDocMode, scope: Pick<ScopeState, "kind">): boolean {
+  return mode === "answer" && scope.kind === "organization";
+}
+
+export type QueryTarget =
+  | { endpoint: "ask"; path: "/api/v1/ask"; body: { question: string; top_k: number } }
+  | { endpoint: "multidoc"; path: "/api/v1/ask/multidoc"; body: MultiDocRequest };
+
+/** Endpoint y cuerpo de la consulta para la pregunta, el modo y el alcance elegidos. */
+export function queryTarget(question: string, mode: MultiDocMode, scope: ScopeState): QueryTarget {
+  if (usesClassicAsk(mode, scope)) {
+    return { endpoint: "ask", path: "/api/v1/ask", body: { question: question.trim(), top_k: 6 } };
+  }
+  return { endpoint: "multidoc", path: "/api/v1/ask/multidoc", body: buildRequest(question, mode, scope) };
+}
+
+/** Mensaje de error de /api/v1/ask: el código traducido si se conoce, si no el detalle como venía. */
+export function askErrorMessage(detail: unknown): string {
+  if (typeof detail === "string" && detail) return ERROR_MESSAGES[detail] ?? detail;
+  return "No se pudo ejecutar la consulta.";
+}
+
+/** Título del resultado: el modo respuesta conserva el de /ask. */
+export function resultHeading(mode: MultiDocMode): string {
+  if (mode === "answer") return "Respuesta fundamentada";
+  return MODE_OPTIONS.find((m) => m.value === mode)?.label ?? "Resultado";
+}
+
 /** Enlace al documento citado, abierto en la página de la cita. */
 export function citationHref(citation: Pick<Citation, "document_id" | "page">): string {
   const page = Number.isInteger(citation.page) && citation.page > 0 ? citation.page : 1;
