@@ -206,6 +206,7 @@ from app.routers import (
     privacy,
     projects,
     schemas,
+    voice_command,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
     process_document,
@@ -232,5 +233,6 @@ for _router in (
     privacy.router,
     feedback.router,
     duplicates.router,
+    voice_command.router,
 ):
     app.router.routes.extend(_router.routes)

@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Órdenes por voz al agente (M10)
+- `POST /api/v1/assistant/voice/command`: graba una orden, se transcribe con el proveedor configurado y el agente la ejecuta por la misma vía que una orden escrita (membresía y alcance, cuota, presupuesto de IA, defensas contra prompt injection, historial cifrado y auditoría). Comparte las ventanas de límite de `/assistant/chat` y de la transcripción. Con `speak=true` devuelve además el audio de una respuesta corta (hasta 600 caracteres).
+- La voz nunca confirma sola: si el agente propone una acción sensible, queda pendiente y solo se resuelve con `POST /assistant/confirm/{id}` y el botón «Confirmar y ejecutar». Un «sí» dicho por voz es otra consulta más. El audio no se guarda; la conversación guarda solo la transcripción, igual que una orden escrita.
+- Transcripción y órdenes por voz pasan por la misma validación de audio (`screen_audio_upload`: firma, tipo, tamaño, duración y ahora también antivirus). La voz en tiempo real usa la misma validación.
+- En la página del asistente: botón «Orden por voz» (MediaRecorder del navegador) con estados grabando, enviando y error anunciados con `aria-live`, transcripción y respuesta en la conversación, y casilla para oír respuestas cortas.
+
 ### Duplicados y versiones (DocuMind 2.0, M4)
 - `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
 - Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.
