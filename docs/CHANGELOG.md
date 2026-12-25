@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Comparador por cláusulas: tope de trabajo y «No.» (notas de QA y seguridad)
+- La alineación de cláusulas tiene un presupuesto de trabajo por consulta, compartido y repartido entre todos los documentos comparados (`POST /documents/compare` y `GET /documents/{id}/versions/diff`). Antes de `SequenceMatcher.ratio()` se descartan los pares que no pueden alcanzar el umbral (cotas por largo y por palabras compartidas, también con el mismo número de cláusula), las cláusulas idénticas se emparejan sin costo y los pares cercanos a la diagonal van primero. Si el presupuesto se acaba, cada comparación lo indica en `alignment.truncated` y la página de comparación muestra un aviso. Antes de `ratio()` se descartan también los pares con pocas palabras en común (conjuntos calculados una vez por cláusula). Medido en local, caso sintético de 2 documentos de 100 cláusulas de 300 palabras: de ~24 s a ~0,5–0,75 s; 5 documentos de 300 cláusulas de 40 palabras: de ~31 s a ~0,9 s; un contrato de 300 cláusulas contra una copia editada: de ~1,4 s a ~0,5 s, con el mismo resultado.
+- «No.» o «No» seguido de un número («Factura No. 123») ya no cuenta como negación.
+
 ### Duplicados y versiones (DocuMind 2.0, M4)
 - `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
 - Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.

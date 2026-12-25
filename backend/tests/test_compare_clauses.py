@@ -473,3 +473,163 @@ def test_version_diff_includes_clause_diff(register, client) -> None:
     assert client.get(
         f"/api/v1/documents/{doc_id}/versions/diff?organization_id={owner.org}", headers=outsider.headers
     ).status_code == 403
+
+
+# --------------------------------------------------------------------------- alignment budget and "No."
+
+_SMALL_VOCAB = (
+    "el", "la", "de", "que", "en", "las", "los", "se", "por", "con", "para", "una", "del", "al", "contrato",
+    "partes", "pago", "plazo",
+)
+
+
+def _synthetic_doc(clauses: int, words: int, seed: int, numbered: bool = True) -> list[str]:
+    """SINTÉTICO: random clauses from a tiny vocabulary, the worst case for SequenceMatcher (every pair
+    passes the shared-word bound)."""
+    import random
+
+    rng = random.Random(seed)
+    sep = "\n" if numbered else "\n\n"
+    return [sep.join(
+        (f"CLÁUSULA {i + 1}: " if numbered else "") + " ".join(rng.choice(_SMALL_VOCAB) for _ in range(words))
+        for i in range(clauses)
+    )]
+
+
+@pytest.mark.parametrize("numbered", [True, False])
+def test_large_adversarial_pair_finishes_fast_and_says_it_was_truncated(numbered: bool) -> None:
+    import time
+
+    old, new = _synthetic_doc(100, 300, 1, numbered), _synthetic_doc(100, 300, 2, numbered)
+    began = time.perf_counter()
+    result = cc.compare_clause_sets(old, new)
+    elapsed = time.perf_counter() - began
+    assert elapsed < 2.0, elapsed  # was about 20 s before the budget
+    assert result["alignment"]["truncated"] is True
+    assert result["alignment"]["note"]
+    assert 0 < result["alignment"]["similarity_checks"] < 100 * 100
+    # The contract is unchanged: every clause is still reported, with the same keys.
+    statuses = result["summary"]["by_status"]
+    assert statuses["igual"] + statuses["modificada"] + statuses["eliminada"] == 100
+    assert {"segmentation", "summary", "clauses"} <= set(result)
+
+
+def test_five_large_documents_share_one_budget_and_finish_fast() -> None:
+    import time
+
+    docs = [
+        {"document_id": str(k), "filename": f"sintetico_{k}.txt", "pages": _synthetic_doc(300, 40, k)}
+        for k in range(5)
+    ]
+    began = time.perf_counter()
+    result = cc.compare_documents_by_clause(docs)
+    elapsed = time.perf_counter() - began
+    assert elapsed < 2.0, elapsed  # was about 23 s before the budget
+    assert result["alignment_truncated"] is True
+    checks = [c["alignment"]["similarity_checks"] for c in result["comparisons"]]
+    assert len(checks) == 4 and min(checks) > 0  # the first comparison does not eat the whole budget
+    assert all(c["alignment"]["truncated"] for c in result["comparisons"])
+
+
+def test_ordinary_documents_are_not_truncated_and_align_as_before() -> None:
+    result = cc.compare_clause_sets(BASE_PAGES, NEW_PAGES)
+    assert result["alignment"] == {"truncated": False, "similarity_checks": result["alignment"]["similarity_checks"],
+                                   "note": None}
+    assert cc.compare_documents_by_clause([])["alignment_truncated"] is False
+
+
+def test_same_number_still_skips_pairs_that_cannot_reach_the_threshold() -> None:
+    old = cc.segment_clauses(["PRIMERO: " + " ".join(["uno"] * 50)]).clauses
+    new = cc.segment_clauses(["PRIMERO: " + " ".join(["dos"] * 50)]).clauses
+    budget = cc.AlignBudget()
+    assert cc.align(old, new, budget) == []
+    assert budget.ratio_calls == 0  # no shared word: even with the number bonus it cannot align
+    similar = cc.segment_clauses(["PRIMERO: " + " ".join(["dos"] * 20 + ["uno"] * 30)]).clauses
+    budget = cc.AlignBudget()
+    pairs = cc.align(old, similar, budget)
+    assert budget.ratio_calls == 1 and pairs and pairs[0][:2] == (0, 0)
+
+
+def test_exhausted_budget_stops_scoring() -> None:
+    old = cc.segment_clauses(["1. el contrato rige desde hoy\n2. el pago es mensual por transferencia"]).clauses
+    new = cc.segment_clauses(["1. el contrato rige desde mañana\n2. el pago es mensual por depósito"]).clauses
+    assert len(cc.align(old, new, cc.AlignBudget())) == 2
+    empty = cc.AlignBudget(remaining=0)
+    assert cc.align(old, new, empty) == [] and empty.exhausted
+    assert not cc.AlignBudget(remaining=5).spend(6)
+
+
+def test_pair_order_covers_every_pair_once_nearest_the_diagonal_first() -> None:
+    for n_old, n_new in [(3, 3), (2, 5), (5, 2), (0, 4), (1, 1)]:
+        order = list(cc._pair_order(n_old, n_new))
+        assert sorted(order) == sorted((i, j) for i in range(n_old) for j in range(n_new))
+        assert len(order) == len(set(order))
+        distances = [abs(i - j) for i, j in order]
+        assert distances == sorted(distances)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Factura No. 123 por servicios.", "Factura No 456.", "Boleta no.789", "Orden NO. 12 del mes.", "Nota No° 5."],
+)
+def test_no_before_a_number_is_not_a_negation(text: str) -> None:
+    assert not [v for v in cc.extract_key_values(text) if v.kind == "negacion"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["El Proveedor no entregará el bien.", "No. El contrato sigue vigente.", "Esto no aplica en 2026.",
+     "Nunca se pagará.", "No habrá renovación."],
+)
+def test_real_negations_are_still_detected(text: str) -> None:
+    assert [v for v in cc.extract_key_values(text) if v.kind == "negacion"]
+
+
+def test_invoice_number_change_is_not_a_negation_change() -> None:
+    result = cc.compare_clause_sets(
+        ["1. Se adjunta la Factura No. 123 emitida por el Proveedor (SINTÉTICO)."],
+        ["1. Se adjunta la Factura No. 124 emitida por el Proveedor (SINTÉTICO)."],
+    )
+    [item] = result["clauses"]
+    assert item["status"] == "modificada"
+    assert all(c["kind"] != "negacion" for c in item["value_changes"])
+
+
+def test_negation_regex_is_linear_on_long_blank_runs() -> None:
+    import time
+
+    text = ("no" + " " * 5000) * 40
+    began = time.perf_counter()
+    cc.extract_key_values(text)
+    assert time.perf_counter() - began < 1.0
+
+
+def test_unrelated_long_documents_finish_fast() -> None:
+    """SINTÉTICO: 300 clauses of 300 words from a large vocabulary; no pair can align, and the shared-word
+    bound discards them without counting tokens one by one."""
+    import random
+    import time
+
+    def contract(seed: int) -> list[str]:
+        rng = random.Random(seed)
+        return ["\n".join(
+            f"{i + 1}. " + " ".join(f"w{rng.randrange(5000)}" for _ in range(300)) for i in range(300)
+        )]
+
+    old, new = contract(1), contract(2)
+    began = time.perf_counter()
+    result = cc.compare_clause_sets(old, new)
+    assert time.perf_counter() - began < 2.0
+    assert result["alignment"]["similarity_checks"] == 0
+    assert result["summary"]["by_status"]["igual"] == 0
+
+
+def test_shared_word_bound_and_multiset_overlap() -> None:
+    from collections import Counter
+
+    a, b = Counter(["x", "x", "x", "y", "z"]), Counter(["x", "y", "y", "w"])
+    assert cc._multiset_overlap(a, b) == 2 == cc._multiset_overlap(a, b, frozenset({"x", "y"}))
+    old = cc.segment_clauses(["alfa beta gama delta epsilon zeta eta theta iota kappa"]).clauses
+    new = cc.segment_clauses(["alfa beta lambda mu nu xi omicron pi rho sigma"]).clauses
+    budget = cc.AlignBudget()
+    assert cc.align(old, new, budget) == [] and budget.ratio_calls == 0

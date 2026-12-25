@@ -42,6 +42,8 @@ export type ClauseComparison = {
   filename: string;
   summary: Counts & { differences: number };
   clauses: ClauseItem[];
+  // Present since the alignment budget: true when the documents were too long to align every clause.
+  alignment?: { truncated: boolean; similarity_checks: number; note: string | null };
 };
 
 export type ClauseReport = {
@@ -49,6 +51,7 @@ export type ClauseReport = {
   comparisons: ClauseComparison[];
   summary: Counts;
   severity_rules?: Record<Severity, string>;
+  alignment_truncated?: boolean;
 };
 
 export type SeveritySummary = Record<Severity, number>;
