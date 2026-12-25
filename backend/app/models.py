@@ -746,3 +746,24 @@ class DocumentFieldIndex(Base):
     value_number: Mapped[float | None]
     value_date: Mapped[date | None] = mapped_column(Date)
     rut: Mapped[str | None] = mapped_column(String(12))
+
+
+class ExtractionFieldCorrection(Base):
+    """Every change a person made to an extracted field, oldest first (DocuMind 2.0, etapa A).
+
+    ``ExtractionField`` keeps the model's ``original_value`` and the current ``value``; this table keeps
+    each step in between: what the value was, what it became, why, who and when. Rows are only added,
+    never edited, and go away only when the document is purged."""
+
+    __tablename__ = "extraction_field_corrections"
+    __table_args__ = (Index("ix_extraction_field_corrections_field_created", "field_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # The history goes with its field (a field is only deleted when its document is purged).
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    field_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extraction_fields.id", ondelete="CASCADE"))
+    previous_value: Mapped[Any] = mapped_column(JSON)
+    new_value: Mapped[Any] = mapped_column(JSON)
+    reason: Mapped[str] = mapped_column(String(200))
+    corrected_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

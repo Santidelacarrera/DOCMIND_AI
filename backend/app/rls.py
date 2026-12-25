@@ -69,6 +69,7 @@ TENANT_TABLES_0015 = (
     "ai_usage_events",
 )
 TENANT_TABLES_0018 = ("document_field_index",)
+TENANT_TABLES_0019 = ("extraction_field_corrections",)
 
 
 def policy_statements(
@@ -104,6 +105,7 @@ def all_policy_statements() -> list[str]:
         *policy_statements(TENANT_TABLES_0014, {}),
         *policy_statements(TENANT_TABLES_0015, {}),
         *policy_statements(TENANT_TABLES_0018, {}),
+        *policy_statements(TENANT_TABLES_0019, {}),
     ]
 
 

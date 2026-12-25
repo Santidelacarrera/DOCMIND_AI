@@ -23,9 +23,8 @@ Este repositorio es público: el detalle de configuración pendiente de producci
 - PRs abiertos:
   - **#220** (`claude/auditar-esquemas`, mejora 73): script `scripts/audit_saved_schemas.py` que lista versiones de
     esquema guardadas que hoy se rechazarían, y extrae `schema_problem()` en `app/routers/schemas.py`. Útil y
-    acotado; lo lleva otro hilo. Tiene OK de QA y de seguridad en `58dcc22` y espera el sí de merge de
-    Santiago. Decisión: no se integra desde este programa y no se toca `app/routers/schemas.py` hasta que
-    #220 esté en `main`.
+    acotado; lo llevó otro hilo, con OK de QA y de seguridad. Fusionado en `main` el 24 dic (`ff89acd`),
+    junto con #221 y #224.
   - **#108** (borrador "NO MERGEAR"): propuesta del contrato `extraction.v1` en `docs/contracts/`. Es una
     propuesta de diseño de dic 21; el código real ya valida esquemas y evidencia por otro camino. Decisión: no
     se integra; se mantiene como referencia.
@@ -60,10 +59,10 @@ Este repositorio es público: el detalle de configuración pendiente de producci
 | Ítem | Estado | Evidencia | Qué falta |
 |---|---|---|---|
 | OCR (escaneados, baja resolución, confianza por palabra, vínculo texto↔página) | Parcial | `app/ocr.py`, `tests/test_ocr_word_confidence.py`, CER 0,5 % en factura escaneada sintética | Corrección de inclinación, páginas vacías marcadas, sellos; tablas en escaneados (mejora 22) |
-| Extracción con revisión humana, valor original vs corregido, confianza | Parcial | `ExtractionField.original_value`, `correction_reason`, `corrected_by`; `tests/test_review_workflow.py` | Guarda solo la última corrección: falta historial completo de correcciones por campo |
+| Extracción con revisión humana, valor original vs corregido, confianza | Implementado | `ExtractionField.original_value` + historial completo por campo (`extraction_field_corrections`, migración 0019, `GET /extraction-fields/{id}/history`, botón «Historial» en el documento); `tests/test_review_workflow.py`, `tests/test_field_corrections.py` | Confianza calibrada con datos reales (bloqueado por documentos reales) |
 | Reglas de consistencia de extracción | Parcial | `app/validation.py`, RUT módulo 11 (`app/rut.py`) | Reglas cruzadas (neto + IVA = total) configurables |
 | Búsqueda híbrida con filtros | Parcial | `/ask` híbrido; `GET /documents` filtra por `q`, categoría, etiqueta, proyecto, estado y, desde el bloque 2, por RUT, folio, campo/valor, montos y fechas de la última extracción (`app/field_index.py`, migración 0018, `tests/test_field_search.py`, UI en Documentos) | Filtros por valor extraído en `/ask` y en el chat; el filtro `tag` todavía se aplica después del límite de 100 |
-| Chat IA con citas y abstención | Implementado | Puertas de CI: citas 1,0 y abstención 1,0 (corpus base y extendido); `tests/test_word_and_citations.py` | Etiqueta explícita encontrado / inferido / no confirmado por afirmación |
+| Chat IA con citas y abstención | Parcial | Corpus base y extendido de las puertas de CI: citas 1,0 y abstención 1,0. Corpus de paráfrasis con el embedder semántico: citas 3/8 y 1 cita errónea (`docs/RAG_EVALUATION_REPORT.md`, sección 2.3); `tests/test_word_and_citations.py` | Paráfrasis (mejoras 24 y 55); etiqueta explícita encontrado / inferido / no confirmado por afirmación |
 | Colas y workers (reintentos, idempotencia, aislamiento de fallos) | Implementado | `tests/test_worker.py`, `tests/test_reliability.py`, `tests/test_celery_redis.py` (Redis real en CI) | — |
 | RBAC y auditoría | Parcial | Roles por organización y proyecto, scopes de API key, `AuditLog`; `tests/test_project_authorization.py` | Permisos por carpeta y por documento-acción; rol "admin de plataforma" |
 | Rendimiento y costos (cuotas de IA por tenant) | Parcial | Planes y tope de costo por job (`app/plans.py`, `AiUsageEvent`) | Cuota por usuario |
@@ -154,4 +153,5 @@ Este repositorio es público: el detalle de configuración pendiente de producci
 - Fase 0: auditoría y este archivo (PR #222).
 - Suite local de base sobre `8369c66`: 1106 passed, 97 skipped. `test_celery_redis.py::test_worker_killed_with_sigkill_mid_job_is_recovered` falla solo en este contenedor (el worker no llega al paso a tiempo); en CI pasa.
 - Bloque 2: filtros por valores extraídos. Tabla `document_field_index` (migración `0018`, aditiva, con RLS y relleno), escrita al guardar una extracción, actualizada al corregir un campo, borrada con el documento y restaurada con él. Pruebas: `tests/test_field_search.py` (normalización, filtros, correcciones, borrado, aislamiento entre tenants, migración ida y vuelta). Suite local: 1141 passed, 99 skipped.
-- Siguiente tarea exacta: bloque 3 (historial completo de correcciones por campo).
+- Bloque 3: historial completo de correcciones por campo (tabla `extraction_field_corrections`, migración `0019` aditiva con RLS y relleno desde la última corrección guardada). Pruebas: `tests/test_field_corrections.py` (orden, confirmaciones, aislamiento, borrado y purga, migración).
+- Siguiente tarea exacta: bloque 4 (M4, casi duplicados).
