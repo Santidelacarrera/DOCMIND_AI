@@ -45,6 +45,7 @@ BODIES: dict[tuple[str, str], Any] = {
         "document_ids": [str(uuid.uuid4()), str(uuid.uuid4())],
         "topic": "audit",
     },
+    ("POST", "/api/v1/reports"): {"template": "ejecutivo", "project_id": str(uuid.uuid4())},
     ("POST", "/api/v1/ask"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/chat"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
