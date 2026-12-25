@@ -109,6 +109,31 @@ def test_the_rate_limiter_reuses_one_redis_client(client: TestClient, register, 
     assert fake_redis.built == 1
 
 
+def test_the_rate_limiter_recovers_when_redis_comes_back(client: TestClient, register, fake_redis) -> None:
+    """An outage answers 503 and the same process serves again once Redis is back, without a restart:
+    both when the cached client sees the outage on a command and when the first build fails (mejora 75)."""
+    acct = register()
+
+    def login() -> int:
+        body = {"email": acct.email, "password": PASSWORD}
+        return client.post("/api/v1/auth/login", json=body).status_code
+
+    assert login() == 200 and fake_redis.built == 1
+    fake_redis.unavailable = True
+    assert login() == 503
+    fake_redis.unavailable = False
+    assert login() == 200
+    assert fake_redis.built == 1  # the cached client was reused, not rebuilt
+
+    from app import rate_limit
+
+    rate_limit._client.cache_clear()  # as in a fresh process
+    fake_redis.unavailable = True
+    assert login() == 503  # the client cannot be built: nothing is cached
+    fake_redis.unavailable = False
+    assert login() == 200 and fake_redis.built == 2
+
+
 def test_cookie_session_requires_csrf(client: TestClient, register) -> None:
     acct = register()
     login = client.post("/api/v1/auth/login", json={"email": acct.email, "password": PASSWORD})
