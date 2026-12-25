@@ -26,6 +26,7 @@ test("main pages fit a phone screen without horizontal scrolling", async ({ page
     "/intelligence",
     "/members",
     "/schemas",
+    "/classification",
     "/billing",
     "/audit",
     "/webhooks",

@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 
-from app import alerts, duplicates, field_index, intelligence
+from app import alerts, classification, duplicates, field_index
 from app.core import settings
 from app.db import SessionLocal
 from app.extraction_merge import _Computed
@@ -88,17 +88,23 @@ def _commit_success_tx(claim: _Claim, computed: _Computed, log: _StepLog) -> boo
         pages = len(computed.pages_text)
         document.page_count = pages
         document.tables_detected = computed.tables_detected
-        auto_category, auto_tags = intelligence.classify_document(
+        # The organization's own rules first, then the built-in ones (app.classification). A category a
+        # person chose (source "manual") is never replaced; nor is one that predates the source column.
+        result = classification.classify(
+            db,
+            job.organization_id,
             document.filename,
             computed.pages_text,
             format_name=computed.format_name,
             ocr_used=computed.ocr_used,
             tables_detected=computed.tables_detected,
         )
-        if not document.category:
-            document.category = auto_category
+        if classification.may_replace(document.category, document.category_source):
+            document.category = result.category
+            document.category_source = result.source
+            document.category_needs_review = result.needs_review
         existing_tags = list(document.tags or [])
-        document.tags = sorted(set(existing_tags) | set(auto_tags))[:16]
+        document.tags = sorted(set(existing_tags) | set(result.tags))[:16]
         document.text_simhash = duplicates.simhash(computed.pages_text)
         db.execute(delete(DocumentPage).where(DocumentPage.document_id == document.id))
         for number, page_text in enumerate(computed.pages_text, start=1):
