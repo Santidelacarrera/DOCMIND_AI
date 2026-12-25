@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Informes PDF/DOCX con respaldo documental (DocuMind 2.0, M7)
+- Nuevo `POST /api/v1/reports` y `GET /api/v1/reports/templates`, con la página **Informes** en el menú. Cuatro plantillas: ejecutivo (documentos, categorías, estado de procesamiento y campos clave), vencimientos (fechas de vencimiento, pago y término de campos extraídos y del texto, en ventanas de 30, 60 y 90 días desde una fecha de corte), financiero (montos por documento y totales por moneda y campo, separando lo verificado por una persona; no es contabilidad oficial) y auditoría de extracción (campos, confianza, evidencia, correcciones y pendientes de revisión).
+- Cada fila sale de un dato guardado en DocuMind y cita su documento y página con el fragmento literal, o el campo extraído con su estado de verificación. Una sección sin datos lo dice; no se completa con supuestos. Las fechas numéricas se leen como día/mes/año; las imposibles (31/02) quedan como «no interpretables» y no se corrigen. Nunca se suman monedas ni campos distintos.
+- Salida JSON, DOCX y PDF con escritores propios (sin dependencias nuevas): el DOCX es OOXML mínimo con estilos y tablas; el PDF usa Helvetica con WinAnsiEncoding (tildes y ñ correctas), varias páginas y tablas con encabezado repetido. Todo texto de documentos o del usuario se limpia de caracteres de control y de dirección (bidi) y se escapa para cada formato.
+- Alcance: un proyecto visible (sus 200 documentos vivos más recientes, y el informe avisa si hay más) o hasta 50 documentos elegidos. Proyectos ocultos, documentos de otra organización o eliminados responden 404. Cada informe queda en la auditoría como `report.generate` con plantilla, formato, secciones e ids de documentos, sin contenido.
+
 ### Cambios visibles en la API de extracción
 - `fields[].trust` tiene un valor nuevo, `automatic_evidenced_ocr` (#154): el valor se encontró en texto leído por OCR, sin incidencias abiertas. Antes salía como `automatic_evidenced`. Un cliente que solo acepte `automatic_evidenced` sin revisión ahora deja fuera también estos valores; uno con una lista cerrada de valores de `trust` tiene que agregarlo. Los webhooks no llevan `trust` (solo `document_id`); la exportación CSV sí, con el valor tal cual.
 - `fields[].evidence.source` (`embedded_text`, `ocr` o `docx`) indica de dónde salió el texto citado (#143). Los PDF mixtos procesados antes de #143 muestran `ocr` en todas sus páginas, y por eso `automatic_evidenced_ocr`, hasta que se reprocesan (ver `docs/API.md`).
