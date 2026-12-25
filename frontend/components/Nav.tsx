@@ -20,6 +20,7 @@ import {
   IconReview,
   IconSchema,
   IconSettings,
+  IconTimeline,
   IconUsers,
   IconWebhook,
 } from "./Icons";
@@ -77,6 +78,9 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/intelligence", key: "intelligence", label: "Comparación", icon: IconCompare },
     { href: "/alerts", key: "alerts", label: "Alertas", icon: IconBell },
     { href: "/approvals", key: "approvals", label: "Aprobaciones", icon: IconReview },
+    { href: "/reports", key: "reports", label: "Informes", icon: IconDocuments },
+    { href: "/timeline", key: "timeline", label: "Línea de tiempo", icon: IconTimeline },
+    { href: "/risks", key: "risks", label: "Riesgos contractuales", icon: IconAudit },
   ];
 
   const orgLinks = [
