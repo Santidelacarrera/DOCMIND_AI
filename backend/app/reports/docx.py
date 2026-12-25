@@ -8,7 +8,6 @@ document text can never add markup, break the part or inject fields. Output is r
 from __future__ import annotations
 
 import io
-import re
 import zipfile
 from xml.sax.saxutils import escape
 
@@ -16,7 +15,23 @@ from app.reports.model import Paragraph, Report, Table, clean_text, column_weigh
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _FIXED = (2026, 1, 1, 0, 0, 0)
-_XML_INVALID = re.compile("[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _xml_allowed(ch: str) -> bool:
+    """Characters XML 1.0 accepts (#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]).
+    Written as code points, not as a regex character class, so no range can overlap another."""
+    code = ord(ch)
+    return (
+        code in (0x9, 0xA, 0xD)
+        or 0x20 <= code <= 0xD7FF
+        or 0xE000 <= code <= 0xFFFD
+        or 0x10000 <= code <= 0x10FFFF
+    )
+
+
+def _xml_clean(text: str) -> str:
+    return "".join(ch for ch in text if _xml_allowed(ch))
+
 
 _CONTENT_TYPES = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -78,7 +93,7 @@ _TEXT_W = _PAGE_W - 2 * _MARGIN
 
 def xml_text(value: object) -> str:
     """Text safe inside a ``w:t`` element: escaped, and without XML-invalid characters."""
-    return escape(_XML_INVALID.sub("", str(value)), {'"': "&quot;"})
+    return escape(_xml_clean(str(value)), {'"': "&quot;"})
 
 
 def _run(text: str, *, bold: bool = False, size: int | None = None) -> str:
