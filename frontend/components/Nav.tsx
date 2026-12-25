@@ -18,6 +18,7 @@ import {
   IconReview,
   IconSchema,
   IconSettings,
+  IconTimeline,
   IconUsers,
   IconWebhook,
 } from "./Icons";
@@ -46,6 +47,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/documents", key: "documents", label: "Documentos", icon: IconDocuments },
     { href: "/review", key: "review", label: "Revisión humana", icon: IconReview },
     { href: "/intelligence", key: "intelligence", label: "Comparación", icon: IconCompare },
+    { href: "/timeline", key: "timeline", label: "Línea de tiempo", icon: IconTimeline },
   ];
 
   const orgLinks = [
