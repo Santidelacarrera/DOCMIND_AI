@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Clasificación configurable (M3)
+- Cada organización define sus propias categorías con reglas de palabras clave (`/api/v1/classification/rules`; crear, editar y borrar solo administradores, con auditoría). Se buscan como texto literal, sin expresiones regulares, en el nombre del archivo y las primeras 5 páginas (tope de 50.000 caracteres). Gana la regla con más aciertos que alcance su mínimo; la prioridad desempata; un empate exacto entre las dos mejores manda el documento a revisión. Si ninguna regla gana se usan las reglas base, y la categoría base `general` (sin aciertos) también va a revisión.
+- Los documentos guardan el origen de su categoría (`category_source`: `builtin`, `org_rule` o `manual`) y si está pendiente de revisión. Una categoría elegida a mano (PATCH de metadatos o la bandeja de revisión) nunca se reemplaza al reprocesar ni al reclasificar. Las categorías anteriores a esta función (sin origen) se conservan al reprocesar y solo se reclasifican si el administrador lo pide.
+- Nuevos endpoints: probar reglas (o un borrador sin guardarlo) contra un documento, bandeja de pendientes por proyectos visibles, confirmar o cambiar la categoría y reclasificar (hasta 2.000 documentos y 20 s por llamada, con `next_offset`).
+- Página web `/classification` («Clasificación» en el menú) con editor de reglas, prueba contra un documento, reclasificación y bandeja de pendientes; el detalle del documento muestra el origen de la categoría.
+- Usa la migración `0021_classification_rules` (tabla `classification_rules` con política RLS y dos columnas en `documents`).
+
 ### Duplicados y versiones (DocuMind 2.0, M4)
 - `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
 - Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.
