@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Alertas automáticas (M12)
+- Reglas de alerta por organización (solo administradores las crean, cambian o borran; queda en auditoría): monto de un campo sobre o bajo un umbral en pesos (`field_threshold`), fecha que vence dentro de N días (`date_due`), extracción con campos bajo el umbral de confianza (`low_confidence`), documento nuevo de una categoría (`new_document_category`) y procesamiento fallido (`failed_processing`). Máximo 50 reglas por organización; los parámetros se validan (422) y se pueden limitar a un proyecto.
+- Las reglas se evalúan al guardar cada extracción y al fallar un job, en una transacción aparte que nunca afecta al job, y los vencimientos además cada hora (tarea de beat `evaluate-due-alerts`) o con `POST /api/v1/alerts/run-due`. Máximo 1000 notificaciones por corrida. Cada aviso lleva su evidencia (documento, campo, página, valor) y se avisa una sola vez por persona (`dedupe_key` = regla + documento + motivo).
+- Los avisos van solo a miembros activos con acceso al proyecto del documento, y cada persona ve solo los suyos (`GET /api/v1/alerts/notifications`), sobre documentos que todavía puede ver. Título y cuerpo salen de plantillas propias; lo que viene del documento entra como texto plano, limpio y recortado.
+- Página `/alerts` (bandeja y reglas, con «Probar» contra un documento sin guardar nada) y contador de alertas sin leer en el menú.
+- Migración `0022_alert_rules`: tablas nuevas `alert_rules` y `alert_notifications`, cada una con su `organization_id` y política RLS de tenant. Solo agrega. Al purgar un documento se borran sus avisos.
+
 ### Duplicados y versiones (DocuMind 2.0, M4)
 - `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
 - Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.

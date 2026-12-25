@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 
-from app import duplicates, field_index, intelligence
+from app import alerts, duplicates, field_index, intelligence
 from app.core import settings
 from app.db import SessionLocal
 from app.extraction_merge import _Computed
@@ -47,6 +47,16 @@ logger = logging.getLogger("docmind.worker")
 
 
 def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
+    """Phase 3: persist results and the COMPLETED state, then evaluate the organization's alert rules.
+
+    The alerts run in their own transaction after the commit: they can never undo or delay the result."""
+    committed = _commit_success_tx(claim, computed, log)
+    if committed:
+        alerts.after_extraction(claim.organization_id, claim.document_id)
+    return committed
+
+
+def _commit_success_tx(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
     """Phase 3 (one atomic transaction): persist results and the COMPLETED state."""
     with SessionLocal.begin() as db:
         # Fence: only the current owner may finish the job. Doing it as one conditional
@@ -173,6 +183,16 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
 
 
 def _commit_failure(claim: _Claim, error: ProcessingError, log: _StepLog) -> str:
+    """Record a failed attempt. Returns ``retry``, ``failed`` or ``ignored``.
+
+    A final failure then raises the ``failed_processing`` alerts, in their own transaction."""
+    outcome = _commit_failure_tx(claim, error, log)
+    if outcome == "failed":
+        alerts.after_failure(claim.organization_id, claim.document_id, claim.job_id)
+    return outcome
+
+
+def _commit_failure_tx(claim: _Claim, error: ProcessingError, log: _StepLog) -> str:
     """Record a failed attempt. Returns ``retry``, ``failed`` or ``ignored``."""
     with SessionLocal.begin() as db:
         job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == claim.job_id).with_for_update())
