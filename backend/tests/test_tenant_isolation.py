@@ -35,6 +35,7 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/invitations"): {"email": "new@example.com", "role": "MEMBER"},
     ("POST", "/api/v1/schemas"): {"type": "object", "properties": {}},
     ("POST", "/api/v1/schemas/{schema_id}/versions"): {"type": "object", "properties": {}},
+    ("POST", "/api/v1/schemas/preview"): {"type": "object", "properties": {}},
     ("POST", "/api/v1/api-keys"): ["documents:read"],
     ("POST", "/api/v1/webhooks"): {"url": "https://example.com/hook", "events": ["document.completed"]},
     ("PATCH", "/api/v1/extraction-fields/{field_id}"): "hacked",

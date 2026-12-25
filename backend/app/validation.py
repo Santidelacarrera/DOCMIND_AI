@@ -37,7 +37,7 @@ from jsonschema.exceptions import SchemaError, ValidationError
 from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource, Unresolvable
 
-from app import rut
+from app import rut, schema_keywords
 from app.core import settings
 
 
@@ -56,7 +56,7 @@ def validate_fields(
     issues.extend(_schema_issues(json_schema, fields))
     issues.extend(_unexpected_field_issues(json_schema, fields))
     issues.extend(_rut_issues(json_schema, fields))
-    issues.extend(_confidence_issues(fields, confidence or {}))
+    issues.extend(_confidence_issues(fields, confidence or {}, schema_keywords.min_confidence(json_schema)))
     issues.extend(_mandatory_review_issues(fields))
     return issues
 
@@ -462,11 +462,13 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
 
 
 def _confidence_issues(
-    fields: dict[str, Any], confidence: dict[str, float]
+    fields: dict[str, Any], confidence: dict[str, float], per_field: dict[str, float] | None = None
 ) -> list[dict[str, Any]]:
-    threshold = settings().confidence_review_threshold
+    """``per_field`` (a field's own ``x-min-confidence``) can only raise the organization-wide bar."""
+    default = settings().confidence_review_threshold
     issues: list[dict[str, Any]] = []
     for name in fields:
+        threshold = max(default, (per_field or {}).get(name, 0.0))
         score = confidence.get(name)
         if score is None:
             issues.append(
