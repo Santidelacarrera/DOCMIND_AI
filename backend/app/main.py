@@ -205,6 +205,7 @@ from app.routers import (
     multimodal,
     privacy,
     projects,
+    risks,
     schemas,
     timeline,
 )
@@ -233,6 +234,7 @@ for _router in (
     privacy.router,
     feedback.router,
     timeline.router,
+    risks.router,
     duplicates.router,
 ):
     app.router.routes.extend(_router.routes)
