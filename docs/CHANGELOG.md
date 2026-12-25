@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Riesgos contractuales (M21)
+- Nuevo `GET /api/v1/documents/{id}/contract-risks?organization_id=...`: detector determinista de riesgos contractuales sobre el texto procesado del documento, con reglas en español que funcionan con o sin tildes. Categorías: multas y penalidades, renovación automática o tácita, garantías y boletas de garantía, término anticipado, exclusividad, modificación unilateral, plazos de preaviso, limitación o exclusión de responsabilidad, jurisdicción y arbitraje, cesión, confidencialidad con plazo y contradicciones internas (reutiliza el detector de `app.rag.conflicts`).
+- Cada hallazgo trae categoría, severidad (alta, media o baja, con el criterio escrito en `app/contract_risk.py`; por ejemplo, renovación automática sin plazo de aviso es alta), la cláusula literal, la página, su posición en el texto de la página, una explicación corta y una recomendación orientativa. Sin cita literal no hay hallazgo. La respuesta siempre incluye el aviso «Análisis orientativo; no reemplaza revisión legal».
+- Cada organización elige qué evaluar en la misma petición, sin migración: `categories` (lista separada por comas) y `min_severity`. Un valor que no existe responde 422 `RISK_CATEGORY_UNKNOWN` o `RISK_SEVERITY_UNKNOWN`; un documento sin procesar, 409 `DOCUMENT_NOT_PROCESSED`, y uno sin texto, 422 `DOCUMENT_HAS_NO_TEXT`. Exportación opcional `format=csv|xlsx` con fórmulas neutralizadas. `GET /api/v1/contract-risks/categories` lista las categorías.
+- Página nueva «Riesgos contractuales» (`/risks`): elegir documento, categorías y severidad mínima, ver los hallazgos agrupados por severidad con la cita y un enlace a la página del documento, y exportar a CSV o Excel. Los criterios elegidos se recuerdan por organización en el navegador.
+
 ### Cambios visibles en la API de extracción
 - `fields[].trust` tiene un valor nuevo, `automatic_evidenced_ocr` (#154): el valor se encontró en texto leído por OCR, sin incidencias abiertas. Antes salía como `automatic_evidenced`. Un cliente que solo acepte `automatic_evidenced` sin revisión ahora deja fuera también estos valores; uno con una lista cerrada de valores de `trust` tiene que agregarlo. Los webhooks no llevan `trust` (solo `document_id`); la exportación CSV sí, con el valor tal cual.
 - `fields[].evidence.source` (`embedded_text`, `ocr` o `docx`) indica de dónde salió el texto citado (#143). Los PDF mixtos procesados antes de #143 muestran `ocr` en todas sus páginas, y por eso `automatic_evidenced_ocr`, hasta que se reprocesan (ver `docs/API.md`).
