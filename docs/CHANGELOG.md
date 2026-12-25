@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Duplicados y versiones (DocuMind 2.0, M4)
+- `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
+- Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.
+
 ### Ajustes a la búsqueda por datos extraídos y al historial (notas de QA y seguridad)
 - `folio` ya no calza con campos como `phone_number` o `numero_cuenta`: solo nombres que contienen `folio` o una lista fija (ver `docs/API.md`). Los filtros de monto sin `field` ya no toman `tax_id` ni nombres que solo contienen "iva" o "neto" dentro de otra palabra.
 - Los montos se leen solo en pesos chilenos: un valor con USD, EUR, UF u otra moneda no entra en los rangos, para no mezclar monedas. Una coma sola es decimal (`12,500` = 12,5).

@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -172,6 +173,9 @@ class Document(Base):
     # the stable reason indexing was refused/failed. Both null = not indexed (yet).
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     index_error: Mapped[str | None] = mapped_column(String(80))
+    # 64-bit SimHash of the extracted text (app.duplicates), signed to fit a BIGINT. Null when the
+    # text is too short to fingerprint or the document was processed before it existed.
+    text_simhash: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
