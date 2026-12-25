@@ -29,7 +29,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, plans, vector_index
+from app import api_support, clause_compare, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -540,18 +540,20 @@ def list_document_versions(
     ]
 
 
-def _extract_version_lines(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
+def _extract_version_pages(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
     try:
         mime = formats.detect_format(filename, blob).mime_type
     except formats.UnsafeFormat:
         mime = fallback_mime
     fmt = formats.format_from_mime(mime)
     if fmt == "docx":
-        pages = extract_docx_pages(blob)
-    elif fmt == "pdf":
-        pages = extract_pdf_pages(blob)
-    else:
-        pages = list(extract_any_pages(blob, mime).pages)
+        return list(extract_docx_pages(blob))
+    if fmt == "pdf":
+        return list(extract_pdf_pages(blob))
+    return list(extract_any_pages(blob, mime).pages)
+
+
+def _version_lines(pages: list[str]) -> list[str]:
     lines: list[str] = []
     for idx, page in enumerate(pages, start=1):
         lines.append(f"[Página {idx}]")
@@ -593,10 +595,12 @@ def diff_document_versions(
         raise HTTPException(404, "DOCUMENT_VERSION_NOT_FOUND") from None
 
     try:
-        lines_from = _extract_version_lines(blob_from, item.filename, item.mime_type)
-        lines_to = _extract_version_lines(blob_to, item.filename, item.mime_type)
+        pages_from = _extract_version_pages(blob_from, item.filename, item.mime_type)
+        pages_to = _extract_version_pages(blob_to, item.filename, item.mime_type)
     except ProcessingError as exc:
         raise HTTPException(422, exc.code) from None
+    lines_from = _version_lines(pages_from)
+    lines_to = _version_lines(pages_to)
 
     raw_diff = list(
         difflib.unified_diff(
@@ -637,6 +641,7 @@ def diff_document_versions(
             "truncated": len(raw_diff) - 2 > 400,
         },
         "lines": diff_rows,
+        "clause_diff": clause_compare.compare_clause_sets(pages_from, pages_to),
     }
 
 

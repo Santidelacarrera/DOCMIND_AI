@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
-from app import rut
+from app import clause_compare, report_render, rut
 from app.api_support import neutralize_formula
 from app.ingestion.answering import ABSTENTION, terms
 from app.ingestion.entities import RuleConfig, RuleEntityDetector
@@ -388,7 +388,9 @@ def compare_documents(
             differences_count += 1
         else:
             status = "identical"
-        field_comparisons.append({"field": fname, "status": status, "values": entries})
+        field_comparisons.append(
+            {"field": fname, "status": status, "values": entries, "severity": field_severity(fname, status)}
+        )
 
     # Textual conflicts (dates, numbers, negations) across document pages using ContextRAG's detector.
     hits: list[dict[str, Any]] = []
@@ -404,7 +406,9 @@ def compare_documents(
                     }
                 )
     query_hint = topic.strip() or " ".join(field_names) or "contract amount date policy payment"
-    conflicts = [c.to_dict() for c in conflict_detection.detect(query_hint, hits)]
+    conflicts = [
+        {**c.to_dict(), "severity": clause_compare.HIGH} for c in conflict_detection.detect(query_hint, hits)
+    ]
 
     # Entity comparison summary per document
     entities_by_doc = {}
@@ -417,6 +421,8 @@ def compare_documents(
             "tax_ids": [e["value"] for e in ents["tax_ids"]],
         }
 
+    clause_comparison = clause_compare.compare_documents_by_clause(docs_data)
+    severity_summary = _severity_summary(field_comparisons, conflicts, clause_comparison)
     return {
         "documents": [{"document_id": d["document_id"], "filename": d["filename"]} for d in docs_data],
         "summary": {
@@ -424,17 +430,64 @@ def compare_documents(
             "fields_compared": len(field_comparisons),
             "differences_found": differences_count,
             "conflicts_found": len(conflicts),
+            "clause_differences_found": sum(c["summary"]["differences"] for c in clause_comparison["comparisons"]),
+            "high_severity_found": severity_summary[clause_compare.HIGH],
         },
         "field_comparisons": field_comparisons,
         "conflicts": conflicts,
         "entities_by_document": entities_by_doc,
+        "clause_comparison": clause_comparison,
+        "severity_summary": severity_summary,
     }
 
 
+# Extracted fields whose change alters money, dates, terms or identities: a divergence there is "alta".
+_HIGH_FIELD = re.compile(
+    r"amount|total|subtotal|monto|valor|value|price|precio|iva|tax|neto|premium|prima|deductible|deducible|"
+    r"coverage|cobertura|limit|fecha|date|rut|plazo|days|dias|notice|vigencia|folio|number|numero",
+    re.IGNORECASE,
+)
+
+
+def field_severity(field_name: str, status: str) -> str | None:
+    """Severity of an extracted-field divergence.
+
+    ``different`` on a money, date, term, RUT or document-number field is ``alta``; any other ``different``
+    and every ``missing_in_some`` is ``media``; ``identical`` has none.
+    """
+    if status == "identical":
+        return None
+    if status == "different" and _HIGH_FIELD.search(field_name):
+        return clause_compare.HIGH
+    return clause_compare.MEDIUM
+
+
+def _severity_summary(
+    fields: Sequence[dict[str, Any]], conflicts: Sequence[dict[str, Any]], clauses: dict[str, Any]
+) -> dict[str, Any]:
+    sources = {
+        "clauses": dict(clauses["summary"]["by_severity"]),
+        "fields": {s: sum(1 for f in fields if f.get("severity") == s) for s in clause_compare.SEVERITIES},
+        "conflicts": {s: sum(1 for c in conflicts if c.get("severity") == s) for s in clause_compare.SEVERITIES},
+    }
+    totals: dict[str, Any] = {s: sum(src[s] for src in sources.values()) for s in clause_compare.SEVERITIES}
+    totals["by_source"] = sources
+    totals["rules"] = clause_compare.SEVERITY_RULES
+    return totals
+
+
 def export_comparison(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str]:
-    """Serialize a comparison report to json, csv or xlsx (with formula neutralization)."""
+    """Serialize a comparison report to json, csv, xlsx (with formula neutralization), docx or pdf."""
     if fmt == "json":
         return json.dumps(report, default=str).encode("utf-8"), "application/json", "comparison.json"
+    if fmt == "docx":
+        return (
+            report_render.render_docx(report_render.comparison_blocks(report)),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "comparison.docx",
+        )
+    if fmt == "pdf":
+        return report_render.render_pdf(report_render.comparison_blocks(report)), "application/pdf", "comparison.pdf"
 
     docs = report["documents"]
     columns = ["field", "status", *[d["filename"] for d in docs]]
@@ -463,6 +516,10 @@ def export_comparison(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str
         return out.getvalue().encode("utf-8"), "text/csv", "comparison.csv"
 
     from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    def _xlsx_safe(value: object) -> object:
+        return ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value
 
     wb = Workbook()
     ws = wb.active
@@ -471,6 +528,23 @@ def export_comparison(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str
     ws.append([str(neutralize_formula(c)) for c in columns])
     for r in rows:
         ws.append(r)
+    clauses_ws = wb.create_sheet("Clausulas")
+    clauses_ws.append(
+        ["documento_base", "documento_comparado", "estado", "severidad", "clausula", "pagina_base",
+         "texto_base", "pagina_comparado", "texto_comparado", "motivos"]
+    )
+    for comparison in report.get("clause_comparison", {}).get("comparisons", []):
+        for item in comparison["clauses"]:
+            if item["status"] == clause_compare.SAME:
+                continue
+            base, compared = item["base"] or {}, item["compared"] or {}
+            clauses_ws.append(
+                [neutralize_formula(_xlsx_safe(v)) for v in (
+                    comparison["base_filename"], comparison["filename"], item["status"], item["severity"],
+                    item["label"], base.get("page"), base.get("text"), compared.get("page"),
+                    compared.get("text"), "; ".join(item["reasons"]),
+                )]
+            )
     buf = io.BytesIO()
     wb.save(buf)
     return (

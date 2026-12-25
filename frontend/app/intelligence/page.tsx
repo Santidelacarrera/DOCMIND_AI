@@ -5,6 +5,25 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import {
+  type ClauseComparison,
+  type ClauseItem,
+  type ClauseReport,
+  type DiffOp,
+  EXPORT_FORMATS,
+  type ExportFormat,
+  exportFilename,
+  exportPath,
+  pageLabel,
+  SEVERITY_LABEL,
+  SEVERITY_ORDER,
+  type SeverityFilter,
+  type SeveritySummary,
+  severityTone,
+  splitDiff,
+  STATUS_LABEL,
+  visibleClauses,
+} from "../../lib/compare";
 import { useWorkspace } from "../../lib/workspace";
 
 type DocRow = { id: string; filename: string; category: string | null; status: string | null };
@@ -20,6 +39,7 @@ type ConflictItem = {
 type FieldComparison = {
   field: string;
   status?: string;
+  severity?: "alta" | "media" | "baja" | null;
   values: unknown;
 };
 
@@ -28,6 +48,8 @@ type CompareResult = {
   divergences?: FieldComparison[];
   conflicts?: ConflictItem[];
   contradictions?: ConflictItem[];
+  clause_comparison?: ClauseReport;
+  severity_summary?: SeveritySummary;
   summary?:
     | string
     | {
@@ -35,8 +57,103 @@ type CompareResult = {
         fields_compared?: number;
         differences_found?: number;
         conflicts_found?: number;
+        clause_differences_found?: number;
+        high_severity_found?: number;
       };
 };
+
+const diffBox = {
+  margin: "4px 0 0",
+  fontSize: 13,
+  lineHeight: 1.5,
+  whiteSpace: "pre-wrap" as const,
+  overflowWrap: "anywhere" as const,
+  background: "var(--surface-subtle)",
+  borderRadius: 6,
+  padding: "8px 10px",
+};
+
+function DiffText({ ops, side }: { ops: DiffOp[]; side: "before" | "after" }) {
+  const parts = side === "before" ? splitDiff(ops).before : splitDiff(ops).after;
+  return (
+    <p style={diffBox}>
+      {parts.map((op, idx) => {
+        if (op.op === "delete") {
+          return (
+            <del key={idx} style={{ background: "var(--danger-bg)", color: "var(--danger)" }}>
+              {op.text}{" "}
+            </del>
+          );
+        }
+        if (op.op === "insert") {
+          return (
+            <ins key={idx} style={{ background: "var(--ok-bg)", color: "var(--ok)", textDecoration: "underline" }}>
+              {op.text}{" "}
+            </ins>
+          );
+        }
+        return <span key={idx}>{op.text} </span>;
+      })}
+    </p>
+  );
+}
+
+function ClauseCard({ item, comparison }: { item: ClauseItem; comparison: ClauseComparison }) {
+  const modified = item.status === "modificada" && item.word_diff.length > 0;
+  return (
+    <li style={{ display: "block", padding: "12px 0", borderTop: "1px solid var(--border-subtle)" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        {item.severity && (
+          <Badge tone={severityTone(item.severity)}>Severidad {SEVERITY_LABEL[item.severity].toLowerCase()}</Badge>
+        )}
+        <Badge tone="accent">{STATUS_LABEL[item.status]}</Badge>
+        <strong style={{ fontSize: 14 }}>{item.label}</strong>
+      </div>
+      {item.reasons.length > 0 && (
+        <ul style={{ margin: "6px 0 0 18px", fontSize: 13 }}>
+          {item.reasons.map((reason, idx) => (
+            <li key={idx}>{reason}</li>
+          ))}
+        </ul>
+      )}
+      <div className="grid-2" style={{ marginTop: 8 }}>
+        <div>
+          <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+            {comparison.base_filename} · {pageLabel(item.base)}
+          </span>
+          {item.base ? (
+            modified ? (
+              <DiffText ops={item.word_diff} side="before" />
+            ) : (
+              <p style={diffBox}>{item.base.text}</p>
+            )
+          ) : (
+            <p style={{ ...diffBox, color: "var(--ink-tertiary)" }}>No existe en el documento base.</p>
+          )}
+        </div>
+        <div>
+          <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+            {comparison.filename} · {pageLabel(item.compared)}
+          </span>
+          {item.compared ? (
+            modified ? (
+              <DiffText ops={item.word_diff} side="after" />
+            ) : (
+              <p style={diffBox}>{item.compared.text}</p>
+            )
+          ) : (
+            <p style={{ ...diffBox, color: "var(--ink-tertiary)" }}>No existe en el documento comparado.</p>
+          )}
+        </div>
+      </div>
+      {(item.base?.text_truncated || item.compared?.text_truncated) && (
+        <p style={{ fontSize: 12, color: "var(--ink-tertiary)", marginTop: 4 }}>
+          Texto recortado por largo; el informe DOCX/PDF indica la página completa.
+        </p>
+      )}
+    </li>
+  );
+}
 
 export default function IntelligencePage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
@@ -50,6 +167,9 @@ export default function IntelligencePage() {
   const [result, setResult] = useState<CompareResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [compared, setCompared] = useState<{ ids: string[]; topic: string } | null>(null);
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("todas");
+  const [downloading, setDownloading] = useState<ExportFormat | null>(null);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -93,10 +213,12 @@ export default function IntelligencePage() {
     if (!orgId || selectedIds.length < 2) return;
     setError(null);
     setBusy(true);
+    const ids = [...selectedIds];
+    const trimmedTopic = topic.trim();
     try {
       const res = await api(`/api/v1/documents/compare?organization_id=${orgId}`, {
         method: "POST",
-        body: JSON.stringify({ document_ids: selectedIds, topic: topic.trim() }),
+        body: JSON.stringify({ document_ids: ids, topic: trimmedTopic }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
@@ -104,8 +226,39 @@ export default function IntelligencePage() {
         return;
       }
       setResult((await res.json()) as CompareResult);
+      setCompared({ ids, topic: trimmedTopic });
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Downloads the report of the comparison on screen (same documents and topic) from the real endpoint.
+  async function downloadReport(format: ExportFormat) {
+    if (!orgId || !compared) return;
+    setError(null);
+    setDownloading(format);
+    try {
+      const res = await api(exportPath(orgId, format), {
+        method: "POST",
+        body: JSON.stringify({ document_ids: compared.ids, topic: compared.topic }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        setError(body.detail || `No se pudo generar el informe ${format.toUpperCase()}.`);
+        return;
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = exportFilename(format);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError(`No se pudo descargar el informe ${format.toUpperCase()}.`);
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -220,8 +373,32 @@ export default function IntelligencePage() {
                         Documentos comparados: {result.summary.documents_compared ?? 0} · Campos comparados:{" "}
                         {result.summary.fields_compared ?? 0} · Diferencias: {result.summary.differences_found ?? 0} ·
                         Conflictos: {result.summary.conflicts_found ?? 0}
+                        {typeof result.summary.clause_differences_found === "number" &&
+                          ` · Diferencias por cláusula: ${result.summary.clause_differences_found}`}
                       </p>
                     )}
+                    {result.severity_summary && (
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                        {SEVERITY_ORDER.map((sev) => (
+                          <Badge key={sev} tone={severityTone(sev)}>
+                            {SEVERITY_LABEL[sev]}: {result.severity_summary?.[sev] ?? 0}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                    <div className="toolbar" style={{ marginTop: 10 }}>
+                      {EXPORT_FORMATS.map(({ format, label }) => (
+                        <button
+                          key={format}
+                          type="button"
+                          className="btn-secondary"
+                          disabled={downloading !== null || !compared}
+                          onClick={() => void downloadReport(format)}
+                        >
+                          {downloading === format ? "Generando..." : label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -272,7 +449,10 @@ export default function IntelligencePage() {
                           <li key={idx}>
                             <div>
                               <strong>{div.field}</strong>{" "}
-                              {div.status && <Badge>{div.status}</Badge>}
+                              {div.status && <Badge>{div.status}</Badge>}{" "}
+                              {div.severity && (
+                                <Badge tone={severityTone(div.severity)}>{SEVERITY_LABEL[div.severity]}</Badge>
+                              )}
                               <div style={{ fontSize: 12, color: "var(--ink-tertiary)", marginTop: 2 }}>
                                 {Array.isArray(div.values)
                                   ? div.values
@@ -293,6 +473,53 @@ export default function IntelligencePage() {
             )}
           </section>
         </div>
+
+        {result?.clause_comparison && result.clause_comparison.comparisons.length > 0 && (
+          <section className="panel stack" aria-labelledby="clause-diff-title">
+            <div className="section-head">
+              <h2 id="clause-diff-title">Diferencias por cláusula</h2>
+              <select
+                aria-label="Filtrar por severidad"
+                value={severityFilter}
+                onChange={(e) => setSeverityFilter(e.target.value as SeverityFilter)}
+                style={{ maxWidth: 220 }}
+              >
+                <option value="todas">Todas las severidades</option>
+                {SEVERITY_ORDER.map((sev) => (
+                  <option key={sev} value={sev}>
+                    Severidad {SEVERITY_LABEL[sev].toLowerCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {result.clause_comparison.comparisons.map((comparison) => {
+              const items = visibleClauses(comparison.clauses, severityFilter);
+              return (
+                <div key={comparison.document_id} className="stack">
+                  <h3 style={{ fontSize: 14 }}>
+                    {comparison.base_filename} (base) frente a {comparison.filename}
+                  </h3>
+                  <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                    Iguales: {comparison.summary.by_status.igual} · Modificadas:{" "}
+                    {comparison.summary.by_status.modificada} · Agregadas: {comparison.summary.by_status.agregada} ·
+                    Eliminadas: {comparison.summary.by_status.eliminada}
+                  </p>
+                  {items.length === 0 ? (
+                    <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                      Sin diferencias por cláusula para este filtro.
+                    </p>
+                  ) : (
+                    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                      {items.map((item, idx) => (
+                        <ClauseCard key={idx} item={item} comparison={comparison} />
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        )}
 
         <section className="panel stack">
           <div className="section-head">

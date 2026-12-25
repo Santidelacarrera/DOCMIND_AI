@@ -164,11 +164,16 @@ def compare_documents_endpoint(
     organization_id: str,
     payload: CompareInput,
     request: Request,
-    format: Literal["json", "csv", "xlsx"] = Query(default="json"),
+    format: Literal["json", "csv", "xlsx", "docx", "pdf"] = Query(default="json"),
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any] | Response:
-    """Compare 2..5 documents for field divergences, textual contradictions and entity deltas."""
+    """Compare 2..5 documents: field divergences, textual contradictions, entity deltas and a clause diff.
+
+    The first document is the base of the clause diff; each difference carries a severity (alta, media,
+    baja), the page and the literal text of each side. ``format`` exports the report as csv, xlsx, docx
+    or pdf.
+    """
     enforce(request, "compare", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="documents:read")
