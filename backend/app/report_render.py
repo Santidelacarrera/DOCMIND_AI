@@ -251,7 +251,23 @@ def comparison_blocks(report: dict[str, Any]) -> list[Block]:
 
 # --------------------------------------------------------------------------- DOCX
 
-_XML_INVALID = re.compile("[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _xml_allowed(ch: str) -> bool:
+    """Characters XML 1.0 accepts (#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]).
+    Written as code points, not as a regex character class, so no range can overlap another."""
+    code = ord(ch)
+    return (
+        code in (0x9, 0xA, 0xD)
+        or 0x20 <= code <= 0xD7FF
+        or 0xE000 <= code <= 0xFFFD
+        or 0x10000 <= code <= 0x10FFFF
+    )
+
+
+def _xml_clean(text: str) -> str:
+    return "".join(ch for ch in text if _xml_allowed(ch))
+
 _FIXED = (2026, 1, 1, 0, 0, 0)
 _W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 _DOCX_CT = (
@@ -284,7 +300,7 @@ _TABLE_WIDTH_TWIPS = 14400  # A4 landscape minus margins
 
 def xml_text(text: str) -> str:
     """Text safe inside an XML element: characters XML 1.0 forbids removed, the rest escaped."""
-    return escape(_XML_INVALID.sub("", text))
+    return escape(_xml_clean(text))
 
 
 def _runs(segments: Sequence[Segment], size_half_points: int, extra: str = "") -> str:
