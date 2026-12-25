@@ -814,6 +814,8 @@ def document(
         "size_bytes": item.size_bytes,
         "pages": item.page_count,
         "category": item.category,
+        "category_source": item.category_source,
+        "category_needs_review": bool(item.category_needs_review),
         "tags": list(item.tags or []),
         "tables_detected": item.tables_detected,
         "protected": bool(item.protected),
@@ -880,6 +882,10 @@ def update_document_metadata(
         item.protected = bool(payload.protected)
     if payload.category is not None:
         item.category = payload.category.strip().lower()[:64] or None
+        # A person's choice (M3): processing and reclassification never replace it, and it leaves the
+        # classification review queue. Clearing it hands the document back to automatic classification.
+        item.category_source = "manual" if item.category else None
+        item.category_needs_review = False
     if payload.tags is not None:
         cleaned = sorted({t.strip().lower()[:40] for t in payload.tags if t.strip()})[:20]
         item.tags = cleaned
@@ -888,6 +894,7 @@ def update_document_metadata(
     return {
         "id": str(item.id),
         "category": item.category,
+        "category_source": item.category_source,
         "tags": list(item.tags or []),
         "protected": bool(item.protected),
     }
@@ -1295,6 +1302,25 @@ def field_history(
     }
 
 
+def sign_off_extraction(
+    db: Session, org_id: uuid.UUID, run: ExtractionRun, user: User | ApiPrincipal
+) -> list[str]:
+    """Sign off one extraction run: the one-step approval, also used by approval workflows (M13).
+
+    Returns the flagged fields still awaiting a human and changes nothing while there are any; otherwise
+    marks the run approved by ``user`` and audits it. The caller checks access and commits."""
+    fields = list(
+        db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
+    )
+    pending = _review_state(run, fields)["pending_fields"]
+    if isinstance(pending, list) and pending:
+        return [str(name) for name in pending]
+    run.reviewed_at = utcnow()
+    run.reviewed_by = user.id if isinstance(user, User) else None
+    audit(db, "extraction.approve", "extraction_run", str(run.id), user, org_id)
+    return []
+
+
 @router.post("/api/v1/documents/{document_id}/review/approve", response_model=None)
 def approve_review(
     document_id: uuid.UUID,
@@ -1307,18 +1333,12 @@ def approve_review(
     membership(org_id, user, db, Role.member, scope="documents:write")
     require_document(db, org_id, user, document_id, write=True)
     run = _latest_run(db, org_id, document_id)
-    fields = list(
-        db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
-    )
-    state = _review_state(run, fields)
-    if state["pending_fields"]:
+    pending = sign_off_extraction(db, org_id, run, user)
+    if pending:
         return JSONResponse(
             status_code=409,
-            content={"detail": "REVIEW_INCOMPLETE", "pending_fields": state["pending_fields"]},
+            content={"detail": "REVIEW_INCOMPLETE", "pending_fields": pending},
         )
-    run.reviewed_at = utcnow()
-    run.reviewed_by = user.id if isinstance(user, User) else None
-    audit(db, "extraction.approve", "extraction_run", str(run.id), user, org_id)
     db.commit()
     return {"run_id": str(run.id), "status": "approved", "approved_at": run.reviewed_at}
 

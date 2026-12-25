@@ -1,0 +1,692 @@
+"""Flujos de aprobación multietapa (DocuMind 2.0, M13). Datos sintéticos: PDFs en blanco con OCR falso.
+
+El LLM mock extrae total_amount con confianza 0,55 (bajo el umbral 0,70), así que la extracción queda
+marcada para revisión hasta que alguien confirma ese campo; el OCR falso clasifica el documento como
+"invoice". Las personas son cuentas sintéticas agregadas a la organización con el rol de cada prueba.
+"""
+
+import json
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect, select, update
+from sqlalchemy.exc import IntegrityError
+
+from alembic import command
+from app import approvals, retention, worker
+from app.db import Base, SessionLocal
+from app.models import (
+    ApprovalDecision,
+    ApprovalRequest,
+    ApprovalWorkflow,
+    AuditLog,
+    Document,
+    ExtractionRun,
+    OrganizationMember,
+    Role,
+)
+from app.routers import approvals as approvals_router
+from tests.conftest import make_pdf
+
+MEMBER_STEP = {"name": "Revisión de área", "min_role": "member", "required_approvals": 1}
+ADMIN_STEP = {"name": "Visto bueno de gerencia", "min_role": "admin", "required_approvals": 1}
+
+
+# ------------------------------------------------------------------------------------------- helpers
+
+
+class Org:
+    def __init__(self, client: Any, register: Any, label: str = "aprobaciones") -> None:
+        self.client = client
+        self.register = register
+        self.owner = register(label)
+        self.org = self.owner.org
+        self.owner.user = client.get("/api/v1/auth/me", headers=self.owner.headers).json()["id"]
+        self.project = self.owner.project("p1")
+
+    def person(self, label: str, role: Role) -> Any:
+        acct = self.register(label)
+        acct.user = self.client.get("/api/v1/auth/me", headers=acct.headers).json()["id"]
+        with SessionLocal.begin() as db:
+            db.add(OrganizationMember(organization_id=uuid.UUID(self.org), user_id=uuid.UUID(acct.user), role=role))
+        return acct
+
+    def grant(self, project: str, user: str, access: str = "write") -> None:
+        response = self.client.put(
+            f"/api/v1/projects/{project}/members?organization_id={self.org}",
+            json={"user_id": user, "access": access}, headers=self.owner.headers,
+        )
+        assert response.status_code == 200, response.text
+
+    def member(self, label: str, access: str = "write", project: str | None = None) -> Any:
+        acct = self.person(label, Role.member)
+        self.grant(project or self.project, acct.user, access)
+        return acct
+
+    def workflow(self, steps: list[dict[str, Any]], headers: dict[str, str] | None = None, **extra: Any) -> Any:
+        body = {"name": "Facturas", "applies_to": "any", "steps": steps, **extra}
+        return self.client.post(
+            f"/api/v1/approvals/workflows?organization_id={self.org}", json=body,
+            headers=headers or self.owner.headers,
+        )
+
+    def made(self, steps: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+        response = self.workflow(steps, **extra)
+        assert response.status_code == 201, response.text
+        return dict(response.json())
+
+    def document(self, project: str | None = None, confirm: bool = True) -> str:
+        upload = self.owner.upload(project or self.project, make_pdf(1), "factura-sintetica.pdf").json()
+        worker.process_document.run(upload["job_id"])  # type: ignore[attr-defined]
+        if confirm:
+            self.confirm(upload["document_id"])
+        return str(upload["document_id"])
+
+    def confirm(self, document_id: str) -> None:
+        data = self.client.get(
+            f"/api/v1/documents/{document_id}/extraction?organization_id={self.org}", headers=self.owner.headers
+        ).json()
+        field = next(f for f in data["fields"] if f["name"] == "total_amount")
+        response = self.client.patch(
+            f"/api/v1/extraction-fields/{field['id']}?organization_id={self.org}&reason=confirmado",
+            content=json.dumps(15000), headers={**self.owner.headers, "Content-Type": "application/json"},
+        )
+        assert response.status_code == 200, response.text
+
+    def open(self, document_id: str, acct: Any | None = None, workflow_id: str | None = None) -> Any:
+        body: dict[str, Any] = {"document_id": document_id}
+        if workflow_id:
+            body["workflow_id"] = workflow_id
+        return self.client.post(
+            f"/api/v1/approvals/requests?organization_id={self.org}", json=body,
+            headers=(acct or self.owner).headers,
+        )
+
+    def opened(self, document_id: str, acct: Any | None = None, workflow_id: str | None = None) -> dict[str, Any]:
+        response = self.open(document_id, acct, workflow_id)
+        assert response.status_code == 201, response.text
+        return dict(response.json())
+
+    def decide(self, request_id: str, acct: Any, step: int, decision: str = "approve", comment: str | None = None,
+               org: str | None = None) -> Any:
+        body: dict[str, Any] = {"step": step, "decision": decision}
+        if comment is not None:
+            body["comment"] = comment
+        return self.client.post(
+            f"/api/v1/approvals/requests/{request_id}/decide?organization_id={org or self.org}",
+            json=body, headers=acct.headers,
+        )
+
+    def get(self, request_id: str, acct: Any | None = None) -> Any:
+        return self.client.get(
+            f"/api/v1/approvals/requests/{request_id}?organization_id={self.org}", headers=(acct or self.owner).headers
+        )
+
+    def listing(self, acct: Any | None = None, query: str = "") -> dict[str, Any]:
+        response = self.client.get(
+            f"/api/v1/approvals/requests?organization_id={self.org}{query}", headers=(acct or self.owner).headers
+        )
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+
+def _run(document_id: str) -> ExtractionRun:
+    with SessionLocal() as db:
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == uuid.UUID(document_id)))
+        assert run is not None
+        return run
+
+
+def _decisions(request_id: str) -> list[ApprovalDecision]:
+    with SessionLocal() as db:
+        return list(db.scalars(
+            select(ApprovalDecision).where(ApprovalDecision.request_id == uuid.UUID(request_id))
+        ).all())
+
+
+def _actions(org: str) -> list[str]:
+    with SessionLocal() as db:
+        return list(db.scalars(select(AuditLog.action).where(AuditLog.organization_id == uuid.UUID(org))).all())
+
+
+# ------------------------------------------------------------------------------------------- flows
+
+
+def test_two_steps_end_approved_and_sign_off_the_extraction(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    analyst = o.member("analista")
+    manager = o.person("gerente", Role.admin)
+    o.made([MEMBER_STEP, ADMIN_STEP])
+    doc = o.document(confirm=False)
+    req = o.opened(doc)
+    assert req["status"] == "pending" and req["current_step"] == 0 and len(req["steps"]) == 2
+    assert req["extraction_run_id"] == str(_run(doc).id)
+
+    first = o.decide(req["id"], analyst, 0, comment="Montos cuadran")
+    assert first.status_code == 200, first.text
+    assert first.json()["current_step"] == 1 and first.json()["status"] == "pending"
+    # A member cannot decide the admin step.
+    refused = o.decide(req["id"], analyst, 1)
+    assert refused.status_code == 403 and refused.json()["detail"] == "APPROVAL_NOT_ALLOWED"
+
+    # The last approval reuses the one-step sign-off: refused, with nothing recorded, while a flagged
+    # field is unverified.
+    blocked = o.decide(req["id"], manager, 1)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"] == {"code": "REVIEW_INCOMPLETE", "pending_fields": ["total_amount"]}
+    assert len(_decisions(req["id"])) == 1 and _run(doc).reviewed_at is None
+
+    o.confirm(doc)
+    done = o.decide(req["id"], manager, 1)
+    assert done.status_code == 200, done.text
+    body = done.json()
+    assert body["status"] == "approved" and body["closed_at"] and body["can_decide"] is False
+    assert [(d["step"], d["decision"], d["user_email"]) for d in body["decisions"]] == [
+        (0, "approve", analyst.email), (1, "approve", manager.email)
+    ]
+    assert body["decisions"][0]["comment"] == "Montos cuadran"
+    run = _run(doc)
+    assert run.reviewed_at is not None and str(run.reviewed_by) == manager.user
+    extraction = client.get(
+        f"/api/v1/documents/{doc}/extraction?organization_id={o.org}", headers=o.owner.headers
+    ).json()
+    assert extraction["review"]["status"] == "approved"
+    actions = _actions(o.org)
+    for action in ("approval_workflow.create", "approval_request.create", "approval_request.approve",
+                   "approval_request.approved", "extraction.approve"):
+        assert action in actions, action
+    # Closed: no more decisions.
+    assert o.decide(req["id"], manager, 1).json()["detail"] == "APPROVAL_CLOSED"
+
+
+def test_three_steps_with_a_minimum_of_approvals_per_step(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a, b, c = o.member("ana"), o.member("beto"), o.member("caro")
+    boss = o.person("jefa", Role.admin)
+    o.made([
+        {"name": "Contabilidad", "min_role": "member", "required_approvals": 2},
+        {"name": "Responsables", "user_ids": [b.user, c.user], "required_approvals": 1},
+        ADMIN_STEP,
+    ])
+    req = o.opened(o.document())
+
+    assert o.decide(req["id"], a, 0).json()["current_step"] == 0  # 1 of 2
+    detail = o.get(req["id"], b).json()
+    assert detail["approvals_at_current_step"] == 1 and detail["can_decide"] is True
+    assert o.decide(req["id"], b, 0).json()["current_step"] == 1  # 2 of 2
+    # Step 1 is only for the people it names.
+    assert o.decide(req["id"], a, 1).json()["detail"] == "APPROVAL_NOT_ALLOWED"
+    assert o.decide(req["id"], boss, 1).json()["detail"] == "APPROVAL_NOT_ALLOWED"
+    assert o.decide(req["id"], c, 1).json()["current_step"] == 2
+    final = o.decide(req["id"], boss, 2)
+    assert final.json()["status"] == "approved"
+    assert [(d.step, d.decision) for d in sorted(_decisions(req["id"]), key=lambda d: d.created_at)] == [
+        (0, "approve"), (0, "approve"), (1, "approve"), (2, "approve")
+    ]
+
+
+def test_a_reject_closes_the_request(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a, b = o.member("ana"), o.member("beto")
+    o.made([{**MEMBER_STEP, "required_approvals": 2}, ADMIN_STEP])
+    doc = o.document()
+    req = o.opened(doc)
+    assert o.decide(req["id"], a, 0).status_code == 200
+    rejected = o.decide(req["id"], b, 0, "reject", "Falta la orden de compra")
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected" and rejected.json()["closed_at"]
+    assert o.decide(req["id"], o.person("otra", Role.admin), 0).json()["detail"] == "APPROVAL_CLOSED"
+    assert _run(doc).reviewed_at is None
+    assert "approval_request.rejected" in _actions(o.org)
+    # A closed request frees the document for a new one.
+    assert o.open(doc).status_code == 201
+
+
+def test_nobody_approves_the_same_step_twice(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a = o.member("ana")
+    o.made([{**MEMBER_STEP, "required_approvals": 2}])
+    req = o.opened(o.document())
+    assert o.decide(req["id"], a, 0).status_code == 200
+    again = o.decide(req["id"], a, 0)
+    assert again.status_code == 409 and again.json()["detail"] == "APPROVAL_ALREADY_DECIDED"
+    assert o.decide(req["id"], a, 0, "reject").json()["detail"] == "APPROVAL_ALREADY_DECIDED"
+    assert len(_decisions(req["id"])) == 1
+    assert o.get(req["id"], a).json()["can_decide"] is False
+    # The database refuses a second row too.
+    with pytest.raises(IntegrityError), SessionLocal.begin() as db:
+        first = _decisions(req["id"])[0]
+        db.add(ApprovalDecision(organization_id=first.organization_id, request_id=first.request_id, step=0,
+                                user_id=first.user_id, decision="approve"))
+
+
+def test_separation_of_duties(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    creator = o.member("solicitante")
+    o.made([MEMBER_STEP])
+    req = o.opened(o.document(), creator)
+    refused = o.decide(req["id"], creator, 0)
+    assert refused.status_code == 403 and refused.json()["detail"] == "SEPARATION_OF_DUTIES"
+    assert o.get(req["id"], creator).json()["can_decide"] is False
+    # The owner (an admin) is not the creator here, so the owner may decide.
+    assert o.decide(req["id"], o.owner, 0).json()["status"] == "approved"
+
+    # A flow without separation of duties lets the creator decide.
+    loose = Org(client, register, "sin-separacion")
+    loose.made([MEMBER_STEP], separation_of_duties=False)
+    own = loose.opened(loose.document())
+    assert own["separation_of_duties"] is False
+    assert loose.decide(own["id"], loose.owner, 0).json()["status"] == "approved"
+
+
+def test_insufficient_role_is_403(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    viewer = o.person("lector", Role.viewer)
+    o.grant(o.project, viewer.user, "read")
+    member = o.member("miembro")
+    o.made([ADMIN_STEP])
+    req = o.opened(o.document())
+    assert o.decide(req["id"], viewer, 0).status_code == 403  # viewers never decide
+    assert o.decide(req["id"], member, 0).json()["detail"] == "APPROVAL_NOT_ALLOWED"
+    # A viewer cannot open requests either.
+    assert o.open(o.document(), viewer).status_code == 403
+    assert _decisions(req["id"]) == []
+
+
+def test_a_member_with_read_access_only_cannot_decide(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    reader = o.member("solo-lectura", access="read")
+    o.made([MEMBER_STEP])
+    req = o.opened(o.document())
+    assert o.get(req["id"], reader).status_code == 200
+    assert o.get(req["id"], reader).json()["can_decide"] is False
+    assert o.listing(reader, "&awaiting_me=true")["items"] == []
+    refused = o.decide(req["id"], reader, 0)
+    assert refused.status_code == 403 and refused.json()["detail"] == "PROJECT_WRITE_DENIED"
+
+
+# ------------------------------------------------------------------------------------- concurrency
+
+
+def test_a_decision_on_a_step_that_moved_on_is_refused(client: Any, register: Any) -> None:
+    """Two people look at step 0 (one approval needed); the first approves; the second must not count
+    for step 1, which nobody showed them."""
+    o = Org(client, register)
+    a, b = o.member("ana"), o.member("beto")
+    o.made([MEMBER_STEP, MEMBER_STEP])
+    req = o.opened(o.document())
+    assert o.decide(req["id"], a, 0).json()["current_step"] == 1
+    late = o.decide(req["id"], b, 0)
+    assert late.status_code == 409 and late.json()["detail"] == "APPROVAL_STEP_CHANGED"
+    assert [(d.step, str(d.user_id)) for d in _decisions(req["id"])] == [(0, a.user)]
+    assert o.get(req["id"]).json()["current_step"] == 1
+
+
+def test_a_concurrent_change_between_check_and_write_skips_nothing(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Simulated race: another approval moves the request after this one passed its checks. The
+    conditional UPDATE does not match, the whole decision rolls back and nothing is skipped."""
+    o = Org(client, register)
+    a = o.member("ana")
+    o.made([MEMBER_STEP, MEMBER_STEP, MEMBER_STEP])
+    req = o.opened(o.document())
+    real_move = approvals.move
+
+    def racing_move(db: Any, item: ApprovalRequest, from_step: int, **kwargs: Any) -> bool:
+        # What a concurrent decision would have committed: the request is already one step further.
+        db.execute(update(ApprovalRequest).where(ApprovalRequest.id == item.id).values(current_step=from_step + 1))
+        return real_move(db, item, from_step, **kwargs)
+
+    monkeypatch.setattr(approvals, "move", racing_move)
+    response = o.decide(req["id"], a, 0)
+    assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_STEP_CHANGED"
+    monkeypatch.undo()
+    assert _decisions(req["id"]) == []
+    state = o.get(req["id"]).json()
+    assert state["current_step"] == 0 and state["status"] == "pending"
+
+
+def test_move_only_matches_the_step_and_status_it_was_given(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    o.made([MEMBER_STEP, MEMBER_STEP])
+    req = o.opened(o.document())
+    with SessionLocal.begin() as db:
+        item = db.get(ApprovalRequest, uuid.UUID(req["id"]))
+        assert item is not None
+        assert approvals.move(db, item, 1, to_step=2) is False  # stale step
+        assert approvals.move(db, item, 0, to_step=1) is True
+        assert approvals.move(db, item, 0, to_step=1) is False  # already moved
+        assert approvals.move(db, item, 1, status=approvals.CANCELLED) is True
+        assert approvals.move(db, item, 1, status=approvals.APPROVED) is False  # closed stays closed
+        assert item.status == "cancelled" and item.closed_at is not None
+
+
+# ------------------------------------------------------------------------------------ cancel, inbox
+
+
+def test_cancel_by_the_creator_or_an_admin_only(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    creator, other = o.member("solicitante"), o.member("otro")
+    o.made([MEMBER_STEP])
+    doc = o.document()
+    req = o.opened(doc, creator)
+    assert o.open(doc).json()["detail"] == "APPROVAL_ALREADY_PENDING"
+    url = f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}"
+    refused = client.post(url, headers=other.headers)
+    assert refused.status_code == 403 and refused.json()["detail"] == "APPROVAL_CANCEL_NOT_ALLOWED"
+    cancelled = client.post(url, headers=creator.headers)
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    assert client.post(url, headers=creator.headers).json()["detail"] == "APPROVAL_CLOSED"
+    assert o.decide(req["id"], other, 0).json()["detail"] == "APPROVAL_CLOSED"
+    # An admin cancels a request someone else opened.
+    second = o.opened(doc, creator)
+    by_admin = client.post(
+        f"/api/v1/approvals/requests/{second['id']}/cancel?organization_id={o.org}", headers=o.owner.headers
+    )
+    assert by_admin.json()["status"] == "cancelled"
+    assert "approval_request.cancel" in _actions(o.org)
+
+
+def test_waiting_for_me_and_history(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a, b, c = o.member("ana"), o.member("beto"), o.member("caro")
+    o.made([MEMBER_STEP, ADMIN_STEP])
+    first = o.opened(o.document(), a)
+    second = o.opened(o.document(), c)
+    # a opened the first: separation of duties keeps it out of a's inbox.
+    assert [r["id"] for r in o.listing(a, "&awaiting_me=true")["items"]] == [second["id"]]
+    assert {r["id"] for r in o.listing(b, "&awaiting_me=true")["items"]} == {first["id"], second["id"]}
+    o.decide(second["id"], b, 0)
+    # Step 1 is for admins: gone from both members' inboxes, now in the owner's.
+    assert [r["id"] for r in o.listing(b, "&awaiting_me=true")["items"]] == [first["id"]]
+    assert [r["id"] for r in o.listing(a, "&awaiting_me=true")["items"]] == []
+    owner_inbox = o.listing(query="&awaiting_me=true")
+    assert {r["id"] for r in owner_inbox["items"]} == {first["id"], second["id"]}
+    assert all(r["can_decide"] for r in owner_inbox["items"])
+    o.decide(second["id"], o.owner, 1)
+    history = o.listing(b, "&status=approved")
+    assert [r["id"] for r in history["items"]] == [second["id"]] and history["total"] == 1
+    everything = o.listing(b, "&limit=1")
+    assert everything["total"] == 2 and len(everything["items"]) == 1
+    by_doc = o.listing(b, f"&document_id={first['document_id']}")
+    assert [r["id"] for r in by_doc["items"]] == [first["id"]]
+    assert by_doc["items"][0]["document_filename"] == "factura-sintetica.pdf"
+
+
+# ------------------------------------------------------------------------------- choosing the flow
+
+
+def test_the_most_specific_active_flow_applies(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    other_project = o.owner.project("p2")
+    general = o.made([MEMBER_STEP], name="General")
+    company = o.made([MEMBER_STEP], name="Facturas de toda la empresa", applies_to="invoice")
+    specific = o.made([ADMIN_STEP], name="Facturas de p1", applies_to="INVOICE", project_id=o.project)
+    assert specific["applies_to"] == "invoice"
+    o.made([MEMBER_STEP], name="Pausado", applies_to="invoice", project_id=o.project, active=False)
+    assert o.opened(o.document())["workflow_id"] == specific["id"]
+    # In another project the category flow of the whole organization wins over "any".
+    chosen = o.opened(o.document(other_project))
+    assert chosen["workflow_id"] == company["id"] and chosen["steps"] == [{**MEMBER_STEP, "user_ids": None}]
+    # An explicit flow must apply to the document.
+    contracts = o.made([MEMBER_STEP], name="Contratos", applies_to="contract")
+    wrong = o.open(o.document(), workflow_id=contracts["id"])
+    assert wrong.status_code == 422 and wrong.json()["detail"] == "APPROVAL_WORKFLOW_NOT_APPLICABLE"
+    assert o.opened(o.document(), workflow_id=general["id"])["workflow_id"] == general["id"]
+
+
+def test_no_flow_means_no_request(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    o.made([MEMBER_STEP], applies_to="contract")
+    response = o.open(o.document())
+    assert response.status_code == 409 and response.json()["detail"] == "NO_APPROVAL_WORKFLOW"
+
+
+def test_editing_a_flow_does_not_change_an_open_request(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a = o.member("ana")
+    flow = o.made([MEMBER_STEP])
+    req = o.opened(o.document())
+    patched = client.patch(
+        f"/api/v1/approvals/workflows/{flow['id']}?organization_id={o.org}",
+        json={"steps": [ADMIN_STEP, ADMIN_STEP], "name": "  Nuevo\u200b nombre ", "separation_of_duties": False},
+        headers=o.owner.headers,
+    )
+    assert patched.status_code == 200 and len(patched.json()["steps"]) == 2
+    assert patched.json()["name"] == "Nuevo nombre"
+    assert o.decide(req["id"], a, 0).json()["status"] == "approved"
+
+
+# ------------------------------------------------------------------------------- flow administration
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [],
+        [MEMBER_STEP] * 7,
+        [{**MEMBER_STEP, "required_approvals": 6}],
+        [{**MEMBER_STEP, "required_approvals": 0}],
+        [{"name": "x", "required_approvals": 1}],
+        [{**MEMBER_STEP, "user_ids": [str(uuid.uuid4())]}],
+        [{**MEMBER_STEP, "min_role": "owner"}],
+        [{**MEMBER_STEP, "name": " "}],
+        [{**MEMBER_STEP, "extra": 1}],
+    ],
+)
+def test_invalid_steps_are_refused(client: Any, register: Any, steps: list[dict[str, Any]]) -> None:
+    o = Org(client, register)
+    response = o.workflow(steps)
+    assert response.status_code == 422, response.text
+
+
+def test_user_ids_must_be_members_who_can_decide(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    member = o.member("ana")
+    viewer = o.person("lector", Role.viewer)
+    outsider = register("fuera")
+    outsider_id = client.get("/api/v1/auth/me", headers=outsider.headers).json()["id"]
+    for ids in ([outsider_id], [viewer.user], [member.user, member.user], ["no-es-un-id"]):
+        response = o.workflow([{"name": "x", "user_ids": ids, "required_approvals": 1}])
+        assert response.status_code == 422, ids
+    two_needed = o.workflow([{"name": "x", "user_ids": [member.user], "required_approvals": 2}])
+    assert two_needed.status_code == 422
+    assert o.workflow([{"name": "x", "user_ids": [member.user], "required_approvals": 1}]).status_code == 201
+    assert o.workflow([MEMBER_STEP], applies_to="no vale!").status_code == 422
+
+
+def test_only_admins_write_flows_and_members_read_the_visible_ones(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    member = o.member("ana")
+    hidden_project = o.owner.project("secreto")
+    assert o.workflow([MEMBER_STEP], headers=member.headers).status_code == 403
+    flow = o.made([MEMBER_STEP])
+    o.made([MEMBER_STEP], project_id=hidden_project, name="Proyecto oculto")
+    base = f"/api/v1/approvals/workflows/{flow['id']}?organization_id={o.org}"
+    assert client.patch(base, json={"active": False}, headers=member.headers).status_code == 403
+    assert client.delete(base, headers=member.headers).status_code == 403
+    seen = client.get(f"/api/v1/approvals/workflows?organization_id={o.org}", headers=member.headers).json()
+    assert [w["id"] for w in seen] == [flow["id"]]
+    assert len(client.get(f"/api/v1/approvals/workflows?organization_id={o.org}", headers=o.owner.headers).json()) == 2
+    assert "approval_workflow.create" in _actions(o.org)
+
+
+def test_a_flow_with_an_open_request_cannot_be_deleted(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    flow = o.made([MEMBER_STEP])
+    req = o.opened(o.document())
+    base = f"/api/v1/approvals/workflows/{flow['id']}?organization_id={o.org}"
+    blocked = client.delete(base, headers=o.owner.headers)
+    assert blocked.status_code == 409 and blocked.json()["detail"] == "APPROVAL_WORKFLOW_IN_USE"
+    client.post(f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}", headers=o.owner.headers)
+    assert client.delete(base, headers=o.owner.headers).status_code == 204
+    kept = o.get(req["id"]).json()
+    assert kept["workflow_id"] is None and kept["steps"] == [{**MEMBER_STEP, "user_ids": None}]
+    assert client.delete(base, headers=o.owner.headers).status_code == 404
+    assert client.patch(
+        f"/api/v1/approvals/workflows/no-uuid?organization_id={o.org}", json={}, headers=o.owner.headers
+    ).status_code == 404
+
+
+def test_at_most_fifty_flows(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    with SessionLocal.begin() as db:
+        for i in range(approvals.MAX_WORKFLOWS_PER_ORG):
+            db.add(ApprovalWorkflow(organization_id=uuid.UUID(o.org), name=f"f{i}", applies_to="any",
+                                    steps=[{**MEMBER_STEP, "user_ids": None}]))
+    response = o.workflow([MEMBER_STEP])
+    assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_WORKFLOW_LIMIT"
+
+
+# --------------------------------------------------------------------------------- isolation, access
+
+
+def test_two_organizations_never_see_each_other(client: Any, register: Any) -> None:
+    victim = Org(client, register, "victima")
+    approver = victim.member("aprobador")
+    flow = victim.made([MEMBER_STEP])
+    doc = victim.document()
+    req = victim.opened(doc)
+    attacker = Org(client, register, "atacante")
+    attacker.made([MEMBER_STEP])
+    own_doc = attacker.document()
+    own_req = attacker.opened(own_doc)
+    a = attacker.owner
+    # Naming the victim's organization: refused before any id is looked up.
+    for method, path, body in (
+        ("GET", "/api/v1/approvals/workflows", None),
+        ("GET", "/api/v1/approvals/requests", None),
+        ("GET", f"/api/v1/approvals/requests/{req['id']}", None),
+        ("POST", f"/api/v1/approvals/requests/{req['id']}/decide", {"step": 0, "decision": "approve"}),
+        ("POST", f"/api/v1/approvals/requests/{req['id']}/cancel", None),
+        ("POST", "/api/v1/approvals/requests", {"document_id": doc}),
+        ("PATCH", f"/api/v1/approvals/workflows/{flow['id']}", {"active": False}),
+        ("DELETE", f"/api/v1/approvals/workflows/{flow['id']}", None),
+    ):
+        response = client.request(method, f"{path}?organization_id={victim.org}", json=body, headers=a.headers)
+        assert response.status_code == 403, (method, path, response.text)
+    # Naming the victim's ids through the attacker's own organization: 404, nothing leaks.
+    for method, path, body in (
+        ("GET", f"/api/v1/approvals/requests/{req['id']}", None),
+        ("POST", f"/api/v1/approvals/requests/{req['id']}/decide", {"step": 0, "decision": "reject"}),
+        ("POST", f"/api/v1/approvals/requests/{req['id']}/cancel", None),
+        ("POST", "/api/v1/approvals/requests", {"document_id": doc}),
+        ("POST", "/api/v1/approvals/requests", {"document_id": own_doc, "workflow_id": flow["id"]}),
+        ("PATCH", f"/api/v1/approvals/workflows/{flow['id']}", {"active": False}),
+        ("DELETE", f"/api/v1/approvals/workflows/{flow['id']}", None),
+    ):
+        response = client.request(method, f"{path}?organization_id={attacker.org}", json=body, headers=a.headers)
+        assert response.status_code == 404, (method, path, response.text)
+        assert doc not in response.text and victim.owner.email not in response.text
+    listing = attacker.listing(query="")
+    assert [r["id"] for r in listing["items"]] == [own_req["id"]]
+    flows = client.get(f"/api/v1/approvals/workflows?organization_id={attacker.org}", headers=a.headers).json()
+    assert flow["id"] not in {w["id"] for w in flows}
+    # A person of the victim's organization cannot be named in the attacker's flow.
+    assert attacker.workflow([{"name": "x", "user_ids": [approver.user], "required_approvals": 1}]).status_code == 422
+    # The victim's request is untouched.
+    state = victim.get(req["id"]).json()
+    assert state["status"] == "pending" and state["decisions"] == []
+    with SessionLocal() as db:
+        assert db.get(ApprovalWorkflow, uuid.UUID(flow["id"])) is not None
+
+
+def test_a_project_the_caller_cannot_see_stays_invisible(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    hidden = o.owner.project("oculto")
+    outsider = o.member("sin-acceso")  # write access to p1 only
+    o.made([MEMBER_STEP])
+    hidden_doc = o.document(hidden)
+    req = o.opened(hidden_doc)
+    assert o.get(req["id"], outsider).status_code == 404
+    assert o.decide(req["id"], outsider, 0).status_code == 404
+    assert client.post(
+        f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}", headers=outsider.headers
+    ).status_code == 404
+    assert o.listing(outsider)["items"] == [] and o.listing(outsider, "&awaiting_me=true")["items"] == []
+    assert o.open(hidden_doc, outsider).status_code == 404
+    # A deleted document hides its requests too.
+    with SessionLocal.begin() as db:
+        db.execute(update(Document).where(Document.id == uuid.UUID(hidden_doc)).values(deleted_at=Document.created_at))
+    assert o.get(req["id"]).status_code == 404
+    assert o.listing()["items"] == []
+
+
+def test_purging_a_document_removes_its_requests(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a = o.member("ana")
+    o.made([MEMBER_STEP, MEMBER_STEP])
+    doc = o.document()
+    req = o.opened(doc)
+    o.decide(req["id"], a, 0)
+    with SessionLocal.begin() as db:
+        item = db.get(Document, uuid.UUID(doc))
+        assert item is not None
+        retention.hard_delete_document(db, item)
+    with SessionLocal() as db:
+        assert db.get(ApprovalRequest, uuid.UUID(req["id"])) is None
+        assert db.scalars(select(ApprovalDecision)).all() == []
+
+
+# ------------------------------------------------------------------------------------------ helpers
+
+
+def test_rule_helpers() -> None:
+    assert approvals.clean_text("  hola\u202e\x00 mundo\n ", 500) == "hola mundo"
+    assert approvals.clean_text(None, 5) == "" and approvals.clean_text("x" * 10, 3) == "xxx"
+    assert approvals.applies_to(" Invoice ") == "invoice" and approvals.applies_to("ANY") == "any"
+    with pytest.raises(approvals.InvalidWorkflow):
+        approvals.applies_to("a b")
+    for bad in (None, "x", [1], [{"name": "a", "min_role": "member", "required_approvals": True}]):
+        with pytest.raises(approvals.InvalidWorkflow):
+            approvals.validate_steps(bad)
+    uid = uuid.uuid4()
+    member_step = {"min_role": "member", "user_ids": None}
+    admin_step = {"min_role": "admin", "user_ids": None}
+    named = {"min_role": None, "user_ids": [str(uid)]}
+    assert approvals.may_decide(member_step, Role.member, uid)
+    assert not approvals.may_decide(member_step, Role.viewer, uid)
+    assert not approvals.may_decide(member_step, None, uid)
+    assert approvals.may_decide(admin_step, Role.owner, uid) and not approvals.may_decide(admin_step, Role.member, uid)
+    assert approvals.may_decide(named, Role.member, uid) and not approvals.may_decide(named, Role.admin, uuid.uuid4())
+    assert approvals_router.MAX_INBOX_SCAN >= 100
+
+
+# ---------------------------------------------------------------------------------------- migration
+
+
+def test_alembic_0023_creates_and_drops_the_approval_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import settings
+
+    db_url = f"sqlite:///{(tmp_path / 'mig0023.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    settings.cache_clear()
+    try:
+        eng = create_engine(db_url)
+        Base.metadata.create_all(eng)
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.stamp(cfg, "0023_approval_workflows")
+        command.downgrade(cfg, "0022_alert_rules")
+        tables = set(inspect(create_engine(db_url)).get_table_names())
+        assert not tables & {"approval_workflows", "approval_requests", "approval_decisions"}
+        assert {"alert_rules", "documents", "extraction_runs"} <= tables
+        command.upgrade(cfg, "head")
+        insp = inspect(create_engine(db_url))
+        assert {"approval_workflows", "approval_requests", "approval_decisions"} <= set(insp.get_table_names())
+        for table in ("approval_workflows", "approval_requests", "approval_decisions"):
+            assert "organization_id" in {c["name"] for c in insp.get_columns(table)}, table
+        columns = {c["name"] for c in insp.get_columns("approval_requests")}
+        assert {"workflow_id", "document_id", "extraction_run_id", "status", "current_step", "steps",
+                "separation_of_duties", "created_by", "closed_at"} <= columns
+        assert "uq_approval_decision_once" in {u["name"] for u in insp.get_unique_constraints("approval_decisions")}
+        indexes = {i["name"]: i for i in insp.get_indexes("approval_requests")}
+        assert indexes["uq_approval_requests_open_document"]["unique"]
+        command.upgrade(cfg, "head")  # already there: a no-op
+    finally:
+        monkeypatch.undo()
+        settings.cache_clear()

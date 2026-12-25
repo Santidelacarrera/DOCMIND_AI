@@ -192,10 +192,13 @@ from app.api_support import (  # noqa: F401  (re-exported: tests and scripts use
 )
 from app.routers import (
     admin,
+    alerts,
+    approvals,
     ask,
     assistant,
     auth,
     billing,
+    classification,
     conversations,
     documents,
     duplicates,
@@ -238,5 +241,8 @@ for _router in (
     timeline.router,
     risks.router,
     duplicates.router,
+    alerts.router,
+    classification.router,
+    approvals.router,
 ):
     app.router.routes.extend(_router.routes)

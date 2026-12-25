@@ -176,6 +176,12 @@ class Document(Base):
     # 64-bit SimHash of the extracted text (app.duplicates), signed to fit a BIGINT. Null when the
     # text is too short to fingerprint or the document was processed before it existed.
     text_simhash: Mapped[int | None] = mapped_column(BigInteger)
+    # Where ``category`` came from (app.classification): "builtin" (fixed rules), "org_rule" (one of the
+    # organization's own rules) or "manual" (a person chose it; processing never overwrites it). Null for
+    # documents classified before this existed. ``category_needs_review`` puts the document in the review
+    # queue when no rule was clear (no hit, or a tie between the two best categories).
+    category_source: Mapped[str | None] = mapped_column(String(16))
+    category_needs_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
@@ -770,4 +776,168 @@ class ExtractionFieldCorrection(Base):
     new_value: Mapped[Any] = mapped_column(JSON)
     reason: Mapped[str] = mapped_column(String(200))
     corrected_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ClassificationRule(Base):
+    """An organization's own document category with the keywords that select it (DocuMind 2.0, M3).
+
+    Keywords are plain lowercase text matched as substrings of the filename and the first pages; there is
+    no regular expression, so a rule cannot be slow. The rule with most hits (at least ``min_hits``) wins,
+    ``priority`` breaks ties; with no winning rule the built-in rules of app.intelligence apply."""
+
+    __tablename__ = "classification_rules"
+    __table_args__ = (UniqueConstraint("organization_id", "category", name="uq_classification_rule_category"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    keywords: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    min_hits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AlertRule(Base):
+    """An organization's automatic alert (DocuMind 2.0, M12): a deterministic condition on documents.
+
+    ``kind`` is one of ``app.alerts.KINDS`` and ``params`` its validated parameters (``app.alerts``
+    checks them on every write). ``project_id`` null means every project of the organization. Only
+    admins write rules; the rule never carries text from a document."""
+
+    __tablename__ = "alert_rules"
+    __table_args__ = (Index("ix_alert_rules_org_active", "organization_id", "active"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AlertNotification(Base):
+    """One in-app notice of an alert rule to one person (DocuMind 2.0, M12).
+
+    ``title`` and ``body`` are built from fixed templates; values that come from a document are
+    plain-text cleaned and cut. ``payload`` keeps the evidence (document, field, page, value).
+    ``dedupe_key`` names rule + document + reason, so the same finding is told once per person."""
+
+    __tablename__ = "alert_notifications"
+    __table_args__ = (
+        UniqueConstraint("rule_id", "user_id", "dedupe_key", name="uq_alert_notification_dedupe"),
+        Index("ix_alert_notifications_org_user_created", "organization_id", "user_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    rule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # A notice goes with the document it is about (purge removes it too).
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(String(500), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApprovalWorkflow(Base):
+    """An organization's multi-step approval flow (DocuMind 2.0, M13).
+
+    ``steps`` is a list of 1-6 steps validated by ``app.approvals.validate_steps``: each has a ``name``,
+    who may decide it (``min_role`` "member"/"admin", or a list of member ``user_ids``) and
+    ``required_approvals`` (1-5). ``applies_to`` is a document category or "any"; ``project_id`` null
+    means every project of the organization. Only admins write flows."""
+
+    __tablename__ = "approval_workflows"
+    __table_args__ = (Index("ix_approval_workflows_org_active", "organization_id", "active"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    applies_to: Mapped[str] = mapped_column(String(64), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    separation_of_duties: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ApprovalRequest(Base):
+    """One document going through an approval flow (DocuMind 2.0, M13).
+
+    ``steps`` and ``separation_of_duties`` are copied from the flow when the request is opened, so a
+    later edit of the flow never changes what this request needs. ``current_step`` (0-based) only moves
+    forward through a conditional UPDATE, so two simultaneous approvals cannot skip a step. At most one
+    pending request per document."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'cancelled')", name="ck_approval_request_status"
+        ),
+        CheckConstraint("current_step >= 0", name="ck_approval_request_step"),
+        Index("ix_approval_requests_org_status_created", "organization_id", "status", "created_at"),
+        Index(
+            "uq_approval_requests_open_document",
+            "document_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # A deleted flow leaves its closed requests (they carry their own copy of the steps).
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("approval_workflows.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # A request goes with its document (purge removes it too).
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    extraction_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("extraction_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    current_step: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    separation_of_duties: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApprovalDecision(Base):
+    """One person's approve or reject on one step of a request (DocuMind 2.0, M13). Never edited."""
+
+    __tablename__ = "approval_decisions"
+    __table_args__ = (
+        UniqueConstraint("request_id", "step", "user_id", name="uq_approval_decision_once"),
+        CheckConstraint("decision IN ('approve', 'reject')", name="ck_approval_decision_value"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("approval_requests.id", ondelete="CASCADE"), index=True
+    )
+    step: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    decision: Mapped[str] = mapped_column(String(8), nullable=False)
+    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

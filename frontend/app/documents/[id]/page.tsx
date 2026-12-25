@@ -6,6 +6,7 @@ import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
+import { sourceLabel } from "../../../lib/classification";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -16,6 +17,8 @@ type DocDetail = {
   size_bytes: number;
   pages: number;
   category: string | null;
+  category_source?: string | null;
+  category_needs_review?: boolean;
   tags: string[];
   tables_detected: number;
   protected: boolean;
@@ -389,7 +392,7 @@ function DocumentViewerInner() {
         title={doc?.filename ?? "Cargando documento..."}
         description={
           doc
-            ? `${translateCategory(doc.category)} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
+            ? `${translateCategory(doc.category)}${doc.category_source ? ` (${sourceLabel(doc.category_source)})` : ""}${doc.category_needs_review ? " · categoría pendiente de revisión" : ""} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
             : undefined
         }
         actions={
