@@ -121,8 +121,11 @@ _HEADING_START = re.compile(
 )
 
 
-def _no_break_period(text: str, start: int, i: int) -> bool:
-    """True when the period at ``i`` belongs to an abbreviation, an initial or a list number."""
+def _no_break_period(text: str, start: int, i: int, first_nonspace: int = -1) -> bool:
+    """True when the period at ``i`` belongs to an abbreviation, an initial or a list number.
+
+    ``first_nonspace`` is the index of the clause's first non-blank character before ``i`` (-1 if none),
+    kept by :func:`clauses` so this check never rescans the clause from ``start``."""
     j = i
     while j > start and (text[j - 1].isalnum() or text[j - 1] == "."):
         j -= 1
@@ -134,11 +137,14 @@ def _no_break_period(text: str, start: int, i: int) -> bool:
         return True
     if len(bare.replace(".", "")) == 1 and bare[-1].isalpha():
         return True  # an initial, or the "A" of "S.A."
-    return bare.isdigit() and len(bare) <= 2 and not text[start:j].strip()
+    return bare.isdigit() and len(bare) <= 2 and not (start <= first_nonspace < j)
 
 
 def clauses(text: str) -> list[tuple[int, int]]:
-    """Character spans ``[start, end)`` of the clauses of ``text`` (single forward scan)."""
+    """Character spans ``[start, end)`` of the clauses of ``text``.
+
+    One forward scan in linear time: the first and last non-blank characters of the current clause are
+    carried along instead of being searched for again at each line break or period."""
     spans: list[tuple[int, int]] = []
     n = len(text)
 
@@ -151,31 +157,36 @@ def clauses(text: str) -> list[tuple[int, int]]:
             spans.append((a, b))
 
     start = 0
+    first_nonspace = -1  # first non-blank character of the current clause, -1 while there is none
+    last_nonspace = -1  # last non-blank character seen in the current clause
     i = 0
     while i < n:
         c = text[i]
         if c in ".!?" and i + 1 < n and text[i + 1].isspace():
-            if c != "." or not _no_break_period(text, start, i):
+            if c != "." or not _no_break_period(text, start, i, first_nonspace):
                 j = i + 1
                 while j < n and text[j].isspace():
                     j += 1
                 if j >= n or not text[j].islower():
                     add(start, i + 1)
                     start = i = j
+                    first_nonspace = last_nonspace = -1
                     continue
         elif c == "\n":
             j = i + 1
             while j < n and text[j] in " \t\r":
                 j += 1
             blank = j < n and text[j] == "\n"
-            k = i
-            while k > start and text[k - 1].isspace():
-                k -= 1
-            prev = text[k - 1] if k > start else ""
+            prev = text[last_nonspace] if last_nonspace >= start else ""
             if blank or prev in ".:!?" or (j < n and _HEADING_START.match(text, j)):
                 add(start, i)
                 start = i = j
+                first_nonspace = last_nonspace = -1
                 continue
+        if not c.isspace():
+            last_nonspace = i
+            if first_nonspace < start:
+                first_nonspace = i
         i += 1
     add(start, n)
     return spans
@@ -781,6 +792,7 @@ def export_report(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str]:
         return out.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "riesgos-contractuales.csv"
 
     from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
     wb = Workbook()
     ws = wb.active
@@ -788,7 +800,8 @@ def export_report(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str]:
     ws.title = "Riesgos"
     ws.append(EXPORT_COLUMNS)
     for row in rows:
-        ws.append(row)
+        # Control characters from the document text are not valid XML: drop them, as the other exports do.
+        ws.append([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in row])
     notice = wb.create_sheet("Aviso")
     notice.append([DISCLAIMER])
     notice.append([f"Método: {METHOD}"])

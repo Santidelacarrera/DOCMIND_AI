@@ -427,3 +427,35 @@ def test_second_organization_sees_nothing_of_the_first(register, client) -> None
     assert missing.status_code == 404
     # Without a session: rejected.
     assert client.get(_url(doc_id, victim.org)).status_code == 401
+
+
+@pytest.mark.parametrize("blank", ["\u00a0", "\x0b", "\x0c", "\u3000"])
+def test_clause_split_is_linear_with_unusual_blank_lines(blank: str) -> None:
+    """Security review of #232: lines holding only unusual blanks used to make clauses() quadratic."""
+    import time
+
+    text = "Contrato" + ("\n" + blank) * 30_000
+    began = time.perf_counter()
+    cr.analyze([text])
+    assert time.perf_counter() - began < 1.0
+    began = time.perf_counter()
+    cr.analyze(["Contrato" + (" 1. b" * 12_000)])  # list numbers inside one long clause
+    assert time.perf_counter() - began < 1.0
+
+
+def test_clause_split_unchanged_on_ordinary_text() -> None:
+    text = "PRIMERO: El arrendador entrega el inmueble.\nSEGUNDO: El plazo es de un año.\n\n3. Pago mensual."
+    spans = cr.clauses(text)
+    assert [text[a:b] for a, b in spans] == [
+        "PRIMERO: El arrendador entrega el inmueble.",
+        "SEGUNDO: El plazo es de un año.",
+        "3. Pago mensual.",
+    ]
+
+
+def test_xlsx_export_drops_xml_control_characters() -> None:
+    report = cr.analyze(["La renovación es automática por períodos sucesivos de un año\x01\x08."])
+    body, _media, _name = cr.export_report(report, "xlsx")
+    sheet = load_workbook(io.BytesIO(body))["Riesgos"]
+    cells = [c for row in sheet.iter_rows(values_only=True) for c in row if isinstance(c, str)]
+    assert not any("\x01" in c or "\x08" in c for c in cells)
