@@ -3,6 +3,7 @@
 ## 1. Programación y Monitoreo Obligatorio
 
 - El servicio `scheduler` ejecuta Celery beat y dispara `app.worker.recover_stuck_jobs` cada 60 segundos y `app.worker.process_vector_deletions` cada 60 segundos (ejecutar exactamente una instancia del planificador).
+- El worker tiene que correr con el pool por defecto de Celery (prefork), como en `docker-compose.yml` y `docker-compose.prod.yml`: no pasar `--pool`. Con prefork se aplican los límites de tiempo de cada tarea (`PROCESSING_TIMEOUT_SECONDS`, 300 s por defecto) y el corte de 2 s a la validación de cada valor (`FIELDS_VALIDATION_TIMEOUT`, #236). Con `solo` o `threads`, Celery no aplica esos límites, y con otros pools no está comprobado.
 - Las reglas Prometheus (`deploy/prometheus/alerts.yml`) cubren: API caída (`DocMindApiDown`), tasa 5xx > 5 % (`DocMindHigh5xxRate`), latencia API (`DocMindSlowRequests`), latencia p95 de procesamiento (`DocMindProcessingLatencyHigh`), fallos de OCR/extracción (`DocMindProcessingFailures`), trabajos atascados (`DocMindStuckJobsFailed`), eliminaciones vectoriales pendientes (`DocMindVectorDeletionsFailing`) y presupuesto LLM (`DocMindLlmSpendHigh`).
 - Los logs estructurados JSON excluyen contraseñas, JWT, claves API, cuerpos de documentos y transcripciones de audio.
 
