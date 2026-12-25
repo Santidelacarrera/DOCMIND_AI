@@ -205,7 +205,10 @@ from app.routers import (
     multimodal,
     privacy,
     projects,
+    reports,
+    risks,
     schemas,
+    timeline,
     voice_command,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
@@ -232,6 +235,9 @@ for _router in (
     billing.router,
     privacy.router,
     feedback.router,
+    reports.router,
+    timeline.router,
+    risks.router,
     duplicates.router,
     voice_command.router,
 ):
