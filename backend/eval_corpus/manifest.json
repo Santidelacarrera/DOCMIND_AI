@@ -1643,6 +1643,51 @@
         "monto": 2380000
       },
       "expect_reject": []
+    },
+    {
+      "id": "mixed_invoice_badscan",
+      "file": "pdfs/mixed_invoice_badscan.pdf",
+      "kind": "scanned",
+      "doc_type": "invoice",
+      "tags": [
+        "multipage",
+        "mixed"
+      ],
+      "note": "Digital first page, totals page scanned back in at low resolution: only page 2 needs OCR, and its amounts must go to review instead of being accepted from a bad scan.",
+      "pages": [
+        [
+          "Northwind Lab Equipment Ltd.",
+          "14 Station Road, Cambridge CB1 2JD",
+          "",
+          "INVOICE",
+          "Invoice Number: NLE-55210",
+          "Invoice Date: 2025-06-18",
+          "Bill To: Harbourview Veterinary Clinic",
+          "Currency: GBP",
+          "",
+          "Centrifuge (x1)        2,150.00",
+          "Pipette set (x4)        640.00"
+        ],
+        [
+          "Page 2 of 2",
+          "",
+          "Subtotal: 2,790.00",
+          "VAT (20%): 558.00",
+          "Total Due: 3,348.00",
+          "",
+          "Payment within 30 days. Signed and returned by the customer."
+        ]
+      ],
+      "truth": {
+        "invoice_number": "NLE-55210",
+        "invoice_date": "2025-06-18",
+        "vendor_name": "Northwind Lab Equipment Ltd.",
+        "customer_name": "Harbourview Veterinary Clinic",
+        "currency": "GBP",
+        "total_amount": 3348.0,
+        "tax_amount": 558.0
+      },
+      "expect_reject": []
     }
   ]
 }

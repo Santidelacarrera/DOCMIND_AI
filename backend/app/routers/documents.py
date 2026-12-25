@@ -29,7 +29,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, field_index, plans, vector_index
+from app import api_support, clause_compare, field_index, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -272,7 +272,12 @@ def upload_document(
     return {"document_id": str(document.id), "job_id": str(job.id), "status": job.status.value}
 
 
+# Pages read to confirm a RUT found in page text; a RUT is specific enough that this is not reached.
+MAX_RUT_TEXT_PAGES = 2000
+
+
 def _field_filters(
+    db: Session,
     org_id: uuid.UUID,
     rut: str | None,
     folio: str | None,
@@ -293,8 +298,20 @@ def _field_filters(
             )
         )
 
-    def named(hints: tuple[str, ...]) -> Any:
-        return or_(*(index.field_name.contains(hint, autoescape=True) for hint in hints))
+    def named(contains: tuple[str, ...], tokens: tuple[str, ...] = (), exact: tuple[str, ...] = ()) -> Any:
+        # Same rule as field_index.name_matches: a "contains" hint anywhere, a token only as a whole
+        # "_"-separated part, an exact name as itself.
+        tests = [index.field_name.contains(h, autoescape=True) for h in contains]
+        for token in tokens:
+            tests += [
+                index.field_name == token,
+                index.field_name.startswith(f"{token}_", autoescape=True),
+                index.field_name.endswith(f"_{token}", autoescape=True),
+                index.field_name.contains(f"_{token}_", autoescape=True),
+            ]
+        if exact:
+            tests.append(index.field_name.in_(exact))
+        return or_(*tests)
 
     out: list[Any] = []
     name = field.strip().lower() if field and field.strip() else None
@@ -304,20 +321,27 @@ def _field_filters(
             raise HTTPException(422, "RUT_INVALID")
         body, dv = canonical.split("-")
         dotted = f"{int(body):,}".replace(",", ".") + f"-{dv}"
-        in_text = exists(
-            select(DocumentPage.id).where(
-                DocumentPage.document_id == Document.id,
+        # SQL finds pages that contain the RUT's text; Python then keeps only those where it stands as a
+        # whole RUT, so 2.345.678-5 never matches inside 12.345.678-5.
+        candidates = db.execute(
+            select(DocumentPage.document_id, DocumentPage.text)
+            .join(Document, Document.id == DocumentPage.document_id)
+            .where(
+                Document.organization_id == org_id,
+                Document.deleted_at.is_(None),
                 or_(DocumentPage.text.contains(canonical, autoescape=True),
                     DocumentPage.text.contains(dotted, autoescape=True)),
             )
-        )
-        out.append(or_(has(index.rut == canonical), in_text))
+            .limit(MAX_RUT_TEXT_PAGES)
+        ).all()
+        in_text = {doc_id for doc_id, text in candidates if text and field_index.rut_in_text(text, canonical)}
+        out.append(or_(has(index.rut == canonical), Document.id.in_(in_text)))
     if folio is not None and folio.strip():
         wanted = field_index.normalize_text(folio)
         same = [index.value_text == wanted]
         if folio.strip().isdigit():
             same.append(index.value_number == float(folio.strip()))
-        out.append(has(named(field_index.FOLIO_NAME_HINTS), or_(*same)))
+        out.append(has(named(field_index.FOLIO_CONTAINS, exact=field_index.FOLIO_EXACT), or_(*same)))
     if value is not None and value.strip():
         conditions = [index.value_text == field_index.normalize_text(value)]
         if name:
@@ -328,7 +352,7 @@ def _field_filters(
     if amount_min is not None or amount_max is not None:
         if amount_min is not None and amount_max is not None and amount_min > amount_max:
             raise HTTPException(422, "AMOUNT_RANGE_INVALID")
-        conditions = [index.field_name == name if name else named(field_index.AMOUNT_NAME_HINTS)]
+        conditions = [index.field_name == name if name else named(field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS)]
         if amount_min is not None:
             conditions.append(index.value_number >= amount_min)
         if amount_max is not None:
@@ -383,7 +407,7 @@ def list_documents(
         membership(org_id, user, db, Role.admin, scope="documents:read")
     else:
         membership(org_id, user, db, scope="documents:read")
-    field_filters = _field_filters(org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
+    field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
@@ -637,18 +661,20 @@ def list_document_versions(
     ]
 
 
-def _extract_version_lines(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
+def _extract_version_pages(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
     try:
         mime = formats.detect_format(filename, blob).mime_type
     except formats.UnsafeFormat:
         mime = fallback_mime
     fmt = formats.format_from_mime(mime)
     if fmt == "docx":
-        pages = extract_docx_pages(blob)
-    elif fmt == "pdf":
-        pages = extract_pdf_pages(blob)
-    else:
-        pages = list(extract_any_pages(blob, mime).pages)
+        return list(extract_docx_pages(blob))
+    if fmt == "pdf":
+        return list(extract_pdf_pages(blob))
+    return list(extract_any_pages(blob, mime).pages)
+
+
+def _version_lines(pages: list[str]) -> list[str]:
     lines: list[str] = []
     for idx, page in enumerate(pages, start=1):
         lines.append(f"[Página {idx}]")
@@ -690,10 +716,12 @@ def diff_document_versions(
         raise HTTPException(404, "DOCUMENT_VERSION_NOT_FOUND") from None
 
     try:
-        lines_from = _extract_version_lines(blob_from, item.filename, item.mime_type)
-        lines_to = _extract_version_lines(blob_to, item.filename, item.mime_type)
+        pages_from = _extract_version_pages(blob_from, item.filename, item.mime_type)
+        pages_to = _extract_version_pages(blob_to, item.filename, item.mime_type)
     except ProcessingError as exc:
         raise HTTPException(422, exc.code) from None
+    lines_from = _version_lines(pages_from)
+    lines_to = _version_lines(pages_to)
 
     raw_diff = list(
         difflib.unified_diff(
@@ -734,6 +762,7 @@ def diff_document_versions(
             "truncated": len(raw_diff) - 2 > 400,
         },
         "lines": diff_rows,
+        "clause_diff": clause_compare.compare_clause_sets(pages_from, pages_to),
     }
 
 
@@ -1255,8 +1284,10 @@ def field_history(
                 "new_value": step.new_value,
                 "changed": step.previous_value != step.new_value,
                 "reason": step.reason,
-                # None for a change made with an API key.
-                "corrected_by": email,
+                # The person's email only for a signed-in member; an API key gets the user id alone, so
+                # an integration never collects staff emails. Both are None for a change made with a key.
+                "corrected_by": email if isinstance(user, User) else None,
+                "corrected_by_user_id": str(step.corrected_by) if step.corrected_by else None,
                 "corrected_at": step.created_at,
             }
             for step, email in steps
