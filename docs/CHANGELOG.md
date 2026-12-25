@@ -81,6 +81,13 @@
 - `python scripts/audit_saved_schemas.py` (solo lectura) lista las versiones de esquema guardadas que hoy se rechazarían al guardarlas (tipo desconocido, `pattern` que no compila, `$ref` fuera del esquema, bucle, demasiada expansión), con organización, esquema, versión, si es la última y si el esquema está activo, y el motivo, sin imprimir el esquema. Sirve para corregirlas con una versión nueva antes de que lleguen documentos, que si no van a revisión con `SCHEMA_DEFINITION_INVALID`. Sale con 1 si encuentra alguna.
 - El corpus de evaluación suma un PDF mixto (`mixed_invoice_badscan`): la primera página es digital y la de totales está escaneada a baja resolución (mejora 22). La puerta de calidad comprueba que solo esa página pase por OCR, que los datos de la página digital salgan bien y que el documento vaya a revisión.
 
+### Línea de tiempo documental (DocuMind 2.0, M5)
+- `GET /api/v1/timeline` arma, al pedirla y sin tablas nuevas, los eventos fechados de los documentos que la persona puede ver: los campos con fecha de la última extracción completada de cada documento (con sus correcciones humanas) y las fechas que aparecen en el texto de las páginas. Cada evento trae la fecha, el tipo (emisión, vencimiento, pago, firma, inicio, término, renovación, plazo procesal / audiencia u otro), el documento con su proyecto y categoría, la página y el fragmento literal que lo respalda, si viene de un campo (y si una persona lo verificó) o del texto, y la confianza cuando existe.
+- El tipo se infiere con reglas en español documentadas en `backend/app/timeline.py`, por el nombre del campo o por las palabras que rodean la fecha en el texto. Las fechas se leen con un parser propio (ISO, dd-mm-aaaa, dd/mm/aaaa, dd.mm.aaaa y «15 de marzo de 2026») que no completa años ni días faltantes, no expande años de dos dígitos y rechaza días imposibles.
+- Un campo con fecha que nadie verificó y que el pipeline no encontró en el texto (`evidence_status` `not_found`) no se muestra como evento. Una misma fecha vista como campo y en el texto sale una sola vez, como campo, con `also_in_text`.
+- Filtros por proyecto, categoría, documentos, rango de fechas y tipo de evento, con códigos 422 estables. Se leen como máximo los 100 documentos más recientes que cumplen los filtros (la respuesta avisa con `documents_truncated`) y los eventos se paginan con `limit`/`offset`.
+- Página nueva «Línea de tiempo» (`/timeline`, en el menú): filtros, eventos agrupados por mes, enlace al documento en la página citada y la marca «Verificado por una persona», «Campo extraído» o «Detectado en el texto».
+
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
 ### Rendimiento, Base de Datos y Parser Tributario Chileno

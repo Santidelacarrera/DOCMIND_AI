@@ -207,6 +207,7 @@ from app.routers import (
     projects,
     risks,
     schemas,
+    timeline,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
     process_document,
@@ -232,6 +233,7 @@ for _router in (
     billing.router,
     privacy.router,
     feedback.router,
+    timeline.router,
     risks.router,
     duplicates.router,
 ):
