@@ -76,7 +76,8 @@ app.add_middleware(
     allow_origins=[o.strip() for o in _config.cors_origins.split(",") if o.strip()],
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-Id"],
-    expose_headers=["X-Request-Id"],
+    # Content-Disposition and the X-Export-* headers let the web app name a download and warn of a cut export.
+    expose_headers=["X-Request-Id", "Content-Disposition", "X-Export-Truncated", "X-Export-Rows"],
     allow_credentials=True,
     max_age=600,
 )

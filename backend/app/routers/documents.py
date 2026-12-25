@@ -1,6 +1,5 @@
 """Upload, processing, download, extraction review and export."""
 
-import csv
 import difflib
 import hashlib
 import io
@@ -29,14 +28,13 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, clause_compare, field_index, plans, vector_index
+from app import api_support, clause_compare, exporting, field_index, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
     audit,
     content_disposition,
     live_document,
-    neutralize_formula,
     sanitize_filename,
 )
 from app.core import settings
@@ -55,6 +53,7 @@ from app.models import (
     ExtractionSchemaVersion,
     JobStatus,
     ProcessingJob,
+    Project,
     Role,
     RunStatus,
     UsageRecord,
@@ -372,49 +371,33 @@ def _field_filters(
     return out
 
 
-@router.get("/api/v1/documents")
-def list_documents(
-    organization_id: str,
-    status: JobStatus | None = Query(
-        default=None, description="Only documents whose latest job is in this state, e.g. FAILED"
-    ),
-    project_id: uuid.UUID | None = Query(default=None),
-    category: str | None = Query(default=None, max_length=64),
-    tag: str | None = Query(default=None, max_length=64),
-    q: str | None = Query(default=None, max_length=200),
-    include_deleted: bool = Query(default=False),
-    rut: str | None = Query(default=None, max_length=20, description="A RUT in any spelling (12.345.678-5)"),
-    folio: str | None = Query(default=None, max_length=64, description="Folio or document number"),
-    field: str | None = Query(default=None, max_length=64, description="Extracted field name, e.g. total_amount"),
-    value: str | None = Query(default=None, max_length=200, description="Exact value of the field (or of any field)"),
-    amount_min: float | None = Query(default=None),
-    amount_max: float | None = Query(default=None),
-    date_from: date | None = Query(default=None),
-    date_to: date | None = Query(default=None),
-    user: User | ApiPrincipal = Depends(current_user),
-    db: Session = Depends(get_db),
-) -> list[dict[str, object]]:
-    """Documents the caller can see, newest first (at most 100).
+def _visible_document_rows(
+    db: Session,
+    org_id: uuid.UUID,
+    user: User | ApiPrincipal,
+    *,
+    status: JobStatus | None,
+    project_id: uuid.UUID | None,
+    category: str | None,
+    tag: str | None,
+    q: str | None,
+    include_deleted: bool,
+    field_filters: list[Any],
+    limit: int,
+) -> tuple[list[Any], bool]:
+    """``(document, latest job status, failure code)`` rows of ``list_documents``, newest first.
 
-    Filters combine with AND. ``q`` searches the file name, category and page text. The extracted-value
-    filters (``rut``, ``folio``, ``field``/``value``, ``amount_min``/``amount_max``,
-    ``date_from``/``date_to``) read the normalized values of each document's latest extraction
-    (``app.field_index``), with any reviewer correction applied. An amount or date filter applies to
-    ``field`` when given, otherwise to amount-like fields (total, monto, neto, IVA...) or to any date field.
+    Shared by the listing and its export (M16). Callers authorize first and build ``field_filters``
+    with ``_field_filters``. At most ``limit`` rows are read; the flag says whether that limit was reached
+    (the ``tag`` filter runs on those rows afterwards, as it always has).
     """
-    org_id = api_support.organization_id(organization_id)
-    if include_deleted:
-        membership(org_id, user, db, Role.admin, scope="documents:read")
-    else:
-        membership(org_id, user, db, scope="documents:read")
-    field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
-        return []
+        return [], False
     if project_id is not None:
         if project_id not in visible:
-            return []
+            return [], False
         visible = [project_id]
     # Latest job per document in one query (avoids N+1).
     latest = (
@@ -453,13 +436,58 @@ def list_documents(
             )
         )
         query = query.where(or_(Document.filename.ilike(term), Document.category.ilike(term), page_match))
-    rows = db.execute(query.order_by(Document.created_at.desc()).limit(100)).all()
+    rows = db.execute(query.order_by(Document.created_at.desc()).limit(limit)).all()
     clean_tag = tag.strip().lower() if tag and tag.strip() else None
+    kept = [
+        row for row in rows
+        if not clean_tag or clean_tag in [str(t).lower() for t in (row[0].tags or [])]
+    ]
+    return kept, len(rows) >= limit
+
+
+@router.get("/api/v1/documents")
+def list_documents(
+    organization_id: str,
+    status: JobStatus | None = Query(
+        default=None, description="Only documents whose latest job is in this state, e.g. FAILED"
+    ),
+    project_id: uuid.UUID | None = Query(default=None),
+    category: str | None = Query(default=None, max_length=64),
+    tag: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=200),
+    include_deleted: bool = Query(default=False),
+    rut: str | None = Query(default=None, max_length=20, description="A RUT in any spelling (12.345.678-5)"),
+    folio: str | None = Query(default=None, max_length=64, description="Folio or document number"),
+    field: str | None = Query(default=None, max_length=64, description="Extracted field name, e.g. total_amount"),
+    value: str | None = Query(default=None, max_length=200, description="Exact value of the field (or of any field)"),
+    amount_min: float | None = Query(default=None),
+    amount_max: float | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Documents the caller can see, newest first (at most 100).
+
+    Filters combine with AND. ``q`` searches the file name, category and page text. The extracted-value
+    filters (``rut``, ``folio``, ``field``/``value``, ``amount_min``/``amount_max``,
+    ``date_from``/``date_to``) read the normalized values of each document's latest extraction
+    (``app.field_index``), with any reviewer correction applied. An amount or date filter applies to
+    ``field`` when given, otherwise to amount-like fields (total, monto, neto, IVA...) or to any date field.
+    """
+    org_id = api_support.organization_id(organization_id)
+    if include_deleted:
+        membership(org_id, user, db, Role.admin, scope="documents:read")
+    else:
+        membership(org_id, user, db, scope="documents:read")
+    field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
+    rows, _ = _visible_document_rows(
+        db, org_id, user, status=status, project_id=project_id, category=category, tag=tag, q=q,
+        include_deleted=include_deleted, field_filters=field_filters, limit=100,
+    )
     out: list[dict[str, object]] = []
     for d, job_status, failure_code in rows:
         doc_tags = [str(t) for t in (d.tags or [])]
-        if clean_tag and clean_tag not in [t.lower() for t in doc_tags]:
-            continue
         out.append(
             {
                 "id": str(d.id),
@@ -478,6 +506,119 @@ def list_documents(
             }
         )
     return out
+
+
+MAX_EXPORT_ROWS = 5000
+_STATUS_LABELS = {
+    JobStatus.uploaded: "Subido",
+    JobStatus.queued: "En cola",
+    JobStatus.processing: "Procesando",
+    JobStatus.ocr_processing: "Procesando OCR",
+    JobStatus.extracting: "Extrayendo",
+    JobStatus.validating: "Validando",
+    JobStatus.completed: "Completado",
+    JobStatus.failed: "Con error",
+    JobStatus.cancelled: "Cancelado",
+}
+_DOCUMENT_EXPORT_COLUMNS = [
+    "ID", "Archivo", "Proyecto", "Categoría", "Etiquetas", "Estado", "Código de error",
+    "Páginas", "Tamaño (bytes)", "Tipo", "Creado (UTC)",
+]
+_DOCUMENT_EXPORT_WIDTHS = [1.7, 2.0, 1.2, 0.9, 1.1, 0.9, 1.1, 0.55, 0.75, 1.3, 1.2]
+
+
+# Declared before GET /api/v1/documents/{document_id}: routes match in order, and "export" is not a UUID.
+@router.get("/api/v1/documents/export")
+def export_documents(
+    organization_id: str,
+    request: Request,
+    format: str = Query(default="csv", pattern=exporting.FORMAT_PATTERN, description="csv, xlsx, docx or pdf"),
+    status: JobStatus | None = Query(default=None),
+    project_id: uuid.UUID | None = Query(default=None),
+    category: str | None = Query(default=None, max_length=64),
+    tag: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=200),
+    rut: str | None = Query(default=None, max_length=20),
+    folio: str | None = Query(default=None, max_length=64),
+    field: str | None = Query(default=None, max_length=64),
+    value: str | None = Query(default=None, max_length=200),
+    amount_min: float | None = Query(default=None),
+    amount_max: float | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """The documents of ``GET /api/v1/documents`` with the same filters, as a file (M16).
+
+    Same visibility as the listing (organization, the caller's projects, never deleted documents), the
+    ``exports:read`` scope, at most ``MAX_EXPORT_ROWS`` rows; a truncated export says so inside the file
+    and in ``X-Export-Truncated``.
+    """
+    enforce(request, "export", settings().rate_limit_api)
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="exports:read")
+    field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
+    rows, reached = _visible_document_rows(
+        db, org_id, user, status=status, project_id=project_id, category=category, tag=tag, q=q,
+        include_deleted=False, field_filters=field_filters, limit=MAX_EXPORT_ROWS + 1,
+    )
+    truncated = reached or len(rows) > MAX_EXPORT_ROWS
+    rows = rows[:MAX_EXPORT_ROWS]
+    project_names = dict(
+        db.execute(
+            select(Project.id, Project.name).where(
+                Project.organization_id == org_id, Project.id.in_({d.project_id for d, _, _ in rows})
+            )
+        ).all()
+    ) if rows else {}
+    table = [
+        [
+            str(d.id),
+            d.filename,
+            project_names.get(d.project_id, ""),
+            d.category,
+            ", ".join(str(t) for t in (d.tags or [])),
+            _STATUS_LABELS.get(job_status, job_status.value) if job_status else "",
+            failure_code,
+            d.page_count,
+            d.size_bytes,
+            d.mime_type,
+            d.created_at,
+        ]
+        for d, job_status, failure_code in rows
+    ]
+    notice = (
+        f"La exportación se cortó en {MAX_EXPORT_ROWS} documentos y puede haber más que coincidan; "
+        "acota los filtros para exportar el resto."
+        if truncated
+        else None
+    )
+    filters = {
+        "texto": q, "estado": status.value if status else None, "proyecto": str(project_id) if project_id else None,
+        "categoría": category, "etiqueta": tag, "RUT": rut, "folio": folio, "campo": field, "valor": value,
+        "monto desde": amount_min, "monto hasta": amount_max, "fecha desde": date_from, "fecha hasta": date_to,
+    }
+    active = [f"{name}: {val}" for name, val in filters.items() if val is not None and str(val).strip()]
+    now = datetime.now(UTC)
+    file = exporting.export_table(
+        table,
+        _DOCUMENT_EXPORT_COLUMNS,
+        format,
+        "Documentos",
+        notice,
+        filename=f"documentos-{now:%Y%m%d-%H%M}",
+        details=[
+            f"Generado el {now:%Y-%m-%d %H:%M} UTC · {len(table)} documento(s)",
+            "Filtros: " + ("; ".join(active) if active else "ninguno"),
+        ],
+        widths=_DOCUMENT_EXPORT_WIDTHS,
+    )
+    audit(db, "documents.export", "organization", str(org_id), user, org_id)
+    db.commit()
+    return exporting.export_response(
+        file, {"X-Export-Truncated": "true" if truncated else "false", "X-Export-Rows": str(len(table))}
+    )
 
 
 @router.post("/api/v1/documents/{document_id}/process", status_code=status.HTTP_202_ACCEPTED)
@@ -1369,83 +1510,111 @@ def review_queue(
     ]
 
 
+_FIELD_REVIEW_LABELS = {
+    "human_reviewed": "Revisado por una persona",
+    "needs_review": "Pendiente de revisión",
+    "automatic": "Automático, sin revisión pendiente",
+}
+_DOCUMENT_REVIEW_LABELS = {"approved": "Aprobada", "pending": "Pendiente", "not_required": "No requerida"}
+
+
+def _field_review_label(f: dict[str, Any]) -> str:
+    if f["manually_verified"]:
+        return _FIELD_REVIEW_LABELS["human_reviewed"]
+    return _FIELD_REVIEW_LABELS["needs_review" if f["needs_review"] else "automatic"]
+
+
 @router.get("/api/v1/documents/{document_id}/export")
 def export(
     document_id: uuid.UUID,
     organization_id: str,
-    format: str = Query(default="json", pattern="^(json|csv|xlsx)$"),
+    request: Request,
+    format: str = Query(default="json", pattern="^(json|csv|xlsx|docx|pdf)$"),
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Response:
+    """The latest extraction as JSON, CSV, XLSX (one row per field, every column) or DOCX/PDF (M16: field,
+    value, review state, page and the literal evidence snippet of each field)."""
+    if format in ("docx", "pdf"):  # the rendered formats cost more; json/csv/xlsx keep their old limits
+        enforce(request, "export", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="exports:read")
-    require_document(db, org_id, user, document_id)
+    document = require_document(db, org_id, user, document_id)
     data = _extraction_payload(db, org_id, document_id)
     fields: list[dict[str, Any]] = data["fields"]
     review_status = data["review"]["status"]
-    columns = [
-        "name",
-        "value",
-        "original_value",
-        "confidence",
-        "manually_verified",
-        "needs_review",
-        "correction_reason",
-        "review_status",
-        "trust",
-        "evidence_status",
-        "evidence_page",
-        "evidence_snippet",
-    ]
-
-    def cell(value: object) -> object:
-        return neutralize_formula(json.dumps(value) if isinstance(value, (dict, list)) else value)
-
-    def row(f: dict[str, Any]) -> list[object]:
-        return [
-            neutralize_formula(f["name"]),
-            cell(f["value"]),
-            cell(f["original_value"]),
-            f["confidence"],
-            f["manually_verified"],
-            f["needs_review"],
-            neutralize_formula(f["correction_reason"]),
-            review_status,
-            f["trust"],
-            f["evidence"]["status"],
-            f["evidence"]["page"],
-            neutralize_formula(f["evidence"]["snippet"]),  # document text: may start with = + - @
-        ]
+    audit(db, "document.export", "document", str(document.id), user, org_id)
+    db.commit()
+    stem = "extraccion-" + document.filename.rsplit(".", 1)[0]
 
     if format == "json":
-        return Response(
-            json.dumps(data, default=str),
-            media_type="application/json",
-            headers={"Content-Disposition": "attachment; filename=extraction.json"},
+        return exporting.export_response(
+            exporting.ExportFile(
+                json.dumps(data, default=str).encode("utf-8"),
+                "application/json",
+                exporting.export_filename(stem, "json"),
+            )
         )
-    if format == "csv":
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(columns)
-        writer.writerows(row(f) for f in fields)
-        return Response(
-            output.getvalue(),
-            media_type="text/csv",
-            headers={"Content-Disposition": "attachment; filename=extraction.csv"},
-        )
-    from openpyxl import Workbook
-
-    workbook = Workbook()
-    sheet = workbook.active
-    assert sheet is not None
-    sheet.title = "Extraction"
-    sheet.append(columns)
-    for f in fields:
-        sheet.append(row(f))
-    buffer = io.BytesIO()
-    workbook.save(buffer)
-    return Response(
-        buffer.getvalue(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=extraction.xlsx"},
+    if format in ("csv", "xlsx"):
+        columns = [
+            "name",
+            "value",
+            "original_value",
+            "confidence",
+            "manually_verified",
+            "needs_review",
+            "correction_reason",
+            "review_status",
+            "trust",
+            "evidence_status",
+            "evidence_page",
+            "evidence_snippet",
+        ]
+        # exporting cleans control characters, then neutralizes formulas (document text may start
+        # with = + - @) and writes dicts and lists as JSON text.
+        rows: list[list[object]] = [
+            [
+                f["name"],
+                f["value"],
+                f["original_value"],
+                f["confidence"],
+                f["manually_verified"],
+                f["needs_review"],
+                f["correction_reason"],
+                review_status,
+                f["trust"],
+                f["evidence"]["status"],
+                f["evidence"]["page"],
+                f["evidence"]["snippet"],
+            ]
+            for f in fields
+        ]
+        return exporting.export_response(exporting.export_table(rows, columns, format, "Extraction", filename=stem))
+    rows = [
+        [
+            f["name"],
+            f["value"],
+            _field_review_label(f),
+            f["evidence"]["page"] if f["evidence"]["page"] is not None else "—",
+            f["evidence"]["snippet"] or "Sin fragmento localizado en el documento",
+            f["evidence"]["status"],
+        ]
+        for f in fields
+    ]
+    file = exporting.export_table(
+        rows,
+        ["Campo", "Valor", "Revisión", "Página", "Fragmento de evidencia", "Estado de evidencia"],
+        format,
+        "Extracción de datos",
+        filename=stem,
+        details=[
+            f"Documento: {document.filename}",
+            "Estado de revisión del documento: " + _DOCUMENT_REVIEW_LABELS.get(review_status, review_status),
+            (
+                "Cada valor lleva la página y el fragmento literal del documento que lo respalda; un valor "
+                "sin fragmento no tiene evidencia localizada y debe revisarse."
+            ),
+        ],
+        widths=[1.3, 1.8, 1.4, 0.5, 4.0, 1.0],
     )
+    return exporting.export_response(file)
