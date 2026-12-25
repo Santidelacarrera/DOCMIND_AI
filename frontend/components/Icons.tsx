@@ -73,6 +73,19 @@ export function IconCompare(props: IconProps) {
   );
 }
 
+export function IconTimeline(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="4" width="18" height="17" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <path d="M8 14h3" />
+      <path d="M13 17h3" />
+    </BaseIcon>
+  );
+}
+
 export function IconFolder(props: IconProps) {
   return (
     <BaseIcon {...props}>
