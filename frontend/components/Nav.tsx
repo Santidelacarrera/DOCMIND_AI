@@ -76,6 +76,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/review", key: "review", label: "Revisión humana", icon: IconReview },
     { href: "/intelligence", key: "intelligence", label: "Comparación", icon: IconCompare },
     { href: "/alerts", key: "alerts", label: "Alertas", icon: IconBell },
+    { href: "/approvals", key: "approvals", label: "Aprobaciones", icon: IconReview },
   ];
 
   const orgLinks = [

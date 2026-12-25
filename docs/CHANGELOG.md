@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Flujos de aprobación (M13)
+- Flujos de aprobación multietapa por organización (solo administradores los crean, cambian o borran; queda en auditoría): de 1 a 6 etapas, cada una decidida por un rol mínimo (miembro o administrador) o por personas nombradas, con 1 a 5 aprobaciones requeridas. Cada flujo aplica a una categoría de documento o a todas, en un proyecto o en toda la organización. Máximo 50 flujos.
+- Solicitudes de aprobación sobre un documento (`/api/v1/approvals/requests`): se elige el flujo más específico, la solicitud copia sus etapas (editar el flujo no cambia una solicitud en curso) y queda ligada a la última extracción. Una persona decide una etapa una sola vez, con separación de funciones quien abre la solicitud no la aprueba, un rechazo la cierra y la última aprobación la deja aprobada y aprueba la extracción con la misma función de la aprobación de un paso (no se puede mientras haya campos marcados sin verificar).
+- Concurrencia: la etapa avanza con un UPDATE condicionado a la etapa y al estado (y la fila se bloquea con SELECT ... FOR UPDATE en PostgreSQL), y cada decisión indica la etapa que la persona vio; dos aprobaciones simultáneas no saltan etapas.
+- Página `/approvals`: bandeja «Esperan mi decisión», historial con filtro por estado, detalle con etapas, decisiones y comentarios, aprobar o rechazar con comentario, cancelar (quien la abrió o un administrador) y editor de flujos para administradores.
+- Migración `0023_approval_workflows`: tablas nuevas `approval_workflows`, `approval_requests` y `approval_decisions`, cada una con su `organization_id` y política RLS de tenant. Solo agrega. Al purgar un documento se borran sus solicitudes y decisiones.
+
 ### Alertas automáticas (M12)
 - Reglas de alerta por organización (solo administradores las crean, cambian o borran; queda en auditoría): monto de un campo sobre o bajo un umbral en pesos (`field_threshold`), fecha que vence dentro de N días (`date_due`), extracción con campos bajo el umbral de confianza (`low_confidence`), documento nuevo de una categoría (`new_document_category`) y procesamiento fallido (`failed_processing`). Máximo 50 reglas por organización; los parámetros se validan (422) y se pueden limitar a un proyecto.
 - Las reglas se evalúan al guardar cada extracción y al fallar un job, en una transacción aparte que nunca afecta al job, y los vencimientos además cada hora (tarea de beat `evaluate-due-alerts`) o con `POST /api/v1/alerts/run-due`. Máximo 1000 notificaciones por corrida. Cada aviso lleva su evidencia (documento, campo, página, valor) y se avisa una sola vez por persona (`dedupe_key` = regla + documento + motivo).
