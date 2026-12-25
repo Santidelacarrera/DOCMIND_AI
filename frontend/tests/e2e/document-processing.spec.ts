@@ -54,7 +54,8 @@ test("upload, extraction edit, and XLSX export use the real processing pipeline"
   await expect(page.getByLabel("Valor de customer_name")).toHaveValue("Pedro González", { timeout: 20_000 });
 
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: "XLSX" }).click();
+  await page.getByLabel("Exportar extracción").selectOption("xlsx");
+  await page.getByRole("button", { name: "Exportar", exact: true }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.xlsx$/);
   expect((await download.createReadStream())?.readable).toBeTruthy();

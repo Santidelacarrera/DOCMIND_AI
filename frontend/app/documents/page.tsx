@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { DragEvent, FormEvent, useCallback, useEffect, useState } from "react";
+import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/AppShell";
+import ExportButton from "../../components/ExportButton";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
@@ -13,6 +14,7 @@ import {
   translateStatus,
 } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import { documentFilterParams, documentsExportPath, LIST_EXPORT_FORMATS, type DocumentFilters } from "../../lib/exporting";
 
 type Project = { id: string; name: string; description: string | null };
 
@@ -102,20 +104,38 @@ export default function DocumentsPage() {
     });
   }, []);
 
+  // The filters on screen, shared by the list and its export (the export never includes the trash).
+  const activeFilters = useMemo<DocumentFilters>(
+    () => ({
+      q: filterText,
+      status: filterStatus,
+      category: filterCategory,
+      projectId: filterProject,
+      rut: filterRut,
+      folio: filterFolio,
+      amountMin: filterAmountMin,
+      amountMax: filterAmountMax,
+      dateFrom: filterDateFrom,
+      dateTo: filterDateTo,
+    }),
+    [
+      filterText,
+      filterStatus,
+      filterCategory,
+      filterProject,
+      filterRut,
+      filterFolio,
+      filterAmountMin,
+      filterAmountMax,
+      filterDateFrom,
+      filterDateTo,
+    ],
+  );
+
   const loadData = useCallback(async () => {
     if (!orgId) return;
-    const params = new URLSearchParams({ organization_id: orgId });
-    if (filterText.trim()) params.set("q", filterText.trim());
-    if (filterStatus) params.set("status", filterStatus);
-    if (filterCategory) params.set("category", filterCategory);
-    if (filterProject) params.set("project_id", filterProject);
+    const params = documentFilterParams(orgId, activeFilters);
     if (includeDeleted) params.set("include_deleted", "true");
-    if (filterRut.trim()) params.set("rut", filterRut.trim());
-    if (filterFolio.trim()) params.set("folio", filterFolio.trim());
-    if (filterAmountMin.trim()) params.set("amount_min", filterAmountMin.trim());
-    if (filterAmountMax.trim()) params.set("amount_max", filterAmountMax.trim());
-    if (filterDateFrom) params.set("date_from", filterDateFrom);
-    if (filterDateTo) params.set("date_to", filterDateTo);
 
     const [projRes, docsRes, schemaRes] = await Promise.all([
       api(`/api/v1/projects?organization_id=${orgId}`),
@@ -152,20 +172,7 @@ export default function DocumentsPage() {
       );
       setSchemas(withVersions);
     }
-  }, [
-    orgId,
-    filterText,
-    filterStatus,
-    filterCategory,
-    filterProject,
-    includeDeleted,
-    filterRut,
-    filterFolio,
-    filterAmountMin,
-    filterAmountMax,
-    filterDateFrom,
-    filterDateTo,
-  ]);
+  }, [orgId, activeFilters, includeDeleted]);
 
   useEffect(() => {
     void Promise.resolve().then(loadData);
@@ -586,6 +593,14 @@ export default function DocumentsPage() {
                 />
                 <span>Ver papelera (eliminados)</span>
               </label>
+            )}
+            {orgId && (
+              <ExportButton
+                label="Exportar con estos filtros"
+                formats={LIST_EXPORT_FORMATS}
+                pathFor={(format) => documentsExportPath(orgId, activeFilters, format)}
+                fallbackName={(format) => `documentos.${format}`}
+              />
             )}
           </div>
 
