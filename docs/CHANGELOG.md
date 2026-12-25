@@ -2,6 +2,16 @@
 
 ## [Sin publicar]
 
+### Historial de correcciones (DocuMind 2.0, etapa A)
+- Cada corrección o confirmación de un campo queda en su historial: valor anterior, valor nuevo, motivo, quién y cuándo. Antes solo se guardaba la última. `GET /api/v1/extraction-fields/{id}/history` lo devuelve y la extracción trae `correction_count` por campo; la página del documento lo muestra con el botón «Historial».
+- Migración `0019_extraction_field_corrections`: tabla nueva con política RLS de tenant. El relleno convierte la última corrección ya guardada de cada campo en su primer paso de historial. Solo agrega.
+
+### Búsqueda por datos extraídos (DocuMind 2.0, etapa A)
+- `GET /api/v1/documents` filtra por RUT, folio, campo y valor, rango de montos y rango de fechas sobre los valores de la última extracción de cada documento, con las correcciones de revisión aplicadas. Los filtros se aplican en SQL antes del límite de 100. Ver `docs/API.md`.
+- Migración `0018_document_field_index`: tabla nueva con política RLS de tenant y relleno de los documentos ya extraídos. Solo agrega; no cambia filas existentes.
+- Al borrar un documento se borran también sus valores buscables (son datos derivados, como el texto de las páginas); al restaurarlo vuelven desde su extracción.
+- La página Documentos tiene los filtros de RUT, folio, montos y fechas.
+
 ### Cambios visibles en la API de extracción
 - `fields[].trust` tiene un valor nuevo, `automatic_evidenced_ocr` (#154): el valor se encontró en texto leído por OCR, sin incidencias abiertas. Antes salía como `automatic_evidenced`. Un cliente que solo acepte `automatic_evidenced` sin revisión ahora deja fuera también estos valores; uno con una lista cerrada de valores de `trust` tiene que agregarlo. Los webhooks no llevan `trust` (solo `document_id`); la exportación CSV sí, con el valor tal cual.
 - `fields[].evidence.source` (`embedded_text`, `ocr` o `docx`) indica de dónde salió el texto citado (#143). Los PDF mixtos procesados antes de #143 muestran `ocr` en todas sus páginas, y por eso `automatic_evidenced_ocr`, hasta que se reprocesan (ver `docs/API.md`).
@@ -47,6 +57,7 @@
 - El inicio de sesión con SSO comprueba que el documento de descubrimiento del proveedor OIDC nombre el mismo `issuer` que `OIDC_ISSUER_URL` (con o sin barra final), y en producción que sus direcciones de autorización, token y userinfo sean https. Si no, responde 503 `SSO_OIDC_ISSUER_MISMATCH` o `SSO_OIDC_UNSAFE_ENDPOINT`, sin mandar el código ni el secreto del cliente.
 - Desde la mejora 91, la regla de https para `OIDC_ISSUER_URL` y para las direcciones del proveedor rige en todos los entornos, no solo en producción: un staging con un proveedor real también manda el secreto del cliente. Fuera de producción solo se acepta http hacia la misma máquina (`localhost`, `127.0.0.1`, `::1`), para un proveedor de prueba local.
 - `python scripts/audit_saved_schemas.py` (solo lectura) lista las versiones de esquema guardadas que hoy se rechazarían al guardarlas (tipo desconocido, `pattern` que no compila, `$ref` fuera del esquema, bucle, demasiada expansión), con organización, esquema, versión, si es la última y si el esquema está activo, y el motivo, sin imprimir el esquema. Sirve para corregirlas con una versión nueva antes de que lleguen documentos, que si no van a revisión con `SCHEMA_DEFINITION_INVALID`. Sale con 1 si encuentra alguna.
+- El corpus de evaluación suma un PDF mixto (`mixed_invoice_badscan`): la primera página es digital y la de totales está escaneada a baja resolución (mejora 22). La puerta de calidad comprueba que solo esa página pase por OCR, que los datos de la página digital salgan bien y que el documento vaya a revisión.
 
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
