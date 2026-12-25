@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Riesgos contractuales: plazo de preaviso y «Diario Oficial» (notas de QA)
+- El plazo de preaviso y el `notice_days` de la renovación automática se toman de la duración escrita junto a la palabra de aviso o preaviso, no de la mayor de la cláusula: «vigencia de dos años… con aviso previo de 30 días» es un preaviso de 30 días (baja), no de 730 (alta), y una renovación anual con aviso de 60 días informa 60, no 365.
+- «Diario Oficial» ya no se lee como multa diaria.
+
 ### Riesgos contractuales (M21)
 - Nuevo `GET /api/v1/documents/{id}/contract-risks?organization_id=...`: detector determinista de riesgos contractuales sobre el texto procesado del documento, con reglas en español que funcionan con o sin tildes. Categorías: multas y penalidades, renovación automática o tácita, garantías y boletas de garantía, término anticipado, exclusividad, modificación unilateral, plazos de preaviso, limitación o exclusión de responsabilidad, jurisdicción y arbitraje, cesión, confidencialidad con plazo y contradicciones internas (reutiliza el detector de `app.rag.conflicts`).
 - Cada hallazgo trae categoría, severidad (alta, media o baja, con el criterio escrito en `app/contract_risk.py`; por ejemplo, renovación automática sin plazo de aviso es alta), la cláusula literal, la página, su posición en el texto de la página, una explicación corta y una recomendación orientativa. Sin cita literal no hay hallazgo. La respuesta siempre incluye el aviso «Análisis orientativo; no reemplaza revisión legal».

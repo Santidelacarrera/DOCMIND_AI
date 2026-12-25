@@ -39,7 +39,9 @@ exclusividad               alta: exclusivity or non-compete with no time limit (
                            media: limited in time.
 modificacion_unilateral    alta: one party may change terms with no notice. media: with notice.
 preaviso                   alta: notice of 180 days or more. media: 60 to 179 days.
-                           baja: under 60 days (recorded so the date is not missed).
+                           baja: under 60 days (recorded so the date is not missed). The term
+                           is the duration written next to the notice word, not the longest
+                           one in the clause (renewal ``notice_days`` uses the same rule).
 limitacion_responsabilidad alta: total exclusion of liability. media: liability capped.
 jurisdiccion_arbitraje     alta: waiver of appeals. media: arbitration. baja: ordinary courts.
 cesion                     media: one party may assign freely (no consent). baja: assignment
@@ -55,6 +57,7 @@ This is orientative help, never legal advice: every response carries ``DISCLAIME
 
 from __future__ import annotations
 
+import bisect
 import csv
 import io
 import json
@@ -209,15 +212,49 @@ _DURATION = re.compile(
 _PERCENT = re.compile(r"(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*ciento)")
 
 
-def durations_days(folded: str) -> list[int]:
-    """Every duration written in ``folded`` ("treinta (30) días", "2 años"), in days."""
-    out: list[int] = []
+def _duration_spans(folded: str) -> list[tuple[int, int, int]]:
+    """Every duration written in ``folded`` as ``(start, end, days)``, in text order."""
+    out: list[tuple[int, int, int]] = []
     for m in _DURATION.finditer(folded):
         amount = int(m.group(1)) if m.group(1) else _NUMBER_WORDS[m.group(2)]
         unit = m.group(3)
         key = "mes" if unit.startswith("mes") else unit.rstrip("s")
-        out.append(amount * _UNIT_DAYS[key])
+        out.append((m.start(), m.end(), amount * _UNIT_DAYS[key]))
     return out
+
+
+def durations_days(folded: str) -> list[int]:
+    """Every duration written in ``folded`` ("treinta (30) días", "2 años"), in days."""
+    return [days for _, _, days in _duration_spans(folded)]
+
+
+def nearest_duration_days(folded: str, anchor: re.Pattern[str]) -> int | None:
+    """The duration written closest to a word of ``anchor`` ("aviso", "renovación"...), in days.
+
+    A clause often states several terms ("vigencia de dos años ... con aviso previo de 30 días"):
+    the one that belongs to the notice is the one next to the notice word, not the longest. Distance
+    is the gap in characters between the two spans; on a tie the duration written after the word
+    wins ("aviso de 30 días"), then the earlier one. ``None`` when the clause has no duration or no
+    anchor word. Linear-logarithmic in the clause length (a bisect per duration)."""
+    spans = _duration_spans(folded)
+    anchors = [(m.start(), m.end()) for m in anchor.finditer(folded)]
+    if not spans or not anchors:
+        return None
+    starts = [a for a, _ in anchors]
+    best: tuple[int, int, int] | None = None
+    best_days = 0
+    for d_start, d_end, days in spans:
+        k = bisect.bisect_right(starts, d_start)
+        for a_start, a_end in anchors[max(k - 1, 0):k + 1]:
+            if d_start >= a_end:
+                key = (d_start - a_end, 0, d_start)  # after the word
+            elif d_end <= a_start:
+                key = (a_start - d_end, 1, d_start)  # before the word
+            else:
+                key = (0, 0, d_start)  # the spans touch
+            if best is None or key < best:
+                best, best_days = key, days
+    return best_days
 
 
 def _percentages(folded: str) -> list[float]:
@@ -254,7 +291,8 @@ class Rule:
 _NOTICE = _rx(r"\b(aviso|preaviso|anticipacion|antelacion|notifica\w*|comunica\w*|desahucio)\b")
 _NO_CAP = _rx(r"\bsin\s+(tope|limite|maximo)\b")
 _CAP = _rx(r"\b(tope|maximo|limite|no\s+podra\s+exceder|no\s+excedera|no\s+superara|hasta\s+un)\b")
-_DAILY = _rx(r"\b(por\s+cada\s+dia|diari[oa]s?|por\s+dia\s+de\s+atraso|por\s+dia)\b")
+# "diario/diaria" is a daily rate, but "Diario Oficial" is the official gazette, not a unit of time.
+_DAILY = _rx(r"\b(por\s+cada\s+dia|diari[oa]s?(?!\s+oficial(?:es)?\b)|por\s+dia\s+de\s+atraso|por\s+dia)\b")
 
 
 def _assess_penalty(folded: str) -> Assessment:
@@ -271,10 +309,12 @@ def _assess_penalty(folded: str) -> Assessment:
 
 
 def _assess_renewal(folded: str) -> Assessment:
-    days = durations_days(folded)
     if not _has(_NOTICE, folded):
         return "alta", "Renovación automática sin plazo de aviso para evitarla", {}
-    details: dict[str, Any] = {"notice_days": max(days)} if days else {}
+    # The renewal period ("por períodos de un año") is not the notice term: take the duration next
+    # to the notice word, not the longest one in the clause.
+    notice = nearest_duration_days(folded, _NOTICE)
+    details: dict[str, Any] = {"notice_days": notice} if notice is not None else {}
     return "media", "Renovación automática con aviso para evitarla", details
 
 
@@ -326,16 +366,17 @@ def _assess_unilateral(folded: str) -> Assessment:
 
 
 def _assess_notice(folded: str) -> Assessment | None:
-    days = durations_days(folded)
-    if not days:
+    # The notice term is the duration next to the notice word: "vigencia de dos años ... con aviso
+    # previo de 30 días" is a 30-day notice, not a 730-day one.
+    notice = nearest_duration_days(folded, _NOTICE)
+    if notice is None:
         return None  # a notice with no stated term is not a notice period
-    longest = max(days)
-    details = {"notice_days": longest}
-    if longest >= 180:
-        return "alta", f"Preaviso de {longest} días o más", details
-    if longest >= 60:
-        return "media", f"Preaviso extenso ({longest} días)", details
-    return "baja", f"Plazo de preaviso de {longest} días", details
+    details = {"notice_days": notice}
+    if notice >= 180:
+        return "alta", f"Preaviso de {notice} días o más", details
+    if notice >= 60:
+        return "media", f"Preaviso extenso ({notice} días)", details
+    return "baja", f"Plazo de preaviso de {notice} días", details
 
 
 _TOTAL_EXCLUSION = _rx(
