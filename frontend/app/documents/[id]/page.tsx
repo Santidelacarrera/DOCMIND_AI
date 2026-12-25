@@ -39,9 +39,26 @@ type FieldItem = {
   needs_review: boolean;
   correction_reason: string | null;
   corrected_at: string | null;
+  correction_count?: number;
   trust: string;
   evidence: { status: string; document_id: string; page: number | null; snippet: string | null };
 };
+
+type FieldHistory = {
+  corrections: Array<{
+    previous_value: unknown;
+    new_value: unknown;
+    changed: boolean;
+    reason: string;
+    corrected_by: string | null;
+    corrected_at: string;
+  }>;
+};
+
+function shownValue(value: unknown): string {
+  if (value === null || value === undefined) return "(vacío)";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
 
 type ExtractionPayload = {
   run_id: string;
@@ -113,6 +130,23 @@ function DocumentViewerInner() {
   const [rightTab, setRightTab] = useState<"fields" | "entities" | "summary" | "versions" | "metadata">("fields");
 
   const [edits, setEdits] = useState<Record<string, string>>({});
+  // Correction history per field, loaded on demand (GET /extraction-fields/{id}/history).
+  const [histories, setHistories] = useState<Record<string, FieldHistory | "loading" | "error">>({});
+
+  async function toggleHistory(fieldId: string) {
+    if (histories[fieldId] && histories[fieldId] !== "error") {
+      setHistories((prev) => {
+        const next = { ...prev };
+        delete next[fieldId];
+        return next;
+      });
+      return;
+    }
+    setHistories((prev) => ({ ...prev, [fieldId]: "loading" }));
+    const res = await api(`/api/v1/extraction-fields/${fieldId}/history?organization_id=${orgId}`);
+    const body = res.ok ? ((await res.json()) as FieldHistory) : null;
+    setHistories((prev) => ({ ...prev, [fieldId]: body ?? "error" }));
+  }
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [metaCategory, setMetaCategory] = useState("");
   const [metaTags, setMetaTags] = useState("");
@@ -604,6 +638,16 @@ function DocumentViewerInner() {
                           ? ` · Original: ${String(field.original_value)}`
                           : ""}
                       </span>
+                      {(field.correction_count ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          aria-expanded={Boolean(histories[field.id]) && histories[field.id] !== "error"}
+                          onClick={() => void toggleHistory(field.id)}
+                        >
+                          Historial ({field.correction_count})
+                        </button>
+                      )}
                       {(field.evidence.page || field.evidence.snippet) && (
                         <button
                           type="button"
@@ -614,6 +658,27 @@ function DocumentViewerInner() {
                         </button>
                       )}
                     </div>
+                    {histories[field.id] === "loading" && (
+                      <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>Cargando historial…</span>
+                    )}
+                    {histories[field.id] === "error" && (
+                      <span role="alert" style={{ fontSize: 12, color: "var(--warn)" }}>
+                        No se pudo cargar el historial.
+                      </span>
+                    )}
+                    {typeof histories[field.id] === "object" && (
+                      <ol aria-label={`Historial de ${field.name}`} style={{ fontSize: 12, margin: 0, paddingLeft: 18 }}>
+                        {(histories[field.id] as FieldHistory).corrections.map((c, i) => (
+                          <li key={i}>
+                            {formatDateTimeCL(c.corrected_at)} · {c.corrected_by ?? "clave de API"}:{" "}
+                            {c.changed
+                              ? `${shownValue(c.previous_value)} → ${shownValue(c.new_value)}`
+                              : `confirmó ${shownValue(c.new_value)}`}{" "}
+                            ({c.reason})
+                          </li>
+                        ))}
+                      </ol>
+                    )}
 
                     <div className="toolbar">
                       <input

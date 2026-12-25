@@ -1,12 +1,13 @@
 import enum
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -715,3 +716,54 @@ class AiUsageEvent(Base):
     audio_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     estimated_cost_microusd: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class DocumentFieldIndex(Base):
+    """Normalized, searchable copy of the fields of a document's latest completed extraction.
+
+    One row per field. ``app.field_index`` writes it when an extraction is saved and when a person
+    corrects a field, and drops it when the document is deleted. ``GET /api/v1/documents`` filters on
+    it (RUT, folio, field value, amount and date ranges) in SQL, so a filter never runs after a LIMIT.
+    """
+
+    __tablename__ = "document_field_index"
+    __table_args__ = (
+        Index("ix_document_field_index_org_name_text", "organization_id", "field_name", "value_text"),
+        Index("ix_document_field_index_org_rut", "organization_id", "rut"),
+        Index("ix_document_field_index_org_number", "organization_id", "value_number"),
+        Index("ix_document_field_index_org_date", "organization_id", "value_date"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # Derived rows: they go with the document, run or field they were built from.
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    extraction_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extraction_runs.id", ondelete="CASCADE"), index=True
+    )
+    field_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extraction_fields.id", ondelete="CASCADE"), unique=True)
+    field_name: Mapped[str] = mapped_column(String(256))
+    value_text: Mapped[str | None] = mapped_column(String(256))
+    value_number: Mapped[float | None]
+    value_date: Mapped[date | None] = mapped_column(Date)
+    rut: Mapped[str | None] = mapped_column(String(12))
+
+
+class ExtractionFieldCorrection(Base):
+    """Every change a person made to an extracted field, oldest first (DocuMind 2.0, etapa A).
+
+    ``ExtractionField`` keeps the model's ``original_value`` and the current ``value``; this table keeps
+    each step in between: what the value was, what it became, why, who and when. Rows are only added,
+    never edited, and go away only when the document is purged."""
+
+    __tablename__ = "extraction_field_corrections"
+    __table_args__ = (Index("ix_extraction_field_corrections_field_created", "field_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # The history goes with its field (a field is only deleted when its document is purged).
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    field_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extraction_fields.id", ondelete="CASCADE"))
+    previous_value: Mapped[Any] = mapped_column(JSON)
+    new_value: Mapped[Any] = mapped_column(JSON)
+    reason: Mapped[str] = mapped_column(String(200))
+    corrected_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
