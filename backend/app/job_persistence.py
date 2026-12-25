@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 
-from app import field_index, intelligence
+from app import duplicates, field_index, intelligence
 from app.core import settings
 from app.db import SessionLocal
 from app.extraction_merge import _Computed
@@ -89,6 +89,7 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
             document.category = auto_category
         existing_tags = list(document.tags or [])
         document.tags = sorted(set(existing_tags) | set(auto_tags))[:16]
+        document.text_simhash = duplicates.simhash(computed.pages_text)
         db.execute(delete(DocumentPage).where(DocumentPage.document_id == document.id))
         for number, page_text in enumerate(computed.pages_text, start=1):
             db.add(
