@@ -148,7 +148,7 @@ def test_digital_documents_regenerate_byte_for_byte(tmp_path: Path) -> None:
 
     corpus.build(tmp_path, only_digital=True)
     for spec in corpus.SPECS:
-        if spec.render == "scanned":
+        if spec.render in corpus.RASTER_RENDERS:
             continue
         generated = (tmp_path / "pdfs" / f"{spec.id}.pdf").read_bytes()
         if spec.recipe == "encrypted":
@@ -260,3 +260,14 @@ def test_lowres_scan_is_caught_by_ocr_confidence_not_left_to_chance(report) -> N
     assert by_id["scan_invoice_clean"]["requires_review"] is False
     cer = {d["id"]: d["cer"] for d in report["text_quality"]["documents"]}
     assert cer["scan_invoice_clean"] < 0.02 < cer["scan_invoice_lowres"]
+
+
+@needs_ocr_stack
+def test_mixed_pdf_keeps_digital_fields_and_sends_the_bad_scan_page_to_review(report) -> None:
+    by_id = {d["id"]: d for d in report["extraction"]["documents"]}
+    mixed = by_id["mixed_invoice_badscan"]
+    assert mixed["ocr_used"] is True  # page 2 had no text layer
+    # Page 1 is digital: its fields come from the text layer, never from OCR, so they must be right.
+    assert not set(mixed["wrong_fields"]) & {"invoice_number", "invoice_date", "vendor_name", "customer_name", "currency"}
+    # Page 2 is a low-resolution scan: its amounts must not be accepted without a human look.
+    assert mixed["requires_review"] is True
