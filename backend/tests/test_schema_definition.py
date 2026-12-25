@@ -251,7 +251,8 @@ def test_the_schema_expansion_is_walked_once_per_check(monkeypatch) -> None:
     assert len(calls) == 1
 
 
-RISKY = [r"^(a+)+$", r"^(\w*\s?)*$", r"^((ab)*)*$", r"^(?:\s*\w+)*$", "x" * 1001]
+RISKY = [r"^(a+)+$", r"^(\w*\s?)*$", r"^((ab)*)*$", r"^(?:\s*\w+)*$", "x" * 1001,
+         r"^(?>(a+)+b)$", r"^((a+)+b)++$"]  # an atomic or possessive wrapper doesn't hide the nesting
 SAFE = [r"^[A-Z]{2}-\d+$", r"^\d{1,3}(\.\d{3})*,\d{2}$", r"^(\d+-)?\d+$", r"^(a++)+$", r"^(?>a+)+$"]
 
 
@@ -279,3 +280,87 @@ def test_ordinary_and_possessive_patterns_are_kept(pattern) -> None:
     from app.validation import definition_problem
 
     assert definition_problem({"type": "object", "properties": {"a": {"type": "string", "pattern": pattern}}}) is None
+
+
+def test_a_slow_pattern_that_passes_the_save_check_is_stopped_by_the_time_limit(monkeypatch) -> None:
+    """Mejora 108: overlapping alternatives such as (a|aa)+ pass the save check and can backtrack for
+    seconds on a value the model wrote. Validation stops at MAX_VALIDATION_SECONDS and reports it instead."""
+    import signal
+    import time
+
+    from app import validation
+    from app.validation import NOT_REPAIRABLE, definition_problem
+
+    monkeypatch.setattr(validation, "MAX_VALIDATION_SECONDS", 0.2)
+    schema = {"type": "object", "properties": {"a": {"type": "string", "pattern": "^(a|aa)+$"}}}
+    assert definition_problem(schema) is None  # a known limit of the save check
+    started = time.monotonic()
+    assert _schema_issues(schema, {"a": "a" * 60 + "!"}) == [
+        {"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
+    assert time.monotonic() - started < 1.5
+    assert "FIELDS_VALIDATION_TIMEOUT" in NOT_REPAIRABLE  # asking the model again cannot make it faster
+    # Not an Exception, so an "except Exception" inside the validator cannot swallow the stop.
+    assert not issubclass(validation._ValidationTimeout, Exception)
+    # The timer and the handler are left as they were, and an ordinary value still validates.
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    assert signal.getsignal(signal.SIGALRM) is signal.SIG_DFL
+    assert _schema_issues(schema, {"a": "aaaa"}) == []
+    assert _schema_issues(schema, {"a": "aab"})[0]["field"] == "a"
+
+
+def test_the_time_limit_stays_out_of_the_way_of_another_timer_and_of_threads(monkeypatch) -> None:
+    import signal
+    import threading
+
+    from app import validation
+
+    with validation._time_limit(5):  # sets the timer in the main thread
+        assert signal.getitimer(signal.ITIMER_REAL)[0] > 0
+        with validation._time_limit(5):  # nested: a timer is already running, so this one leaves it alone
+            pass
+        assert signal.getitimer(signal.ITIMER_REAL)[0] > 0
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+
+    seen: list[tuple[float, float]] = []
+
+    def in_thread() -> None:
+        with validation._time_limit(5):
+            seen.append(signal.getitimer(signal.ITIMER_REAL))
+
+    worker = threading.Thread(target=in_thread)
+    worker.start()
+    worker.join()
+    assert seen == [(0.0, 0.0)]  # no timer outside the main thread: the task's time limit is the backstop
+
+
+def _validate_slow_pattern_in_pool_child() -> tuple[bool, list[dict[str, object]], bool]:
+    """Runs inside a billiard pool child, as a Celery prefork task does."""
+    import signal
+
+    import billiard.common
+
+    from app import validation
+
+    validation.MAX_VALIDATION_SECONDS = 0.2
+    borrowed = signal.getsignal(signal.SIGALRM) is billiard.common._shutdown_cleanup
+    schema = {"type": "object", "properties": {"a": {"type": "string", "pattern": "^(a|aa)+$"}}}
+    issues = _schema_issues(schema, {"a": "a" * 60 + "!"})
+    restored = signal.getsignal(signal.SIGALRM) is billiard.common._shutdown_cleanup
+    return borrowed, issues, restored
+
+
+def test_the_time_limit_works_in_a_prefork_pool_child() -> None:
+    """Security on #236: billiard (the pool behind Celery's prefork worker) gives every child its own SIGALRM
+    handler, so a limit that only accepted the default handler never armed in the real worker. This runs the
+    validation in a real billiard pool child and expects the stop, with billiard's handler put back."""
+    import billiard.pool
+
+    pool = billiard.pool.Pool(processes=1)
+    try:
+        borrowed, issues, restored = pool.apply_async(_validate_slow_pattern_in_pool_child).get(timeout=60)
+    finally:
+        pool.terminate()
+        pool.join()
+    assert borrowed, "the pool child no longer has billiard's SIGALRM handler: revisit _replaceable_alarm_handler"
+    assert issues == [{"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
+    assert restored

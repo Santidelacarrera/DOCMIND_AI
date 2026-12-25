@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.evaluation.pdfgen import digital_pdf, scanned_pdf
+from app.evaluation.pdfgen import digital_pdf, mixed_pdf, scanned_pdf
 
 CORPUS_DIR = Path(__file__).resolve().parents[2] / "eval_corpus"
 
@@ -91,6 +91,10 @@ DIGITAL, SCANNED, MULTIPAGE, MALFORMED, ADVERSARIAL = (
 )
 
 
+# Renders that rasterise text: committed as generated, not rebuilt byte for byte by the tests.
+RASTER_RENDERS = frozenset({"scanned", "mixed"})
+
+
 @dataclass
 class Spec:
     id: str
@@ -98,9 +102,11 @@ class Spec:
     doc_type: str
     pages: list[list[str]] = field(default_factory=list)
     truth: dict[str, Any] = field(default_factory=dict)
-    # How the file is built: "digital", "scanned" (+ degradation options) or a raw-bytes recipe.
+    # How the file is built: "digital", "scanned" (+ degradation options), "mixed" (digital pages
+    # except ``scanned_pages``, rendered as scans with the ``scan`` options) or a raw-bytes recipe.
     render: str = "digital"
     scan: dict[str, Any] = field(default_factory=dict)
+    scanned_pages: list[int] = field(default_factory=list)
     # For malformed files: a recipe name and the rejection codes that are acceptable.
     recipe: str | None = None
     expect_reject: list[str] = field(default_factory=list)
@@ -555,6 +561,32 @@ SPECS: list[Spec] = [
                "entidad": "Ferreteria Ejemplo Centro SpA", "nombre": "Inmobiliaria Ejemplo Costa Ltda.",
                "rut": "77654321-7", "monto": 2380000},
     ),
+    # ---------------------------------------------------------------- mixed PDF (added 2026-12-25)
+    Spec(
+        "mixed_invoice_badscan", SCANNED, "invoice", render="mixed", scanned_pages=[2],
+        scan={"dpi": 200, "scale": 0.5, "noise": 0.01, "blur": 0.8, "rotate": -0.8},
+        tags=["multipage", "mixed"],
+        pages=[
+            ["Northwind Lab Equipment Ltd.", "14 Station Road, Cambridge CB1 2JD", "",
+             "INVOICE",
+             "Invoice Number: NLE-55210",
+             "Invoice Date: 2025-06-18",
+             "Bill To: Harbourview Veterinary Clinic",
+             "Currency: GBP", "",
+             "Centrifuge (x1)        2,150.00",
+             "Pipette set (x4)        640.00"],
+            ["Page 2 of 2", "",
+             "Subtotal: 2,790.00",
+             "VAT (20%): 558.00",
+             "Total Due: 3,348.00", "",
+             "Payment within 30 days. Signed and returned by the customer."],
+        ],
+        truth={"invoice_number": "NLE-55210", "invoice_date": "2025-06-18",
+               "vendor_name": "Northwind Lab Equipment Ltd.", "customer_name": "Harbourview Veterinary Clinic",
+               "currency": "GBP", "total_amount": 3348.00, "tax_amount": 558.00},
+        note="Digital first page, totals page scanned back in at low resolution: only page 2 needs OCR, "
+             "and its amounts must go to review instead of being accepted from a bad scan.",
+    ),
 ]
 
 
@@ -593,6 +625,8 @@ def render(spec: Spec) -> bytes:
         return _malformed_bytes(spec.recipe)
     if spec.render == "scanned":
         return scanned_pdf(spec.pages, **spec.scan)
+    if spec.render == "mixed":
+        return mixed_pdf(spec.pages, scanned_pages=spec.scanned_pages, **spec.scan)
     return digital_pdf(spec.pages)
 
 
@@ -601,7 +635,7 @@ def build(directory: Path = CORPUS_DIR, *, only_digital: bool = False) -> dict[s
     (directory / "pdfs").mkdir(parents=True, exist_ok=True)
     entries = []
     for spec in SPECS:
-        if not (only_digital and spec.render == "scanned"):
+        if not (only_digital and spec.render in RASTER_RENDERS):
             (directory / "pdfs" / f"{spec.id}.pdf").write_bytes(render(spec))
         entries.append(
             {

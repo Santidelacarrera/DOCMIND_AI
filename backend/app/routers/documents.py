@@ -7,7 +7,7 @@ import io
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import (
@@ -29,7 +29,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, plans, vector_index
+from app import api_support, clause_compare, field_index, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -45,9 +45,11 @@ from app.ingestion import formats
 from app.ingestion.docx import DOCX_MIME
 from app.models import (
     Document,
+    DocumentFieldIndex,
     DocumentPage,
     DocumentVersion,
     ExtractionField,
+    ExtractionFieldCorrection,
     ExtractionRun,
     ExtractionSchema,
     ExtractionSchemaVersion,
@@ -270,6 +272,106 @@ def upload_document(
     return {"document_id": str(document.id), "job_id": str(job.id), "status": job.status.value}
 
 
+# Pages read to confirm a RUT found in page text; a RUT is specific enough that this is not reached.
+MAX_RUT_TEXT_PAGES = 2000
+
+
+def _field_filters(
+    db: Session,
+    org_id: uuid.UUID,
+    rut: str | None,
+    folio: str | None,
+    field: str | None,
+    value: str | None,
+    amount_min: float | None,
+    amount_max: float | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> list[Any]:
+    """SQL conditions for the extracted-value filters of ``list_documents``; 422 on a bad filter."""
+    index = DocumentFieldIndex
+
+    def has(*conditions: Any) -> Any:
+        return exists(
+            select(index.id).where(
+                index.document_id == Document.id, index.organization_id == org_id, *conditions
+            )
+        )
+
+    def named(contains: tuple[str, ...], tokens: tuple[str, ...] = (), exact: tuple[str, ...] = ()) -> Any:
+        # Same rule as field_index.name_matches: a "contains" hint anywhere, a token only as a whole
+        # "_"-separated part, an exact name as itself.
+        tests = [index.field_name.contains(h, autoescape=True) for h in contains]
+        for token in tokens:
+            tests += [
+                index.field_name == token,
+                index.field_name.startswith(f"{token}_", autoescape=True),
+                index.field_name.endswith(f"_{token}", autoescape=True),
+                index.field_name.contains(f"_{token}_", autoescape=True),
+            ]
+        if exact:
+            tests.append(index.field_name.in_(exact))
+        return or_(*tests)
+
+    out: list[Any] = []
+    name = field.strip().lower() if field and field.strip() else None
+    if rut is not None and rut.strip():
+        canonical = field_index.parse_rut(rut)
+        if canonical is None:
+            raise HTTPException(422, "RUT_INVALID")
+        body, dv = canonical.split("-")
+        dotted = f"{int(body):,}".replace(",", ".") + f"-{dv}"
+        # SQL finds pages that contain the RUT's text; Python then keeps only those where it stands as a
+        # whole RUT, so 2.345.678-5 never matches inside 12.345.678-5.
+        candidates = db.execute(
+            select(DocumentPage.document_id, DocumentPage.text)
+            .join(Document, Document.id == DocumentPage.document_id)
+            .where(
+                Document.organization_id == org_id,
+                Document.deleted_at.is_(None),
+                or_(DocumentPage.text.contains(canonical, autoescape=True),
+                    DocumentPage.text.contains(dotted, autoescape=True)),
+            )
+            .limit(MAX_RUT_TEXT_PAGES)
+        ).all()
+        in_text = {doc_id for doc_id, text in candidates if text and field_index.rut_in_text(text, canonical)}
+        out.append(or_(has(index.rut == canonical), Document.id.in_(in_text)))
+    if folio is not None and folio.strip():
+        wanted = field_index.normalize_text(folio)
+        same = [index.value_text == wanted]
+        if folio.strip().isdigit():
+            same.append(index.value_number == float(folio.strip()))
+        out.append(has(named(field_index.FOLIO_CONTAINS, exact=field_index.FOLIO_EXACT), or_(*same)))
+    if value is not None and value.strip():
+        conditions = [index.value_text == field_index.normalize_text(value)]
+        if name:
+            conditions.append(index.field_name == name)
+        out.append(has(*conditions))
+    elif name and amount_min is None and amount_max is None and date_from is None and date_to is None:
+        out.append(has(index.field_name == name, index.value_text.is_not(None)))
+    if amount_min is not None or amount_max is not None:
+        if amount_min is not None and amount_max is not None and amount_min > amount_max:
+            raise HTTPException(422, "AMOUNT_RANGE_INVALID")
+        conditions = [index.field_name == name if name else named(field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS)]
+        if amount_min is not None:
+            conditions.append(index.value_number >= amount_min)
+        if amount_max is not None:
+            conditions.append(index.value_number <= amount_max)
+        out.append(has(*conditions))
+    if date_from is not None or date_to is not None:
+        if date_from is not None and date_to is not None and date_from > date_to:
+            raise HTTPException(422, "DATE_RANGE_INVALID")
+        conditions = [index.value_date.is_not(None)]
+        if name:
+            conditions.append(index.field_name == name)
+        if date_from is not None:
+            conditions.append(index.value_date >= date_from)
+        if date_to is not None:
+            conditions.append(index.value_date <= date_to)
+        out.append(has(*conditions))
+    return out
+
+
 @router.get("/api/v1/documents")
 def list_documents(
     organization_id: str,
@@ -281,14 +383,31 @@ def list_documents(
     tag: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
     include_deleted: bool = Query(default=False),
+    rut: str | None = Query(default=None, max_length=20, description="A RUT in any spelling (12.345.678-5)"),
+    folio: str | None = Query(default=None, max_length=64, description="Folio or document number"),
+    field: str | None = Query(default=None, max_length=64, description="Extracted field name, e.g. total_amount"),
+    value: str | None = Query(default=None, max_length=200, description="Exact value of the field (or of any field)"),
+    amount_min: float | None = Query(default=None),
+    amount_max: float | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
+    """Documents the caller can see, newest first (at most 100).
+
+    Filters combine with AND. ``q`` searches the file name, category and page text. The extracted-value
+    filters (``rut``, ``folio``, ``field``/``value``, ``amount_min``/``amount_max``,
+    ``date_from``/``date_to``) read the normalized values of each document's latest extraction
+    (``app.field_index``), with any reviewer correction applied. An amount or date filter applies to
+    ``field`` when given, otherwise to amount-like fields (total, monto, neto, IVA...) or to any date field.
+    """
     org_id = api_support.organization_id(organization_id)
     if include_deleted:
         membership(org_id, user, db, Role.admin, scope="documents:read")
     else:
         membership(org_id, user, db, scope="documents:read")
+    field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
@@ -323,6 +442,8 @@ def list_documents(
         query = query.where(ProcessingJob.status == status)
     if category is not None and category.strip():
         query = query.where(Document.category == category.strip().lower())
+    for condition in field_filters:
+        query = query.where(condition)
     if q is not None and q.strip():
         term = f"%{q.strip()}%"
         page_match = exists(
@@ -540,18 +661,20 @@ def list_document_versions(
     ]
 
 
-def _extract_version_lines(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
+def _extract_version_pages(blob: bytes, filename: str, fallback_mime: str) -> list[str]:
     try:
         mime = formats.detect_format(filename, blob).mime_type
     except formats.UnsafeFormat:
         mime = fallback_mime
     fmt = formats.format_from_mime(mime)
     if fmt == "docx":
-        pages = extract_docx_pages(blob)
-    elif fmt == "pdf":
-        pages = extract_pdf_pages(blob)
-    else:
-        pages = list(extract_any_pages(blob, mime).pages)
+        return list(extract_docx_pages(blob))
+    if fmt == "pdf":
+        return list(extract_pdf_pages(blob))
+    return list(extract_any_pages(blob, mime).pages)
+
+
+def _version_lines(pages: list[str]) -> list[str]:
     lines: list[str] = []
     for idx, page in enumerate(pages, start=1):
         lines.append(f"[Página {idx}]")
@@ -593,10 +716,12 @@ def diff_document_versions(
         raise HTTPException(404, "DOCUMENT_VERSION_NOT_FOUND") from None
 
     try:
-        lines_from = _extract_version_lines(blob_from, item.filename, item.mime_type)
-        lines_to = _extract_version_lines(blob_to, item.filename, item.mime_type)
+        pages_from = _extract_version_pages(blob_from, item.filename, item.mime_type)
+        pages_to = _extract_version_pages(blob_to, item.filename, item.mime_type)
     except ProcessingError as exc:
         raise HTTPException(422, exc.code) from None
+    lines_from = _version_lines(pages_from)
+    lines_to = _version_lines(pages_to)
 
     raw_diff = list(
         difflib.unified_diff(
@@ -637,6 +762,7 @@ def diff_document_versions(
             "truncated": len(raw_diff) - 2 > 400,
         },
         "lines": diff_rows,
+        "clause_diff": clause_compare.compare_clause_sets(pages_from, pages_to),
     }
 
 
@@ -841,6 +967,8 @@ def restore_document(
     if item is None:
         raise HTTPException(404, "DOCUMENT_NOT_FOUND")
     item.deleted_at = None
+    # The delete dropped the searchable field values; the extraction itself was kept.
+    field_index.reindex_document(db, org_id, item.id)
     audit(db, "document.restore", "document", str(item.id), user, org_id)
     db.commit()
     return {"id": str(item.id), "restored": True, "filename": item.filename}
@@ -959,6 +1087,17 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
         db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
     )
     flagged = _flagged_fields(run)
+    corrections: dict[uuid.UUID, int] = {}
+    if fields:
+        counted = db.execute(
+            select(ExtractionFieldCorrection.field_id, func.count())
+            .where(
+                ExtractionFieldCorrection.field_id.in_([f.id for f in fields]),
+                ExtractionFieldCorrection.organization_id == org_id,
+            )
+            .group_by(ExtractionFieldCorrection.field_id)
+        ).all()
+        corrections = {field_id: int(count) for field_id, count in counted}
     ocr_pages = set(
         db.scalars(
             select(DocumentPage.page_number).where(
@@ -1001,6 +1140,7 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
                 "needs_review": f.name in flagged and not f.manually_verified,
                 "correction_reason": f.correction_reason,
                 "corrected_at": f.corrected_at,
+                "correction_count": corrections.get(f.id, 0),
                 "trust": _field_trust(f, flagged, _evidence_source(f.page_number, ocr_pages, text_source)),
                 "evidence": {
                     "status": f.evidence_status or "unavailable",
@@ -1069,11 +1209,26 @@ def edit_field(
     field = row[0]
     cleaned_reason = (reason or "").strip() or None
     changed = value != field.original_value
+    previous = field.value
     field.value = value
     field.manually_verified = True
     field.correction_reason = cleaned_reason or ("unspecified" if changed else "confirmed")
     field.corrected_by = user.id if isinstance(user, User) else None
     field.corrected_at = utcnow()
+    # Every step is kept, not only the last one (GET /extraction-fields/{id}/history).
+    db.add(
+        ExtractionFieldCorrection(
+            organization_id=org_id,
+            document_id=row[1].document_id,
+            field_id=field.id,
+            previous_value=previous,
+            new_value=value,
+            reason=field.correction_reason,
+            corrected_by=field.corrected_by,
+            created_at=field.corrected_at,
+        )
+    )
+    field_index.update_field(db, row[1], field)
     audit(db, "extraction.edit", "extraction_field", str(field.id), user, org_id)
     db.commit()
     return {
@@ -1082,6 +1237,61 @@ def edit_field(
         "manually_verified": True,
         "changed": changed,
         "correction_reason": field.correction_reason,
+    }
+
+
+@router.get("/api/v1/extraction-fields/{field_id}/history")
+def field_history(
+    field_id: uuid.UUID,
+    organization_id: str,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """The model's value and every correction of one field, oldest first."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    row = db.execute(
+        select(ExtractionField, ExtractionRun)
+        .join(ExtractionRun, ExtractionRun.id == ExtractionField.extraction_run_id)
+        .join(Document, Document.id == ExtractionRun.document_id)
+        .where(
+            ExtractionField.id == field_id,
+            ExtractionRun.organization_id == org_id,
+            Document.deleted_at.is_(None),
+        )
+    ).first()
+    if not row:
+        raise HTTPException(404, "FIELD_NOT_FOUND")
+    require_document(db, org_id, user, row[1].document_id, not_found="FIELD_NOT_FOUND")
+    field = row[0]
+    steps = db.execute(
+        select(ExtractionFieldCorrection, User.email)
+        .outerjoin(User, User.id == ExtractionFieldCorrection.corrected_by)
+        .where(
+            ExtractionFieldCorrection.field_id == field.id,
+            ExtractionFieldCorrection.organization_id == org_id,
+        )
+        .order_by(ExtractionFieldCorrection.created_at, ExtractionFieldCorrection.id)
+    ).all()
+    return {
+        "field_id": str(field.id),
+        "name": field.name,
+        "original_value": field.original_value,
+        "value": field.value,
+        "corrections": [
+            {
+                "previous_value": step.previous_value,
+                "new_value": step.new_value,
+                "changed": step.previous_value != step.new_value,
+                "reason": step.reason,
+                # The person's email only for a signed-in member; an API key gets the user id alone, so
+                # an integration never collects staff emails. Both are None for a change made with a key.
+                "corrected_by": email if isinstance(user, User) else None,
+                "corrected_by_user_id": str(step.corrected_by) if step.corrected_by else None,
+                "corrected_at": step.created_at,
+            }
+            for step, email in steps
+        ],
     }
 
 
