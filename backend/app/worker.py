@@ -10,7 +10,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, func, or_, select
 
 from app import calibration as calibration_mod
-from app import rls
+from app import rls, schema_keywords
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
 from app.extraction_merge import (
@@ -319,7 +319,11 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
 
     _set_status(claim.job_id, JobStatus.validating)
     log.start("validation")
-    fields = result["fields"]
+    # A field's own x-normalize (app.schema_keywords) runs before validation and evidence lookup; the raw
+    # answer stays in ``result`` and the fields it rewrote are recorded next to it.
+    fields, normalized = schema_keywords.normalize_fields(json_schema, result["fields"])
+    if normalized:
+        result["normalized_fields"] = normalized
     # Calibrated when a usable map fitted for this provider and model is configured (app.calibration);
     # the review thresholds below then compare against observed accuracy, not the model's own number.
     calibration = calibration_mod.active(settings().llm_provider, llm_model())
@@ -369,9 +373,18 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
                 str(name): _calibrated(calibration, clamp_confidence(value))
                 for name, value in (repaired.get("confidence") or {}).items()
             }
+            repaired_fields, repair_normalized = schema_keywords.normalize_fields(json_schema, repaired["fields"])
             fields, confidence_by_field, issues, accepted = merge_repair(
-                json_schema, fields, confidence_by_field, issues, repaired["fields"], r_conf
+                json_schema, fields, confidence_by_field, issues, repaired_fields, r_conf
             )
+            for name in accepted:  # the record follows the value that was kept
+                record = result.setdefault("normalized_fields", {})
+                if name in repair_normalized:
+                    record[name] = repair_normalized[name]
+                else:
+                    record.pop(name, None)
+            if not result.get("normalized_fields"):
+                result.pop("normalized_fields", None)
             logger.info("llm repair merged", extra={"job_id": str(claim.job_id), "accepted_fields": accepted})
     # Evidence: only text the pipeline really extracted can support a value (never generated).
     evidence = evidence_for(fields, pages_text)

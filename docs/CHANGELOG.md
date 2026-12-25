@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Editor de campos sin código (M2)
+- La página de esquemas tiene un editor visual de campos: agregar, quitar y reordenar; por campo nombre, etiqueta, tipo (texto, número, monto, fecha, RUT, sí/no, lista de opciones, lista de objetos), obligatorio, descripción para el extractor, validación (patrón, mínimo y máximo, largo máximo, opciones), confianza mínima y normalización. Muestra el JSON que se guardará, lo guarda como versión nueva con los endpoints de siempre y conserva tal cual lo que no sabe representar (`$ref`, objetos anidados), editable en la pestaña JSON.
+- Errores por campo: el cliente adelanta los obvios (nombre inválido o repetido, patrón con `\p{...}` o repeticiones anidadas, rangos, opciones) y `POST /api/v1/schemas/preview` dice qué campo rechazaría el servidor, con la misma validación que al guardar. Con `document_id` aplica el esquema propuesto a la última extracción de ese documento, sin llamar al modelo ni guardar nada, y muestra valores normalizados y qué iría a revisión.
+- Claves nuevas por campo de primer nivel: `x-min-confidence` (solo sube el umbral de revisión, nunca lo baja del de la organización) y `x-normalize` (`trim`, `upper`, `lower`, `rut`, `amount`, `date`; lo que no se puede leer queda como lo devolvió el modelo). Un valor malo o en otro lugar del esquema se rechaza al guardar. Se quitan del esquema que va al modelo, donde además cada campo acepta `null` para no forzar un valor inventado. Ver `docs/API.md`.
+- La clave `min_confidence` que sugería el ejemplo anterior de la página nunca la leyó el servidor; el editor la convierte en `x-min-confidence` al cargar una versión. Las versiones ya guardadas con ella no cambian hasta que se publique una nueva.
+
 ### Historial de correcciones (DocuMind 2.0, etapa A)
 - Cada corrección o confirmación de un campo queda en su historial: valor anterior, valor nuevo, motivo, quién y cuándo. Antes solo se guardaba la última. `GET /api/v1/extraction-fields/{id}/history` lo devuelve y la extracción trae `correction_count` por campo; la página del documento lo muestra con el botón «Historial».
 - Migración `0019_extraction_field_corrections`: tabla nueva con política RLS de tenant. El relleno convierte la última corrección ya guardada de cada campo en su primer paso de historial. Solo agrega.
