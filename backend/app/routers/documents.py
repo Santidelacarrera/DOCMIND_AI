@@ -49,6 +49,7 @@ from app.models import (
     DocumentPage,
     DocumentVersion,
     ExtractionField,
+    ExtractionFieldCorrection,
     ExtractionRun,
     ExtractionSchema,
     ExtractionSchemaVersion,
@@ -1057,6 +1058,17 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
         db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
     )
     flagged = _flagged_fields(run)
+    corrections: dict[uuid.UUID, int] = {}
+    if fields:
+        counted = db.execute(
+            select(ExtractionFieldCorrection.field_id, func.count())
+            .where(
+                ExtractionFieldCorrection.field_id.in_([f.id for f in fields]),
+                ExtractionFieldCorrection.organization_id == org_id,
+            )
+            .group_by(ExtractionFieldCorrection.field_id)
+        ).all()
+        corrections = {field_id: int(count) for field_id, count in counted}
     ocr_pages = set(
         db.scalars(
             select(DocumentPage.page_number).where(
@@ -1099,6 +1111,7 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
                 "needs_review": f.name in flagged and not f.manually_verified,
                 "correction_reason": f.correction_reason,
                 "corrected_at": f.corrected_at,
+                "correction_count": corrections.get(f.id, 0),
                 "trust": _field_trust(f, flagged, _evidence_source(f.page_number, ocr_pages, text_source)),
                 "evidence": {
                     "status": f.evidence_status or "unavailable",
@@ -1167,11 +1180,25 @@ def edit_field(
     field = row[0]
     cleaned_reason = (reason or "").strip() or None
     changed = value != field.original_value
+    previous = field.value
     field.value = value
     field.manually_verified = True
     field.correction_reason = cleaned_reason or ("unspecified" if changed else "confirmed")
     field.corrected_by = user.id if isinstance(user, User) else None
     field.corrected_at = utcnow()
+    # Every step is kept, not only the last one (GET /extraction-fields/{id}/history).
+    db.add(
+        ExtractionFieldCorrection(
+            organization_id=org_id,
+            document_id=row[1].document_id,
+            field_id=field.id,
+            previous_value=previous,
+            new_value=value,
+            reason=field.correction_reason,
+            corrected_by=field.corrected_by,
+            created_at=field.corrected_at,
+        )
+    )
     field_index.update_field(db, row[1], field)
     audit(db, "extraction.edit", "extraction_field", str(field.id), user, org_id)
     db.commit()
@@ -1181,6 +1208,59 @@ def edit_field(
         "manually_verified": True,
         "changed": changed,
         "correction_reason": field.correction_reason,
+    }
+
+
+@router.get("/api/v1/extraction-fields/{field_id}/history")
+def field_history(
+    field_id: uuid.UUID,
+    organization_id: str,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """The model's value and every correction of one field, oldest first."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    row = db.execute(
+        select(ExtractionField, ExtractionRun)
+        .join(ExtractionRun, ExtractionRun.id == ExtractionField.extraction_run_id)
+        .join(Document, Document.id == ExtractionRun.document_id)
+        .where(
+            ExtractionField.id == field_id,
+            ExtractionRun.organization_id == org_id,
+            Document.deleted_at.is_(None),
+        )
+    ).first()
+    if not row:
+        raise HTTPException(404, "FIELD_NOT_FOUND")
+    require_document(db, org_id, user, row[1].document_id, not_found="FIELD_NOT_FOUND")
+    field = row[0]
+    steps = db.execute(
+        select(ExtractionFieldCorrection, User.email)
+        .outerjoin(User, User.id == ExtractionFieldCorrection.corrected_by)
+        .where(
+            ExtractionFieldCorrection.field_id == field.id,
+            ExtractionFieldCorrection.organization_id == org_id,
+        )
+        .order_by(ExtractionFieldCorrection.created_at, ExtractionFieldCorrection.id)
+    ).all()
+    return {
+        "field_id": str(field.id),
+        "name": field.name,
+        "original_value": field.original_value,
+        "value": field.value,
+        "corrections": [
+            {
+                "previous_value": step.previous_value,
+                "new_value": step.new_value,
+                "changed": step.previous_value != step.new_value,
+                "reason": step.reason,
+                # None for a change made with an API key.
+                "corrected_by": email,
+                "corrected_at": step.created_at,
+            }
+            for step, email in steps
+        ],
     }
 
 

@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Historial de correcciones (DocuMind 2.0, etapa A)
+- Cada corrección o confirmación de un campo queda en su historial: valor anterior, valor nuevo, motivo, quién y cuándo. Antes solo se guardaba la última. `GET /api/v1/extraction-fields/{id}/history` lo devuelve y la extracción trae `correction_count` por campo; la página del documento lo muestra con el botón «Historial».
+- Migración `0019_extraction_field_corrections`: tabla nueva con política RLS de tenant. El relleno convierte la última corrección ya guardada de cada campo en su primer paso de historial. Solo agrega.
+
 ### Búsqueda por datos extraídos (DocuMind 2.0, etapa A)
 - `GET /api/v1/documents` filtra por RUT, folio, campo y valor, rango de montos y rango de fechas sobre los valores de la última extracción de cada documento, con las correcciones de revisión aplicadas. Los filtros se aplican en SQL antes del límite de 100. Ver `docs/API.md`.
 - Migración `0018_document_field_index`: tabla nueva con política RLS de tenant y relleno de los documentos ya extraídos. Solo agrega; no cambia filas existentes.
