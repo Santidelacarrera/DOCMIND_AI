@@ -176,6 +176,12 @@ class Document(Base):
     # 64-bit SimHash of the extracted text (app.duplicates), signed to fit a BIGINT. Null when the
     # text is too short to fingerprint or the document was processed before it existed.
     text_simhash: Mapped[int | None] = mapped_column(BigInteger)
+    # Where ``category`` came from (app.classification): "builtin" (fixed rules), "org_rule" (one of the
+    # organization's own rules) or "manual" (a person chose it; processing never overwrites it). Null for
+    # documents classified before this existed. ``category_needs_review`` puts the document in the review
+    # queue when no rule was clear (no hit, or a tie between the two best categories).
+    category_source: Mapped[str | None] = mapped_column(String(16))
+    category_needs_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
@@ -771,3 +777,25 @@ class ExtractionFieldCorrection(Base):
     reason: Mapped[str] = mapped_column(String(200))
     corrected_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ClassificationRule(Base):
+    """An organization's own document category with the keywords that select it (DocuMind 2.0, M3).
+
+    Keywords are plain lowercase text matched as substrings of the filename and the first pages; there is
+    no regular expression, so a rule cannot be slow. The rule with most hits (at least ``min_hits``) wins,
+    ``priority`` breaks ties; with no winning rule the built-in rules of app.intelligence apply."""
+
+    __tablename__ = "classification_rules"
+    __table_args__ = (UniqueConstraint("organization_id", "category", name="uq_classification_rule_category"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    keywords: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    min_hits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
