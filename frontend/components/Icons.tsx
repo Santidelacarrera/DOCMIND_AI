@@ -210,3 +210,15 @@ export function IconMenu(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function IconCalendar(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="4" width="18" height="17" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <path d="M7.5 13h.01M12 13h.01M16.5 13h.01M7.5 17h.01M12 17h.01" />
+    </BaseIcon>
+  );
+}
