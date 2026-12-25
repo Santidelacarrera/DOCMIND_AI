@@ -268,6 +268,25 @@ def test_mixed_pdf_keeps_digital_fields_and_sends_the_bad_scan_page_to_review(re
     mixed = by_id["mixed_invoice_badscan"]
     assert mixed["ocr_used"] is True  # page 2 had no text layer
     # Page 1 is digital: its fields come from the text layer, never from OCR, so they must be right.
-    assert not set(mixed["wrong_fields"]) & {"invoice_number", "invoice_date", "vendor_name", "customer_name", "currency"}
+    page_one = {"invoice_number", "invoice_date", "vendor_name", "customer_name", "currency"}
+    assert not set(mixed["wrong_fields"]) & page_one
     # Page 2 is a low-resolution scan: its amounts must not be accepted without a human look.
     assert mixed["requires_review"] is True
+
+
+@needs_ocr_stack
+def test_mixed_pdf_cites_the_text_layer_and_reviews_only_for_the_scanned_amounts(report) -> None:
+    """Mejora 109 (QA on #229): page 1 fields are cited from the digital text, and the review comes from
+    the low OCR confidence of page 2, scoped to its amounts, not from some other cause."""
+    page_one = {"invoice_number", "invoice_date", "vendor_name", "customer_name", "currency"}
+    sources = {e["field"]: e["source"] for e in report["field_evidence"] if e["doc"] == "mixed_invoice_badscan"}
+    assert {name: sources.get(name) for name in page_one} == dict.fromkeys(page_one, "embedded_text")
+    row = next(r for r in report["_results"] if r["id"] == "mixed_invoice_badscan")
+    issues = row["extraction"]["validation_issues"]
+    ocr = [i for i in issues if i["rule"] == "low_ocr_confidence"]
+    assert len(ocr) == 1, issues
+    scoped = set(ocr[0]["fields"])
+    assert scoped & {"total_amount", "tax_amount"} and not scoped & page_one, ocr[0]
+    from app.validation import issues_require_review
+
+    assert issues_require_review(ocr)  # this issue alone sends the document to review
