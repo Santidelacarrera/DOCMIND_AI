@@ -7,7 +7,7 @@ import io
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import (
@@ -29,7 +29,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, plans, vector_index
+from app import api_support, field_index, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -45,6 +45,7 @@ from app.ingestion import formats
 from app.ingestion.docx import DOCX_MIME
 from app.models import (
     Document,
+    DocumentFieldIndex,
     DocumentPage,
     DocumentVersion,
     ExtractionField,
@@ -270,6 +271,82 @@ def upload_document(
     return {"document_id": str(document.id), "job_id": str(job.id), "status": job.status.value}
 
 
+def _field_filters(
+    org_id: uuid.UUID,
+    rut: str | None,
+    folio: str | None,
+    field: str | None,
+    value: str | None,
+    amount_min: float | None,
+    amount_max: float | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> list[Any]:
+    """SQL conditions for the extracted-value filters of ``list_documents``; 422 on a bad filter."""
+    index = DocumentFieldIndex
+
+    def has(*conditions: Any) -> Any:
+        return exists(
+            select(index.id).where(
+                index.document_id == Document.id, index.organization_id == org_id, *conditions
+            )
+        )
+
+    def named(hints: tuple[str, ...]) -> Any:
+        return or_(*(index.field_name.contains(hint, autoescape=True) for hint in hints))
+
+    out: list[Any] = []
+    name = field.strip().lower() if field and field.strip() else None
+    if rut is not None and rut.strip():
+        canonical = field_index.parse_rut(rut)
+        if canonical is None:
+            raise HTTPException(422, "RUT_INVALID")
+        body, dv = canonical.split("-")
+        dotted = f"{int(body):,}".replace(",", ".") + f"-{dv}"
+        in_text = exists(
+            select(DocumentPage.id).where(
+                DocumentPage.document_id == Document.id,
+                or_(DocumentPage.text.contains(canonical, autoescape=True),
+                    DocumentPage.text.contains(dotted, autoescape=True)),
+            )
+        )
+        out.append(or_(has(index.rut == canonical), in_text))
+    if folio is not None and folio.strip():
+        wanted = field_index.normalize_text(folio)
+        same = [index.value_text == wanted]
+        if folio.strip().isdigit():
+            same.append(index.value_number == float(folio.strip()))
+        out.append(has(named(field_index.FOLIO_NAME_HINTS), or_(*same)))
+    if value is not None and value.strip():
+        conditions = [index.value_text == field_index.normalize_text(value)]
+        if name:
+            conditions.append(index.field_name == name)
+        out.append(has(*conditions))
+    elif name and amount_min is None and amount_max is None and date_from is None and date_to is None:
+        out.append(has(index.field_name == name, index.value_text.is_not(None)))
+    if amount_min is not None or amount_max is not None:
+        if amount_min is not None and amount_max is not None and amount_min > amount_max:
+            raise HTTPException(422, "AMOUNT_RANGE_INVALID")
+        conditions = [index.field_name == name if name else named(field_index.AMOUNT_NAME_HINTS)]
+        if amount_min is not None:
+            conditions.append(index.value_number >= amount_min)
+        if amount_max is not None:
+            conditions.append(index.value_number <= amount_max)
+        out.append(has(*conditions))
+    if date_from is not None or date_to is not None:
+        if date_from is not None and date_to is not None and date_from > date_to:
+            raise HTTPException(422, "DATE_RANGE_INVALID")
+        conditions = [index.value_date.is_not(None)]
+        if name:
+            conditions.append(index.field_name == name)
+        if date_from is not None:
+            conditions.append(index.value_date >= date_from)
+        if date_to is not None:
+            conditions.append(index.value_date <= date_to)
+        out.append(has(*conditions))
+    return out
+
+
 @router.get("/api/v1/documents")
 def list_documents(
     organization_id: str,
@@ -281,14 +358,31 @@ def list_documents(
     tag: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
     include_deleted: bool = Query(default=False),
+    rut: str | None = Query(default=None, max_length=20, description="A RUT in any spelling (12.345.678-5)"),
+    folio: str | None = Query(default=None, max_length=64, description="Folio or document number"),
+    field: str | None = Query(default=None, max_length=64, description="Extracted field name, e.g. total_amount"),
+    value: str | None = Query(default=None, max_length=200, description="Exact value of the field (or of any field)"),
+    amount_min: float | None = Query(default=None),
+    amount_max: float | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
+    """Documents the caller can see, newest first (at most 100).
+
+    Filters combine with AND. ``q`` searches the file name, category and page text. The extracted-value
+    filters (``rut``, ``folio``, ``field``/``value``, ``amount_min``/``amount_max``,
+    ``date_from``/``date_to``) read the normalized values of each document's latest extraction
+    (``app.field_index``), with any reviewer correction applied. An amount or date filter applies to
+    ``field`` when given, otherwise to amount-like fields (total, monto, neto, IVA...) or to any date field.
+    """
     org_id = api_support.organization_id(organization_id)
     if include_deleted:
         membership(org_id, user, db, Role.admin, scope="documents:read")
     else:
         membership(org_id, user, db, scope="documents:read")
+    field_filters = _field_filters(org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
@@ -323,6 +417,8 @@ def list_documents(
         query = query.where(ProcessingJob.status == status)
     if category is not None and category.strip():
         query = query.where(Document.category == category.strip().lower())
+    for condition in field_filters:
+        query = query.where(condition)
     if q is not None and q.strip():
         term = f"%{q.strip()}%"
         page_match = exists(
@@ -841,6 +937,8 @@ def restore_document(
     if item is None:
         raise HTTPException(404, "DOCUMENT_NOT_FOUND")
     item.deleted_at = None
+    # The delete dropped the searchable field values; the extraction itself was kept.
+    field_index.reindex_document(db, org_id, item.id)
     audit(db, "document.restore", "document", str(item.id), user, org_id)
     db.commit()
     return {"id": str(item.id), "restored": True, "filename": item.filename}
@@ -1074,6 +1172,7 @@ def edit_field(
     field.correction_reason = cleaned_reason or ("unspecified" if changed else "confirmed")
     field.corrected_by = user.id if isinstance(user, User) else None
     field.corrected_at = utcnow()
+    field_index.update_field(db, row[1], field)
     audit(db, "extraction.edit", "extraction_field", str(field.id), user, org_id)
     db.commit()
     return {

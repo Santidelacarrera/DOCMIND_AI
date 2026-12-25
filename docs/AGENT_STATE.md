@@ -62,7 +62,7 @@ Este repositorio es público: el detalle de configuración pendiente de producci
 | OCR (escaneados, baja resolución, confianza por palabra, vínculo texto↔página) | Parcial | `app/ocr.py`, `tests/test_ocr_word_confidence.py`, CER 0,5 % en factura escaneada sintética | Corrección de inclinación, páginas vacías marcadas, sellos; tablas en escaneados (mejora 22) |
 | Extracción con revisión humana, valor original vs corregido, confianza | Parcial | `ExtractionField.original_value`, `correction_reason`, `corrected_by`; `tests/test_review_workflow.py` | Guarda solo la última corrección: falta historial completo de correcciones por campo |
 | Reglas de consistencia de extracción | Parcial | `app/validation.py`, RUT módulo 11 (`app/rut.py`) | Reglas cruzadas (neto + IVA = total) configurables |
-| Búsqueda híbrida con filtros | Parcial | `/ask` híbrido; `GET /documents` filtra por `q`, categoría, etiqueta, proyecto, estado | Filtros por valores extraídos (RUT, folio, monto, fecha) combinados con texto |
+| Búsqueda híbrida con filtros | Parcial | `/ask` híbrido; `GET /documents` filtra por `q`, categoría, etiqueta, proyecto, estado y, desde el bloque 2, por RUT, folio, campo/valor, montos y fechas de la última extracción (`app/field_index.py`, migración 0018, `tests/test_field_search.py`, UI en Documentos) | Filtros por valor extraído en `/ask` y en el chat; el filtro `tag` todavía se aplica después del límite de 100 |
 | Chat IA con citas y abstención | Implementado | Puertas de CI: citas 1,0 y abstención 1,0 (corpus base y extendido); `tests/test_word_and_citations.py` | Etiqueta explícita encontrado / inferido / no confirmado por afirmación |
 | Colas y workers (reintentos, idempotencia, aislamiento de fallos) | Implementado | `tests/test_worker.py`, `tests/test_reliability.py`, `tests/test_celery_redis.py` (Redis real en CI) | — |
 | RBAC y auditoría | Parcial | Roles por organización y proyecto, scopes de API key, `AuditLog`; `tests/test_project_authorization.py` | Permisos por carpeta y por documento-acción; rol "admin de plataforma" |
@@ -151,5 +151,7 @@ Este repositorio es público: el detalle de configuración pendiente de producci
 
 ### Sesión 1 (24 dic 2026)
 
-- Fase 0: auditoría y este archivo.
-- Siguiente tarea exacta: bloque 2 (filtros por valores extraídos en `GET /api/v1/documents`).
+- Fase 0: auditoría y este archivo (PR #222).
+- Suite local de base sobre `8369c66`: 1106 passed, 97 skipped. `test_celery_redis.py::test_worker_killed_with_sigkill_mid_job_is_recovered` falla solo en este contenedor (el worker no llega al paso a tiempo); en CI pasa.
+- Bloque 2: filtros por valores extraídos. Tabla `document_field_index` (migración `0018`, aditiva, con RLS y relleno), escrita al guardar una extracción, actualizada al corregir un campo, borrada con el documento y restaurada con él. Pruebas: `tests/test_field_search.py` (normalización, filtros, correcciones, borrado, aislamiento entre tenants, migración ida y vuelta). Suite local: 1141 passed, 99 skipped.
+- Siguiente tarea exacta: bloque 3 (historial completo de correcciones por campo).
