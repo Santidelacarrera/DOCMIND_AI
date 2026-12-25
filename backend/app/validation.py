@@ -30,6 +30,10 @@ import math
 import re
 import re._constants as sre_constants  # type: ignore[import-not-found]  # no stubs; the deprecated sre_* aliases warn
 import re._parser as sre_parse  # type: ignore[import-not-found]
+import signal
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -422,8 +426,65 @@ def _definition_problem_and_expansion(json_schema: Any) -> tuple[str | None, int
 
 
 # Schema issues that asking the model again cannot fix: the schema itself is unusable, or the value was
-# refused before validation. The worker leaves them out of the paid repair request.
-NOT_REPAIRABLE = frozenset({"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP", "FIELDS_TOO_LARGE"})
+# refused before validation (or took too long to validate). The worker leaves them out of the paid repair
+# request.
+NOT_REPAIRABLE = frozenset(
+    {"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP", "FIELDS_TOO_LARGE", "FIELDS_VALIDATION_TIMEOUT"})
+
+# A pattern can still backtrack for seconds: overlapping alternatives under a repeat, such as (a|aa)+, are
+# not refused when the schema is saved, and the model writes the value the pattern runs on. Python's re
+# checks for signals while it matches, so a timer stops it; past this time the answer is reported
+# (FIELDS_VALIDATION_TIMEOUT) instead of validated.
+MAX_VALIDATION_SECONDS = 2.0
+
+
+class _ValidationTimeout(BaseException):
+    """A BaseException, like KeyboardInterrupt, so that no ``except Exception`` inside the validator (a
+    format checker, for example) can swallow the stop."""
+
+
+def _replaceable_alarm_handler(handler: Any) -> bool:
+    """SIGALRM handlers that _time_limit may borrow for a moment: the default one, and the one billiard (the
+    pool behind Celery's prefork worker) installs in every child process, _shutdown_cleanup, which only
+    stops the child if SIGALRM arrives from outside. Any other handler belongs to someone else."""
+    return handler is signal.SIG_DFL or (
+        getattr(handler, "__module__", None) == "billiard.common"
+        and getattr(handler, "__name__", None) == "_shutdown_cleanup")
+
+
+@contextmanager
+def _time_limit(seconds: float) -> Iterator[None]:
+    """Raise _ValidationTimeout after ``seconds``, where a timer can be set safely: the main thread (where
+    a Celery prefork worker runs its task) with no other real-time timer running and a SIGALRM handler that
+    is the default one or billiard's (see _replaceable_alarm_handler); that handler is put back afterwards.
+    Elsewhere nothing is bounded here and the task's own time limits (task_soft_time_limit and task_time_limit in
+    app.worker, from PROCESSING_TIMEOUT_SECONDS) stay the backstop, which Celery applies with its default prefork
+    pool; docs/OPERATIONS.md says to run the worker with it. Today only the worker
+    validates extracted values: the API hands documents to it with process_document.delay."""
+    if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.getsignal(signal.SIGALRM)
+    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0) or not _replaceable_alarm_handler(previous):
+        yield
+        return
+    armed = [True]
+
+    def _expire(_signum: int, _frame: object) -> None:
+        if armed[0]:
+            raise _ValidationTimeout
+
+    # While the timer runs, a SIGALRM sent from outside to stop a billiard child reads as a validation
+    # timeout and the child is not stopped then. billiard does not send SIGALRM in its normal flow, and
+    # the task's own time limits still apply.
+    signal.signal(signal.SIGALRM, _expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        armed[0] = False  # a timer that fires from here on does nothing
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
@@ -444,7 +505,10 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
         if expansion * _value_count(fields) > MAX_VALIDATION_WORK:
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"}]
-        errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+        with _time_limit(MAX_VALIDATION_SECONDS):
+            errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+    except _ValidationTimeout:
+        return [{"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
     except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
     issues: list[dict[str, Any]] = []

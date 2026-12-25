@@ -30,6 +30,13 @@ from app.models import DocumentFieldIndex
         ("CLP 1.234.567", 1234567.0),
         ("1.234.567,50", 1234567.5),
         ("1,234,567.50", 1234567.5),
+        ("1,234,567", 1234567.0),
+        ("12,500", 12.5),
+        ("1.234", 1234.0),
+        ("USD 1.000", None),
+        ("US$ 10", None),
+        ("UF 30,5", None),
+        ("1.000 EUR", None),
         ("-12,5", -12.5),
         ("0.234", 0.234),
         ("12345678-5", None),
@@ -233,3 +240,55 @@ def test_alembic_0018_backfills_the_index_and_downgrades(
     finally:
         monkeypatch.undo()
         settings.cache_clear()
+
+
+def test_name_rules_skip_generic_number_and_tax_fields() -> None:
+    folio = (field_index.FOLIO_CONTAINS, (), field_index.FOLIO_EXACT)
+    assert field_index.name_matches("folio", *folio) and field_index.name_matches("n_folio", *folio)
+    assert field_index.name_matches("invoice_number", *folio)
+    for other in ("phone_number", "numero_cuenta", "account_number", "nro_telefono"):
+        assert not field_index.name_matches(other, *folio), other
+    amount = (field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS)
+    for name in ("total_amount", "mnttotal", "monto_iva", "iva", "monto_neto", "valor"):
+        assert field_index.name_matches(name, *amount), name
+    for name in ("tax_id", "actividad_economica", "rut_emisor"):
+        assert not field_index.name_matches(name, *amount), name
+
+
+def test_rut_in_text_needs_the_whole_rut() -> None:
+    assert field_index.rut_in_text("Emisor RUT 12.345.678-5, Santiago", "12345678-5")
+    assert field_index.rut_in_text("rut:12345678-5", "12345678-5")
+    assert not field_index.rut_in_text("RUT 112345678-5", "12345678-5")
+    assert not field_index.rut_in_text("ref 812.345.678-5", "12345678-5")
+
+
+def test_folio_filter_ignores_a_phone_number_field(client: Any, register: Any) -> None:
+    acct = register()
+    document_id = _processed(acct)
+    fields = _fields(client, acct, document_id)
+    # The mock's invoice_number is TEST-001; a phone-like value in customer_name must not count as a folio.
+    _patch(client, acct, fields["customer_name"]["id"], "TEST-001")
+    _patch(client, acct, fields["invoice_number"]["id"], "F-9")
+    assert _ids(client, acct, "folio=TEST-001") == []
+    assert _ids(client, acct, "folio=F-9") == [document_id]
+
+
+def test_amounts_in_another_currency_are_not_in_amount_ranges(client: Any, register: Any) -> None:
+    acct = register()
+    document_id = _processed(acct)
+    fields = _fields(client, acct, document_id)
+    _patch(client, acct, fields["total_amount"]["id"], "USD 15.000")
+    assert _ids(client, acct, "amount_min=1") == []
+    assert _ids(client, acct, "field=total_amount&value=usd 15.000") == [document_id]
+
+
+def test_rut_in_page_text_is_matched_whole(client: Any, register: Any) -> None:
+    from app.evaluation.pdfgen import digital_pdf
+
+    acct = register()
+    project = acct.project("ruts")
+    exact = acct.upload(project, digital_pdf([["Proveedor RUT 12.345.678-5, factura de prueba sintetica"]]), "a.pdf").json()
+    longer = acct.upload(project, digital_pdf([["Referencia 112.345.678-5 de un documento sintetico"]]), "b.pdf").json()
+    for up in (exact, longer):
+        worker.process_document.run(up["job_id"])  # type: ignore[attr-defined]
+    assert _ids(client, acct, "rut=12.345.678-5") == [exact["document_id"]]
