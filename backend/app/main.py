@@ -199,6 +199,7 @@ from app.routers import (
     conversations,
     documents,
     feedback,
+    finance,
     intelligence,
     members,
     multimodal,
@@ -230,5 +231,6 @@ for _router in (
     billing.router,
     privacy.router,
     feedback.router,
+    finance.router,
 ):
     app.router.routes.extend(_router.routes)

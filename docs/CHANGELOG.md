@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Panel financiero y estadísticas (M9 + M22)
+- `GET /api/v1/finance/summary`, `/finance/outliers` y `/finance/export?format=csv|xlsx` (ver `docs/API.md`): totales, promedio, mediana, mínimo y máximo por mes; principales proveedores por RUT de emisor; cuantiles y valores atípicos (1,5 × rango intercuartílico) con su documento. Leen el índice de valores extraídos (`app/finance_stats.py`) solo de los proyectos visibles y de documentos no borrados.
+- Un monto por documento (su total), nunca la suma de total, neto e IVA. Solo pesos chilenos: un monto en otra moneda, un documento cuyo campo de moneda no es CLP o uno con montos distintos y sin total no suman y se cuentan aparte, sin adivinar.
+- Cada cifra dice cuántos valores vienen de campos sin revisar con confianza bajo el umbral de revisión (o sin confianza) y cuántos se corrigieron a mano.
+- Topes de lectura (20.000 documentos, 50.000 filas del índice) con aviso `truncated`. Exportar queda en la auditoría como `finance.export`; las fórmulas de hoja de cálculo se neutralizan.
+- Página «Panel financiero» (`/finance`): indicadores, gráfico mensual propio en SVG con su tabla, proveedores, atípicos con enlace al documento, filtros de fechas, proyecto y campo, y exportación CSV/Excel. Sin migraciones ni dependencias nuevas.
+
 ### Ajustes a la búsqueda por datos extraídos y al historial (notas de QA y seguridad)
 - `folio` ya no calza con campos como `phone_number` o `numero_cuenta`: solo nombres que contienen `folio` o una lista fija (ver `docs/API.md`). Los filtros de monto sin `field` ya no toman `tax_id` ni nombres que solo contienen "iva" o "neto" dentro de otra palabra.
 - Los montos se leen solo en pesos chilenos: un valor con USD, EUR, UF u otra moneda no entra en los rangos, para no mezclar monedas. Una coma sola es decimal (`12,500` = 12,5).

@@ -12,6 +12,7 @@ import {
   IconCompare,
   IconDashboard,
   IconDocuments,
+  IconFinance,
   IconFolder,
   IconLogout,
   IconMenu,
@@ -46,6 +47,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/documents", key: "documents", label: "Documentos", icon: IconDocuments },
     { href: "/review", key: "review", label: "Revisión humana", icon: IconReview },
     { href: "/intelligence", key: "intelligence", label: "Comparación", icon: IconCompare },
+    { href: "/finance", key: "finance", label: "Panel financiero", icon: IconFinance },
   ];
 
   const orgLinks = [

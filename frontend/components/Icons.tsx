@@ -119,6 +119,15 @@ export function IconBilling(props: IconProps) {
   );
 }
 
+export function IconFinance(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 3v18h18" />
+      <path d="M7 15l4-4 3 3 5-6" />
+    </BaseIcon>
+  );
+}
+
 export function IconWebhook(props: IconProps) {
   return (
     <BaseIcon {...props}>
