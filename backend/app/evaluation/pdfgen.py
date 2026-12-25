@@ -1,4 +1,4 @@
-"""A tiny deterministic PDF writer (text pages) and a scanned-page (image-only) writer.
+"""A tiny deterministic PDF writer (text pages), a scanned-page (image-only) writer and a mix of both.
 
 Used only to build the reference corpus. No third-party PDF library is required for the
 digital documents, and output is byte-for-byte reproducible (no timestamps or random ids).
@@ -6,6 +6,7 @@ digital documents, and output is byte-for-byte reproducible (no timestamps or ra
 
 import io
 import random
+from typing import Any
 
 _PAGE_W, _PAGE_H = 612, 792
 _LEFT, _TOP, _LEADING = 56, 740, 18
@@ -97,4 +98,25 @@ def scanned_pdf(
         images.append(image.convert("1", dither=Image.Dither.NONE))
     out = io.BytesIO()
     images[0].save(out, "PDF", save_all=True, append_images=images[1:], resolution=dpi * scale)
+    return out.getvalue()
+
+
+def mixed_pdf(pages: list[list[str]], *, scanned_pages: list[int], **scan: Any) -> bytes:
+    """Digital pages with a text layer, except ``scanned_pages`` (1-based), which are image-only.
+
+    This is the common real case of a digital document with one page that was printed, signed and
+    scanned back in: the worker must OCR only those pages and keep the digital text of the rest.
+    ``scan`` takes the same degradation options as :func:`scanned_pdf`.
+    """
+    from pypdf import PdfReader, PdfWriter
+
+    if not scanned_pages or any(not 1 <= n <= len(pages) for n in scanned_pages):
+        raise ValueError("scanned_pages must name pages of the document")
+    digital = PdfReader(io.BytesIO(digital_pdf(pages)))
+    scanned = PdfReader(io.BytesIO(scanned_pdf(pages, **scan)))
+    writer = PdfWriter()
+    for number in range(1, len(pages) + 1):
+        writer.add_page((scanned if number in scanned_pages else digital).pages[number - 1])
+    out = io.BytesIO()
+    writer.write(out)
     return out.getvalue()
