@@ -62,6 +62,7 @@ def test_every_correction_is_kept_in_order(client: Any, register: Any) -> None:
         (15550, 15550, "unspecified", False),
     ]
     assert all(c["corrected_by"] == acct.email and c["corrected_at"] for c in body["corrections"])
+    assert all(c["corrected_by_user_id"] for c in body["corrections"])
     assert _fields(acct, document_id)["total_amount"]["correction_count"] == 3
     assert _fields(acct, document_id)["customer_name"]["correction_count"] == 0
 
@@ -153,3 +154,16 @@ def test_alembic_0019_backfills_the_last_known_correction(
     finally:
         monkeypatch.undo()
         settings.cache_clear()
+
+
+def test_an_api_key_gets_the_user_id_but_not_the_email(client: Any, register: Any) -> None:
+    acct = register()
+    _, fields = _processed(acct)
+    field_id = fields["total_amount"]["id"]
+    _patch(acct, field_id, 1, "x")
+    secret = client.post(
+        f"/api/v1/api-keys?organization_id={acct.org}&name=integracion", json=["documents:read"], headers=acct.headers
+    ).json()["key"]
+    steps = _history(acct, field_id, headers={"Authorization": f"Bearer {secret}"}).json()["corrections"]
+    assert steps[0]["corrected_by"] is None and steps[0]["corrected_by_user_id"]
+    assert _history(acct, field_id).json()["corrections"][0]["corrected_by"] == acct.email

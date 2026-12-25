@@ -272,7 +272,12 @@ def upload_document(
     return {"document_id": str(document.id), "job_id": str(job.id), "status": job.status.value}
 
 
+# Pages read to confirm a RUT found in page text; a RUT is specific enough that this is not reached.
+MAX_RUT_TEXT_PAGES = 2000
+
+
 def _field_filters(
+    db: Session,
     org_id: uuid.UUID,
     rut: str | None,
     folio: str | None,
@@ -293,8 +298,20 @@ def _field_filters(
             )
         )
 
-    def named(hints: tuple[str, ...]) -> Any:
-        return or_(*(index.field_name.contains(hint, autoescape=True) for hint in hints))
+    def named(contains: tuple[str, ...], tokens: tuple[str, ...] = (), exact: tuple[str, ...] = ()) -> Any:
+        # Same rule as field_index.name_matches: a "contains" hint anywhere, a token only as a whole
+        # "_"-separated part, an exact name as itself.
+        tests = [index.field_name.contains(h, autoescape=True) for h in contains]
+        for token in tokens:
+            tests += [
+                index.field_name == token,
+                index.field_name.startswith(f"{token}_", autoescape=True),
+                index.field_name.endswith(f"_{token}", autoescape=True),
+                index.field_name.contains(f"_{token}_", autoescape=True),
+            ]
+        if exact:
+            tests.append(index.field_name.in_(exact))
+        return or_(*tests)
 
     out: list[Any] = []
     name = field.strip().lower() if field and field.strip() else None
@@ -304,20 +321,27 @@ def _field_filters(
             raise HTTPException(422, "RUT_INVALID")
         body, dv = canonical.split("-")
         dotted = f"{int(body):,}".replace(",", ".") + f"-{dv}"
-        in_text = exists(
-            select(DocumentPage.id).where(
-                DocumentPage.document_id == Document.id,
+        # SQL finds pages that contain the RUT's text; Python then keeps only those where it stands as a
+        # whole RUT, so 2.345.678-5 never matches inside 12.345.678-5.
+        candidates = db.execute(
+            select(DocumentPage.document_id, DocumentPage.text)
+            .join(Document, Document.id == DocumentPage.document_id)
+            .where(
+                Document.organization_id == org_id,
+                Document.deleted_at.is_(None),
                 or_(DocumentPage.text.contains(canonical, autoescape=True),
                     DocumentPage.text.contains(dotted, autoescape=True)),
             )
-        )
-        out.append(or_(has(index.rut == canonical), in_text))
+            .limit(MAX_RUT_TEXT_PAGES)
+        ).all()
+        in_text = {doc_id for doc_id, text in candidates if text and field_index.rut_in_text(text, canonical)}
+        out.append(or_(has(index.rut == canonical), Document.id.in_(in_text)))
     if folio is not None and folio.strip():
         wanted = field_index.normalize_text(folio)
         same = [index.value_text == wanted]
         if folio.strip().isdigit():
             same.append(index.value_number == float(folio.strip()))
-        out.append(has(named(field_index.FOLIO_NAME_HINTS), or_(*same)))
+        out.append(has(named(field_index.FOLIO_CONTAINS, exact=field_index.FOLIO_EXACT), or_(*same)))
     if value is not None and value.strip():
         conditions = [index.value_text == field_index.normalize_text(value)]
         if name:
@@ -328,7 +352,7 @@ def _field_filters(
     if amount_min is not None or amount_max is not None:
         if amount_min is not None and amount_max is not None and amount_min > amount_max:
             raise HTTPException(422, "AMOUNT_RANGE_INVALID")
-        conditions = [index.field_name == name if name else named(field_index.AMOUNT_NAME_HINTS)]
+        conditions = [index.field_name == name if name else named(field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS)]
         if amount_min is not None:
             conditions.append(index.value_number >= amount_min)
         if amount_max is not None:
@@ -383,7 +407,7 @@ def list_documents(
         membership(org_id, user, db, Role.admin, scope="documents:read")
     else:
         membership(org_id, user, db, scope="documents:read")
-    field_filters = _field_filters(org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
+    field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     # Phase 3C: filter in the query, so hidden documents are neither returned nor counted.
     visible = accessible_project_ids(db, org_id, user)
     if not visible:
@@ -1255,8 +1279,10 @@ def field_history(
                 "new_value": step.new_value,
                 "changed": step.previous_value != step.new_value,
                 "reason": step.reason,
-                # None for a change made with an API key.
-                "corrected_by": email,
+                # The person's email only for a signed-in member; an API key gets the user id alone, so
+                # an integration never collects staff emails. Both are None for a change made with a key.
+                "corrected_by": email if isinstance(user, User) else None,
+                "corrected_by_user_id": str(step.corrected_by) if step.corrected_by else None,
                 "corrected_at": step.created_at,
             }
             for step, email in steps

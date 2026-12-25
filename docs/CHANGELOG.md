@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Ajustes a la búsqueda por datos extraídos y al historial (notas de QA y seguridad)
+- `folio` ya no calza con campos como `phone_number` o `numero_cuenta`: solo nombres que contienen `folio` o una lista fija (ver `docs/API.md`). Los filtros de monto sin `field` ya no toman `tax_id` ni nombres que solo contienen "iva" o "neto" dentro de otra palabra.
+- Los montos se leen solo en pesos chilenos: un valor con USD, EUR, UF u otra moneda no entra en los rangos, para no mezclar monedas. Una coma sola es decimal (`12,500` = 12,5).
+- `rut` en el texto de las páginas exige el RUT completo: 2.345.678-5 ya no calza dentro de 12.345.678-5.
+- El historial de correcciones entrega `corrected_by_user_id`; el email de quien corrigió solo va a miembros con sesión, no a claves de API.
+
 ### Historial de correcciones (DocuMind 2.0, etapa A)
 - Cada corrección o confirmación de un campo queda en su historial: valor anterior, valor nuevo, motivo, quién y cuándo. Antes solo se guardaba la última. `GET /api/v1/extraction-fields/{id}/history` lo devuelve y la extracción trae `correction_count` por campo; la página del documento lo muestra con el botón «Historial».
 - Migración `0019_extraction_field_corrections`: tabla nueva con política RLS de tenant. El relleno convierte la última corrección ya guardada de cada campo en su primer paso de historial. Solo agrega.

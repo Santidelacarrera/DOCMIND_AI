@@ -29,12 +29,23 @@ from app.models import DocumentFieldIndex, ExtractionField, ExtractionRun, RunSt
 
 MAX_TEXT = 256
 # Field names that hold an amount, used when an amount filter names no field.
-AMOUNT_NAME_HINTS = ("total", "monto", "amount", "neto", "subtotal", "iva", "tax", "importe", "valor")
-# Field names that hold a document number, used by the folio filter.
-FOLIO_NAME_HINTS = ("folio", "invoice_number", "numero", "number", "nro", "num_documento")
+# A hint in AMOUNT_CONTAINS may appear anywhere in the name (mnttotal, total_amount, monto_neto); one in
+# AMOUNT_TOKENS only as a whole "_"-separated part (iva, monto_iva), so "activa" or "tax_id" never count.
+AMOUNT_CONTAINS = ("total", "monto", "amount", "importe")
+AMOUNT_TOKENS = ("iva", "neto", "valor")
+# Field names that hold a document number, used by the folio filter: names containing "folio", plus these
+# exact names. Generic parts such as "number" or "numero" alone (phone_number, numero_cuenta) never count.
+FOLIO_CONTAINS = ("folio",)
+FOLIO_EXACT = (
+    "invoice_number", "document_number", "numero_factura", "numero_documento", "nro_factura",
+    "nro_documento", "num_documento", "num_factura",
+)
 
 _NUMBER_CHARS = re.compile(r"^[+-]?[\d.,]+$")
-_CURRENCY = re.compile(r"(?i)\b(?:clp|usd|eur|uf|ars|pen|mxn|cop)\b|[$€£]|\s")
+# Only Chilean pesos are read as amounts: "$" and "CLP" are dropped, and a value marked with another
+# currency or unit (USD, US$, EUR, €, UF...) is not an amount for the range filters, so they never mix.
+_CLP = re.compile(r"(?i)\bclp\b|\$|\s")
+_FOREIGN = re.compile(r"(?i)\b(?:usd|us|eur|uf|utm|ars|pen|mxn|cop|brl|gbp)\b|[€£]|us\$")
 _DATE_PATTERNS = (
     (re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$"), ("y", "m", "d")),
     (re.compile(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$"), ("d", "m", "y")),
@@ -58,16 +69,20 @@ def normalize_text(value: Any) -> str | None:
 
 
 def parse_number(value: Any) -> float | None:
-    """Read an amount: 1234567, "1.234.567", "$ 1.234.567,50", "1,234,567.50", "-12,5".
+    """Read an amount in Chilean pesos: 1234567, "1.234.567", "$ 1.234.567,50", "1,234,567.50", "-12,5".
 
-    Returns None for anything that is not clearly one number (dates, RUTs, ranges, words)."""
+    A single comma is always the decimal separator, as in Chile ("12,500" is 12.5); a single dot followed
+    by three digits is a thousands separator ("1.234" is 1234). Returns None for anything that is not
+    clearly one number (dates, RUTs, ranges, words) and for values in another currency."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
         return float(value)
     if not isinstance(value, str):
         return None
-    raw = _CURRENCY.sub("", value.strip())
+    if _FOREIGN.search(value):
+        return None
+    raw = _CLP.sub("", value.strip())
     if not raw or not _NUMBER_CHARS.match(raw) or not any(ch.isdigit() for ch in raw):
         return None
     sign = -1.0 if raw.startswith("-") else 1.0
@@ -86,8 +101,9 @@ def parse_number(value: Any) -> float | None:
     elif dots or commas:
         sep = "." if dots else ","
         parts = raw.split(sep)
-        if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0] not in ("", "0")):
-            # 1.234.567 or 1.234: thousands separators (Chilean amounts carry no decimals).
+        thousands_dot = sep == "." and len(parts) == 2 and len(parts[1]) == 3 and parts[0] not in ("", "0")
+        if len(parts) > 2 or thousands_dot:
+            # 1.234.567, 1,234,567 or 1.234: thousands separators.
             if not _grouped(raw, sep):
                 return None
             raw = raw.replace(sep, "")
@@ -151,6 +167,18 @@ def _row(run: ExtractionRun, field: ExtractionField) -> DocumentFieldIndex:
     )
 
 
+def name_matches(field_name: str, contains: tuple[str, ...], tokens: tuple[str, ...] = (),
+                 exact: tuple[str, ...] = ()) -> bool:
+    """Python twin of the SQL name test in ``routers.documents``: same rules, for tests and callers."""
+    parts = field_name.split("_")
+    return any(h in field_name for h in contains) or any(t in parts for t in tokens) or field_name in exact
+
+
+def rut_in_text(text: str, canonical: str) -> bool:
+    """Whether a page text holds this RUT as a whole RUT, in any spelling (not inside a longer number)."""
+    return any(rut_module.normalize(m.group(0)) == canonical for m in rut_module.PATTERN.finditer(text))
+
+
 def drop_document(db: Session, document_id: uuid.UUID) -> None:
     db.execute(delete(DocumentFieldIndex).where(DocumentFieldIndex.document_id == document_id))
 
@@ -170,7 +198,10 @@ def index_run(db: Session, run: ExtractionRun) -> int:
 
 
 def update_field(db: Session, run: ExtractionRun, field: ExtractionField) -> None:
-    """Reflect a person's correction. A field of a run that is not the indexed one is left alone."""
+    """Reflect a person's correction. A field of a run that is not the indexed one is left alone.
+
+    It looks the row up by field id only: call it after the caller has authorized the field, as
+    ``PATCH /extraction-fields/{id}`` does."""
     row = db.scalar(select(DocumentFieldIndex).where(DocumentFieldIndex.field_id == field.id))
     if row is None:
         return
