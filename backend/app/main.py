@@ -205,6 +205,7 @@ from app.routers import (
     multimodal,
     privacy,
     projects,
+    risks,
     schemas,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
@@ -231,6 +232,7 @@ for _router in (
     billing.router,
     privacy.router,
     feedback.router,
+    risks.router,
     duplicates.router,
 ):
     app.router.routes.extend(_router.routes)

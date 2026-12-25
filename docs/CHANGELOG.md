@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Riesgos contractuales (M21)
+- Nuevo `GET /api/v1/documents/{id}/contract-risks?organization_id=...`: detector determinista de riesgos contractuales sobre el texto procesado del documento, con reglas en español que funcionan con o sin tildes. Categorías: multas y penalidades, renovación automática o tácita, garantías y boletas de garantía, término anticipado, exclusividad, modificación unilateral, plazos de preaviso, limitación o exclusión de responsabilidad, jurisdicción y arbitraje, cesión, confidencialidad con plazo y contradicciones internas (reutiliza el detector de `app.rag.conflicts`).
+- Cada hallazgo trae categoría, severidad (alta, media o baja, con el criterio escrito en `app/contract_risk.py`; por ejemplo, renovación automática sin plazo de aviso es alta), la cláusula literal, la página, su posición en el texto de la página, una explicación corta y una recomendación orientativa. Sin cita literal no hay hallazgo. La respuesta siempre incluye el aviso «Análisis orientativo; no reemplaza revisión legal».
+- Cada organización elige qué evaluar en la misma petición, sin migración: `categories` (lista separada por comas) y `min_severity`. Un valor que no existe responde 422 `RISK_CATEGORY_UNKNOWN` o `RISK_SEVERITY_UNKNOWN`; un documento sin procesar, 409 `DOCUMENT_NOT_PROCESSED`, y uno sin texto, 422 `DOCUMENT_HAS_NO_TEXT`. Exportación opcional `format=csv|xlsx` con fórmulas neutralizadas. `GET /api/v1/contract-risks/categories` lista las categorías.
+- Página nueva «Riesgos contractuales» (`/risks`): elegir documento, categorías y severidad mínima, ver los hallazgos agrupados por severidad con la cita y un enlace a la página del documento, y exportar a CSV o Excel. Los criterios elegidos se recuerdan por organización en el navegador.
+
 ### Duplicados y versiones (DocuMind 2.0, M4)
 - `GET /api/v1/documents/{id}/duplicates` informa posibles duplicados: archivo idéntico (también renombrado o en otro proyecto), texto casi idéntico o parecido (huella SimHash del texto extraído, que resiste mayúsculas, tildes y espacios y un rescaneo con poco ruido de OCR) y el mismo folio con el mismo RUT. Nunca borra ni fusiona. La página del documento tiene la pestaña «Duplicados».
 - Migración `0020_document_text_simhash`: una columna nueva y nula en `documents`, rellenada desde el texto de las páginas guardadas. Solo agrega.
