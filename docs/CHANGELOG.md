@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Tributario chileno (M19)
+- Nueva página **Tributario** (`/tax`) con pestañas Hallazgos, Proveedores y Exportar, y tres endpoints: `GET /api/v1/tax/cl/review`, `GET /api/v1/tax/cl/suppliers` y `GET /api/v1/tax/cl/export?format=csv|xlsx` (ver `docs/API.md`). Filtran por fecha de emisión y proyecto; solo leen documentos vivos de los proyectos que la persona o la clave puede ver.
+- Hallazgos sobre la última extracción de cada DTE: folio repetido por RUT emisor (y tipo de DTE cuando ambos lo traen), IVA que no es el 19 % del neto (tolerancia de redondeo de 1 peso por línea de detalle, mínimo 1), documento exento con IVA, neto + IVA + exento que no cuadra con el total, y RUT de emisor o receptor que no pasa el módulo 11. Cada hallazgo trae los documentos, la página y el fragmento literal de cada valor usado.
+- Nada se inventa: si falta un valor, no se puede leer como monto en pesos o no tiene página y fragmento que lo respalde, el chequeo queda «no evaluable» con la razón. Un total mayor que neto + IVA sin monto exento extraído también es «no evaluable» (la diferencia puede ser exento o impuestos adicionales). Las facturas y boletas exentas sin IVA no son error.
+- Proveedores: cantidad, neto, IVA, exento, total y rango de fechas por RUT emisor; las notas de crédito (61, 112) restan y los montos faltantes se cuentan, no se suponen. Exportación estilo libro de compras con fórmulas neutralizadas y registro en auditoría (`tax_cl.export`).
+- Sin migraciones: usa el índice de valores `document_field_index` y la evidencia de `extraction_fields`.
+
 ### Ajustes a la búsqueda por datos extraídos y al historial (notas de QA y seguridad)
 - `folio` ya no calza con campos como `phone_number` o `numero_cuenta`: solo nombres que contienen `folio` o una lista fija (ver `docs/API.md`). Los filtros de monto sin `field` ya no toman `tax_id` ni nombres que solo contienen "iva" o "neto" dentro de otra palabra.
 - Los montos se leen solo en pesos chilenos: un valor con USD, EUR, UF u otra moneda no entra en los rangos, para no mezclar monedas. Una coma sola es decimal (`12,500` = 12,5).
