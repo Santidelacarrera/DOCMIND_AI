@@ -30,6 +30,10 @@ import math
 import re
 import re._constants as sre_constants  # type: ignore[import-not-found]  # no stubs; the deprecated sre_* aliases warn
 import re._parser as sre_parse  # type: ignore[import-not-found]
+import signal
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -422,8 +426,46 @@ def _definition_problem_and_expansion(json_schema: Any) -> tuple[str | None, int
 
 
 # Schema issues that asking the model again cannot fix: the schema itself is unusable, or the value was
-# refused before validation. The worker leaves them out of the paid repair request.
-NOT_REPAIRABLE = frozenset({"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP", "FIELDS_TOO_LARGE"})
+# refused before validation (or took too long to validate). The worker leaves them out of the paid repair
+# request.
+NOT_REPAIRABLE = frozenset(
+    {"SCHEMA_DEFINITION_INVALID", "FIELDS_TOO_DEEP", "FIELDS_TOO_LARGE", "FIELDS_VALIDATION_TIMEOUT"})
+
+# A pattern can still backtrack for seconds: overlapping alternatives under a repeat, such as (a|aa)+, are
+# not refused when the schema is saved, and the model writes the value the pattern runs on. Python's re
+# checks for signals while it matches, so a timer stops it; past this time the answer is reported
+# (FIELDS_VALIDATION_TIMEOUT) instead of validated.
+MAX_VALIDATION_SECONDS = 2.0
+
+
+class _ValidationTimeout(Exception):
+    pass
+
+
+@contextmanager
+def _time_limit(seconds: float) -> Iterator[None]:
+    """Raise _ValidationTimeout after ``seconds``, where a timer can be set safely: the main thread (where
+    a Celery prefork worker runs its task) with no other real-time timer or SIGALRM handler in use.
+    Elsewhere nothing is bounded here and the task's own time limit stays the backstop."""
+    if (not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread()
+            or signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0)
+            or signal.getsignal(signal.SIGALRM) is not signal.SIG_DFL):
+        yield
+        return
+    armed = [True]
+
+    def _expire(_signum: int, _frame: object) -> None:
+        if armed[0]:
+            raise _ValidationTimeout
+
+    signal.signal(signal.SIGALRM, _expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        armed[0] = False  # a timer that fires from here on does nothing
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
 
 
 def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -> list[dict[str, Any]]:
@@ -444,7 +486,10 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
         if expansion * _value_count(fields) > MAX_VALIDATION_WORK:
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"}]
-        errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+        with _time_limit(MAX_VALIDATION_SECONDS):
+            errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+    except _ValidationTimeout:
+        return [{"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
     except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
     issues: list[dict[str, Any]] = []
