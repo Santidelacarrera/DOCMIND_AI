@@ -9,8 +9,8 @@ from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, func, or_, select
 
+from app import alerts, rls
 from app import calibration as calibration_mod
-from app import rls
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
 from app.extraction_merge import (
@@ -130,6 +130,8 @@ celery_app.conf.beat_schedule = {
     "purge-expired-data": {"task": "app.worker.purge_expired_data", "schedule": 3600.0},
     "process-vector-deletions": {"task": "app.worker.process_vector_deletions", "schedule": 60.0},
     "reconcile-storage": {"task": "app.worker.reconcile_storage", "schedule": 86400.0},
+    # Alertas de vencimiento (M12): a date comes closer by itself, so date_due rules are re-checked.
+    "evaluate-due-alerts": {"task": "app.worker.evaluate_due_alerts", "schedule": 3600.0},
 }
 
 
@@ -502,7 +504,7 @@ def recover_stuck_jobs() -> int:
     in_flight_cutoff = now - timedelta(seconds=settings().stuck_job_seconds)
     queued_cutoff = now - timedelta(seconds=settings().queued_stuck_seconds)
     requeue: list[str] = []
-    failed: list[tuple[uuid.UUID, uuid.UUID]] = []
+    failed: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []
 
     with SystemSessionLocal.begin() as db:  # every organization's jobs (docmind_system under RLS)
         jobs = db.scalars(
@@ -527,7 +529,7 @@ def recover_stuck_jobs() -> int:
                 job.failure_code = "PROCESSING_TIMEOUT"
                 job.failure_message = _failure_message("PROCESSING_TIMEOUT")
                 job.completed_at = now
-                failed.append((job.organization_id, job.document_id))
+                failed.append((job.organization_id, job.document_id, job.id))
             else:
                 job.status = JobStatus.queued
                 job.retry_count += 1
@@ -542,8 +544,9 @@ def recover_stuck_jobs() -> int:
             process_document.delay(job_id)
         except Exception:
             logger.warning("could not re-enqueue recovered job", extra={"job_id": job_id})
-    for organization_id, document_id in failed:
+    for organization_id, document_id, job_uuid in failed:
         _notify("failed", organization_id, document_id, time.perf_counter())
+        alerts.after_failure(organization_id, document_id, job_uuid)
     JOBS_RECOVERED_TOTAL.labels("requeued").inc(len(requeue))
     JOBS_RECOVERED_TOTAL.labels("failed").inc(len(failed))
     return len(requeue) + len(failed)
@@ -574,6 +577,12 @@ def purge_expired_data() -> dict[str, int]:
     from app.retention import purge_expired
 
     return purge_expired()
+
+
+@celery_app.task
+def evaluate_due_alerts() -> dict[str, int]:
+    """Re-check the date_due alert rules of every organization (app.alerts, M12)."""
+    return alerts.run_due_everywhere()
 
 
 @celery_app.task

@@ -12,6 +12,7 @@ from typing import Protocol
 import httpx
 from fastapi import HTTPException
 
+from app.antivirus import antivirus
 from app.core import settings
 
 ALLOWED_AUDIO_MIME_PREFIXES = frozenset(
@@ -117,6 +118,26 @@ def validate_audio_upload(
     if duration > cfg.audio_max_duration_seconds:
         raise HTTPException(422, "AUDIO_DURATION_EXCEEDED")
     return container, int(duration)
+
+
+def screen_audio_upload(
+    data: bytes,
+    *,
+    content_type: str | None,
+    declared_duration_seconds: int | None = None,
+) -> tuple[str, int]:
+    """Every audio upload goes through here: signature, size, type and duration limits, then antivirus.
+
+    Shared by the transcription endpoint and voice commands so both accept exactly the same audio.
+    The bytes stay in memory; nothing is written to disk or storage."""
+    container, duration = validate_audio_upload(
+        data, content_type=content_type, declared_duration_seconds=declared_duration_seconds
+    )
+    try:
+        antivirus().scan(data)
+    except RuntimeError as exc:
+        raise HTTPException(503 if str(exc) == "ANTIVIRUS_UNAVAILABLE" else 422, str(exc)) from None
+    return container, duration
 
 
 def _build_wav_pcm(duration_seconds: int = 1, sample_rate: int = 8000) -> bytes:

@@ -2,16 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ALERTS_CHANGED_EVENT, notificationsPath, unreadLabel } from "../lib/alerts";
 import { api } from "../lib/api";
 import { setStoredOrgId, type OrgSummary } from "../lib/workspace";
 import {
   IconAssistant,
   IconAudit,
+  IconBell,
   IconBilling,
+  IconCalendar,
   IconCompare,
   IconDashboard,
   IconDocuments,
+  IconFinance,
   IconFolder,
   IconLogout,
   IconMenu,
@@ -34,6 +38,33 @@ type NavProps = {
 export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userEmail }: NavProps) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+
+  // Contador de alertas sin leer (M12): el endpoint real, al cambiar de organización, cada minuto y
+  // cuando la página de alertas avisa que marcó algo como leído.
+  useEffect(() => {
+    if (!orgId) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const res = await api(notificationsPath(orgId, { unread: true, limit: 1 }));
+        if (!res.ok) return;
+        const body = (await res.json()) as { unread_count?: number };
+        if (!cancelled) setUnread(body.unread_count ?? 0);
+      } catch {
+        // sin red: se deja el último valor
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60_000);
+    window.addEventListener(ALERTS_CHANGED_EVENT, refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener(ALERTS_CHANGED_EVENT, refresh);
+    };
+  }, [orgId]);
+  const unreadText = orgId ? unreadLabel(unread) : "";
 
   async function logout() {
     setStoredOrgId("");
@@ -47,14 +78,20 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/documents", key: "documents", label: "Documentos", icon: IconDocuments },
     { href: "/review", key: "review", label: "Revisión humana", icon: IconReview },
     { href: "/intelligence", key: "intelligence", label: "Comparación", icon: IconCompare },
+    { href: "/finance", key: "finance", label: "Panel financiero", icon: IconFinance },
+    { href: "/tax", key: "tax", label: "Tributario", icon: IconBilling },
+    { href: "/alerts", key: "alerts", label: "Alertas", icon: IconBell },
+    { href: "/legal", key: "legal", label: "Jurídico Chile", icon: IconFolder },
     { href: "/reports", key: "reports", label: "Informes", icon: IconDocuments },
     { href: "/timeline", key: "timeline", label: "Línea de tiempo", icon: IconTimeline },
+    { href: "/calendar", key: "calendar", label: "Calendario", icon: IconCalendar },
     { href: "/risks", key: "risks", label: "Riesgos contractuales", icon: IconAudit },
   ];
 
   const orgLinks = [
     { href: "/projects", key: "projects", label: "Proyectos", icon: IconFolder },
     { href: "/schemas", key: "schemas", label: "Esquemas JSON", icon: IconSchema },
+    { href: "/classification", key: "classification", label: "Clasificación", icon: IconReview },
     { href: "/members", key: "members", label: "Miembros", icon: IconUsers },
     { href: "/audit", key: "audit", label: "Auditoría", icon: IconAudit },
   ];
@@ -98,6 +135,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
             aria-current={current === item.key ? "page" : undefined}
           >
             {item.label}
+            {item.key === "alerts" && unreadText ? ` (${unreadText})` : ""}
           </Link>
         ))}
       </nav>
@@ -145,6 +183,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
             <span className="nav-group-label">Operación</span>
             {primaryLinks.map((item) => {
               const Icon = item.icon;
+              const badge = item.key === "alerts" ? unreadText : "";
               return (
                 <Link
                   key={item.key}
@@ -154,6 +193,11 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
                 >
                   <Icon size={15} />
                   <span>{item.label}</span>
+                  {badge && (
+                    <span className="badge warn" aria-label={`${badge} alertas sin leer`}>
+                      {badge}
+                    </span>
+                  )}
                 </Link>
               );
             })}
