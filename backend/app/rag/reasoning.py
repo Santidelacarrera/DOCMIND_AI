@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.safety import contains_secret_leak, defang_tag, has_active_content, safe_attribute
+from app.rag.text import outer_braces
 
 logger = logging.getLogger("docmind.rag")
 
@@ -32,7 +32,6 @@ Rules:
 - Highlight key parties, obligations, amounts, dates, risks or contradictions across documents.
 - Cite document names in parentheses (e.g. "(contrato.pdf)") and never invent facts or figures absent from the text."""
 
-_JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 _MAX_SUBQUERY_CHARS = 240
 
 _LLM_PROVIDERS = frozenset({"openai", "gemini", "vertex"})
@@ -73,10 +72,10 @@ def plan_retrieval(
 
     try:
         raw = generator.complete(_PLANNER_SYSTEM, prompt).strip()
-        match = _JSON_BLOCK.search(raw)
-        if not match:
+        block = outer_braces(raw)
+        if block is None:
             return RetrievalPlan(clean, (clean,), None)
-        data = json.loads(match.group(0))
+        data = json.loads(block)
         items = data.get("queries")
         if not isinstance(items, list):
             return RetrievalPlan(clean, (clean,), None)
