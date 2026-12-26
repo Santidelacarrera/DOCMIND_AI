@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, classification
+from app import api_support, automations, classification
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -444,6 +444,10 @@ def resolve_review(
         org_id,
     )
     db.commit()
+    if previous != category:
+        # Automations (M18), after the commit, in their own transaction.
+        automations.emit(automations.CLASSIFICATION_CHANGED, org_id, doc.id, uuid.uuid4())
+        db.refresh(doc)
     return {
         "document_id": str(doc.id),
         "category": doc.category,

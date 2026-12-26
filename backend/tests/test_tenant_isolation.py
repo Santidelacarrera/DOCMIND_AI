@@ -67,6 +67,11 @@ BODIES: dict[tuple[str, str], Any] = {
     ("PATCH", "/api/v1/approvals/workflows/{workflow_id}"): {"active": False},
     ("POST", "/api/v1/approvals/requests"): {"document_id": str(uuid.uuid4())},
     ("POST", "/api/v1/approvals/requests/{request_id}/decide"): {"step": 0, "decision": "approve"},
+    ("POST", "/api/v1/automations/rules"): {
+        "name": "x", "event": "document.processed", "actions": [{"type": "add_tag", "tag": "x"}],
+    },
+    ("PATCH", "/api/v1/automations/rules/{rule_id}"): {"active": False},
+    ("POST", "/api/v1/automations/rules/{rule_id}/test"): {"document_id": str(uuid.uuid4())},
     ("POST", "/api/v1/classification/rules"): {"category": "evil", "label": "Evil", "keywords": ["evil"]},
     ("PATCH", "/api/v1/classification/rules/{rule_id}"): {"active": False},
     ("POST", "/api/v1/classification/test"): {"document_id": str(uuid.uuid4())},

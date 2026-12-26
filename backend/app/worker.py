@@ -9,7 +9,7 @@ from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, func, or_, select
 
-from app import alerts, rls
+from app import alerts, automations, rls
 from app import calibration as calibration_mod
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
@@ -547,6 +547,7 @@ def recover_stuck_jobs() -> int:
     for organization_id, document_id, job_uuid in failed:
         _notify("failed", organization_id, document_id, time.perf_counter())
         alerts.after_failure(organization_id, document_id, job_uuid)
+        automations.emit(automations.DOCUMENT_FAILED, organization_id, document_id, job_uuid)
     JOBS_RECOVERED_TOTAL.labels("requeued").inc(len(requeue))
     JOBS_RECOVERED_TOTAL.labels("failed").inc(len(failed))
     return len(requeue) + len(failed)
@@ -608,7 +609,30 @@ def dispatch_webhooks(self, organization_id: str, event: str, payload: dict[str,
         rls.CURRENT_ORG.reset(org_context)
 
 
-def _dispatch_webhooks(organization_id: str, event: str, payload: dict[str, object], attempt: int) -> int:
+@celery_app.task(
+    bind=True, max_retries=4, default_retry_delay=30, autoretry_for=(ConnectionError,)
+)
+def dispatch_automation_webhook(
+    self, organization_id: str, webhook_id: str, event: str, payload: dict[str, object]
+) -> int:
+    """Deliver one automation's event (M18) to one webhook the organization registered, through the
+    same signed, SSRF-checked delivery and the same delivery log as :func:`dispatch_webhooks`. The
+    webhook must still be active, belong to the organization and cover the document's project."""
+    org_context = rls.CURRENT_ORG.set(organization_id)
+    try:
+        return _dispatch_webhooks(
+            organization_id, event, payload, self.request.retries + 1, only_webhook=webhook_id
+        )
+    finally:
+        rls.CURRENT_ORG.reset(org_context)
+
+
+def _dispatch_webhooks(
+    organization_id: str, event: str, payload: dict[str, object], attempt: int, *,
+    only_webhook: str | None = None,
+) -> int:
+    """``only_webhook``: deliver to that one webhook (an automation named it), whatever events it
+    subscribed to; it is still filtered by organization, active flag and project scope."""
     delivered = 0
     with SessionLocal.begin() as db:
         rls.set_context(db, organization_id)
@@ -626,13 +650,17 @@ def _dispatch_webhooks(organization_id: str, event: str, payload: dict[str, obje
                     doc_project_id = str(found_pid)
             except ValueError:
                 doc_project_id = None
-        webhooks = db.scalars(
-            select(Webhook).where(
-                Webhook.organization_id == uuid.UUID(organization_id), Webhook.active.is_(True)
-            )
-        ).all()
+        query = select(Webhook).where(
+            Webhook.organization_id == uuid.UUID(organization_id), Webhook.active.is_(True)
+        )
+        if only_webhook is not None:
+            try:
+                query = query.where(Webhook.id == uuid.UUID(only_webhook))
+            except ValueError:
+                return 0
+        webhooks = db.scalars(query).all()
         for webhook in webhooks:
-            if event not in (webhook.events or []):
+            if only_webhook is None and event not in (webhook.events or []):
                 continue
             if webhook.project_ids is not None and (
                 not doc_project_id or doc_project_id not in webhook.project_ids

@@ -29,6 +29,7 @@ from app.models import (
     ApprovalDecision,
     ApprovalRequest,
     AuditLog,
+    AutomationRun,
     Conversation,
     ConversationMessage,
     Document,
@@ -83,6 +84,8 @@ def hard_delete_document(db: Session, document: Document) -> int:
     job_ids = select(ProcessingJob.id).where(ProcessingJob.document_id == document.id)
     field_index.drop_document(db, document.id)
     db.execute(delete(AlertNotification).where(AlertNotification.document_id == document.id))
+    # Automation history goes with its document too (cascades on PostgreSQL; explicit for SQLite).
+    db.execute(delete(AutomationRun).where(AutomationRun.document_id == document.id))
     # Approval requests go with their document (cascades on PostgreSQL; explicit for SQLite).
     request_ids = select(ApprovalRequest.id).where(ApprovalRequest.document_id == document.id)
     db.execute(delete(ApprovalDecision).where(ApprovalDecision.request_id.in_(request_ids)))

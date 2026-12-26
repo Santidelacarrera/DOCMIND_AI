@@ -87,6 +87,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/projects", key: "projects", label: "Proyectos", icon: IconFolder },
     { href: "/schemas", key: "schemas", label: "Esquemas JSON", icon: IconSchema },
     { href: "/classification", key: "classification", label: "Clasificación", icon: IconReview },
+    { href: "/automations", key: "automations", label: "Automatizaciones", icon: IconWebhook },
     { href: "/members", key: "members", label: "Miembros", icon: IconUsers },
     { href: "/audit", key: "audit", label: "Auditoría", icon: IconAudit },
   ];
