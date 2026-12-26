@@ -130,6 +130,7 @@ celery_app.conf.beat_schedule = {
     "purge-expired-data": {"task": "app.worker.purge_expired_data", "schedule": 3600.0},
     "process-vector-deletions": {"task": "app.worker.process_vector_deletions", "schedule": 60.0},
     "reconcile-storage": {"task": "app.worker.reconcile_storage", "schedule": 86400.0},
+    "recover-stuck-agent-plans": {"task": "app.worker.recover_stuck_plans", "schedule": 60.0},
 }
 
 
@@ -652,3 +653,27 @@ def _dispatch_webhooks(organization_id: str, event: str, payload: dict[str, obje
                 )
     return delivered
 
+
+
+@celery_app.task
+def run_agent_plan(organization_id: str, plan_id: str) -> str:
+    """Run the remaining steps of a queued agent plan (M8, app.agent.plan_runner).
+
+    Idempotent: a plan that is not QUEUED is skipped, and each step commits its result together
+    with its status, so a re-delivered or recovered task resumes after the last finished step.
+    """
+    from app.agent import plan_runner
+
+    org_context = rls.CURRENT_ORG.set(organization_id)
+    try:
+        return plan_runner.run_queued(organization_id, plan_id)
+    finally:
+        rls.CURRENT_ORG.reset(org_context)
+
+
+@celery_app.task
+def recover_stuck_plans() -> int:
+    """Re-enqueue agent plans whose worker died or whose broker message was lost."""
+    from app.agent import plan_runner
+
+    return plan_runner.recover_stuck()

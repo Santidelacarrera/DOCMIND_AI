@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import AgentPlanPanel from "../../components/AgentPlanPanel";
 import AppShell from "../../components/AppShell";
 import { IconMic, IconPaperclip, IconVolume } from "../../components/Icons";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
@@ -785,6 +786,9 @@ export default function AssistantPage() {
               </div>
             </div>
           </form>
+          {orgId && (
+            <AgentPlanPanel orgId={orgId} projectScope={projectScope} selectedDocIds={selectedDocIds} />
+          )}
         </section>
       </div>
     </AppShell>

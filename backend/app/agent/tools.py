@@ -282,12 +282,13 @@ def get_extracted_fields(
     project_id: uuid.UUID | None = None,
     document_ids: Sequence[uuid.UUID] | None = None,
     limit: int = 30,
+    max_documents: int = 15,
 ) -> dict[str, Any]:
     docs = list(
         db.scalars(
             _base_doc_stmt(org_id, visible_projects, project_id=project_id, document_ids=document_ids)
             .order_by(Document.created_at.desc())
-            .limit(15)
+            .limit(max(1, min(max_documents, 200)))
         ).all()
     )
     rows_out: list[dict[str, Any]] = []
@@ -583,7 +584,7 @@ def identify_entities_tool(
         for tid in ents.get("tax_ids", []):
             val = str(tid.get("value", ""))
             pno = int(tid.get("page") or 1)
-            tax_ids.append({"document": doc.filename, "value": val, "page": pno})
+            tax_ids.append({"document_id": str(doc.id), "document": doc.filename, "value": val, "page": pno})
             citations.append(
                 {
                     "document_id": str(doc.id),
