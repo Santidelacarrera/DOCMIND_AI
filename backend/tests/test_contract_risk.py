@@ -71,6 +71,12 @@ POSITIVES = [
      "baja"),
     ("preaviso", "El término requiere un preaviso de noventa (90) días corridos.", "media"),
     ("preaviso", "La no renovación debe comunicarse con seis meses de anticipación.", "alta"),
+    ("preaviso",
+     ("El contrato tendrá una vigencia de dos años y cualquiera de las partes podrá ponerle término "
+      "con aviso previo de 30 días."), "baja"),
+    ("renovacion_automatica",
+     ("El contrato se renovará automáticamente por períodos de un año, salvo aviso escrito con "
+      "60 días de anticipación."), "media"),
     ("limitacion_responsabilidad",
      "En ningún caso el Cliente será responsable por daños indirectos o lucro cesante.", "alta"),
     ("limitacion_responsabilidad",
@@ -112,6 +118,57 @@ def test_each_category_is_detected_with_its_severity(category: str, text: str, s
     assert finding["match"]["text"] == text[finding["match"]["start"]:finding["match"]["end"]]
     assert finding["page"] == 1
     assert finding["explanation"] and finding["recommendation"] and finding["severity_reason"]
+
+
+# The notice term is the duration next to the notice word, not the longest one in the clause.
+NOTICE_DAYS = [
+    ("preaviso",
+     ("El contrato tendrá una vigencia de dos años y cualquiera de las partes podrá ponerle término "
+      "con aviso previo de 30 días."), 30),
+    ("preaviso",
+     "Con treinta (30) días de anticipación, a lo menos, al vencimiento del plazo de un año.", 30),
+    ("preaviso", "La no renovación debe comunicarse con seis meses de anticipación.", 180),
+    ("renovacion_automatica",
+     ("El contrato se renovará automáticamente por períodos de un año, salvo aviso escrito con "
+      "60 días de anticipación."), 60),
+    ("renovacion_automatica",
+     ("Este contrato se renovará automáticamente por dos años, salvo que una parte dé aviso por "
+      "escrito con 90 días de anticipación al término de su vigencia de cinco años."), 90),
+]
+
+
+@pytest.mark.parametrize(("category", "text", "days"), NOTICE_DAYS)
+def test_notice_term_is_the_duration_next_to_the_notice_word(category: str, text: str, days: int) -> None:
+    assert _one(text, category)["details"]["notice_days"] == days
+
+
+def test_nearest_duration_ties_prefer_the_term_written_after_the_word() -> None:
+    folded = cr.fold("10 días aviso 10 días")  # same distance on both sides: same value anyway
+    assert cr.nearest_duration_days(folded, cr._NOTICE) == 10
+    folded = cr.fold("2 años x aviso x 30 días")
+    assert cr.nearest_duration_days(folded, cr._NOTICE) == 30
+    assert cr.nearest_duration_days(cr.fold("aviso sin plazo"), cr._NOTICE) is None
+    assert cr.nearest_duration_days(cr.fold("plazo de 30 días"), cr._NOTICE) is None
+
+
+def test_diario_oficial_is_not_a_daily_penalty() -> None:
+    gazette = ("Se aplicará una multa de 10 UF y la resolución que la imponga se publicará en el "
+               "Diario Oficial.")
+    assert _one(gazette, "multas")["severity"] == "media"
+    daily = "Se aplicará una multa diaria de 1 UF."
+    assert _one(daily, "multas")["severity"] == "alta"
+    assert cr._has(cr._DAILY, cr.fold("multa diaria publicada en el diario oficial"))
+    assert not cr._has(cr._DAILY, cr.fold("publicada en el DIARIO   OFICIAL"))
+    assert not cr._has(cr._DAILY, cr.fold("según los diarios oficiales de la región"))
+    assert cr._has(cr._DAILY, cr.fold("un interés diario oficialmente pactado"))
+
+
+def test_nearest_duration_is_fast_on_a_long_adversarial_clause() -> None:
+    import time
+    folded = cr.fold("aviso 1 día " * 5000)
+    began = time.perf_counter()
+    assert cr.nearest_duration_days(folded, cr._NOTICE) == 1
+    assert time.perf_counter() - began < 1.0
 
 
 NEGATIVES = [
@@ -459,3 +516,21 @@ def test_xlsx_export_drops_xml_control_characters() -> None:
     sheet = load_workbook(io.BytesIO(body))["Riesgos"]
     cells = [c for row in sheet.iter_rows(values_only=True) for c in row if isinstance(c, str)]
     assert not any("\x01" in c or "\x08" in c for c in cells)
+
+
+def test_control_characters_cannot_unmask_a_formula() -> None:
+    """QA note on #232: stripping XML control characters after neutralizing revived '\\x01=HYPERLINK'."""
+    from app.api_support import neutralize_formula
+
+    assert neutralize_formula("\x01=HYPERLINK(\"http://x\")") == "'=HYPERLINK(\"http://x\")"
+    assert neutralize_formula("\x08\x0b+1") == "'+1"
+    assert neutralize_formula("texto\x01normal") == "textonormal"
+    report = cr.analyze(["\x01=HYPERLINK(\"http://x\") La renovación es automática por períodos de un año."])
+    for fmt in ("csv", "xlsx"):
+        body, _media, _name = cr.export_report(report, fmt)
+        if fmt == "csv":
+            cells = [c for row in csv.reader(io.StringIO(body.decode("utf-8"))) for c in row]
+        else:
+            sheet = load_workbook(io.BytesIO(body))["Riesgos"]
+            cells = [c for row in sheet.iter_rows(values_only=True) for c in row if isinstance(c, str)]
+        assert not any(c.startswith("=") for c in cells)

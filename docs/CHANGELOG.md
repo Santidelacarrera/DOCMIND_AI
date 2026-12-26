@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Riesgos contractuales: plazo de preaviso y «Diario Oficial» (notas de QA)
+- El plazo de preaviso y el `notice_days` de la renovación automática se toman de la duración escrita junto a la palabra de aviso o preaviso, no de la mayor de la cláusula: «vigencia de dos años… con aviso previo de 30 días» es un preaviso de 30 días (baja), no de 730 (alta), y una renovación anual con aviso de 60 días informa 60, no 365.
+- «Diario Oficial» ya no se lee como multa diaria.
+
 ### Informes PDF/DOCX con respaldo documental (DocuMind 2.0, M7)
 - Nuevo `POST /api/v1/reports` y `GET /api/v1/reports/templates`, con la página **Informes** en el menú. Cuatro plantillas: ejecutivo (documentos, categorías, estado de procesamiento y campos clave), vencimientos (fechas de vencimiento, pago y término de campos extraídos y del texto, en ventanas de 30, 60 y 90 días desde una fecha de corte), financiero (montos por documento y totales por moneda y campo, separando lo verificado por una persona; no es contabilidad oficial) y auditoría de extracción (campos, confianza, evidencia, correcciones y pendientes de revisión).
 - Cada fila sale de un dato guardado en DocuMind y cita su documento y página con el fragmento literal, o el campo extraído con su estado de verificación. Una sección sin datos lo dice; no se completa con supuestos. Las fechas numéricas se leen como día/mes/año; las imposibles (31/02) quedan como «no interpretables» y no se corrigen. Nunca se suman monedas ni campos distintos.
