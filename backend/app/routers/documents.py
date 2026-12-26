@@ -29,7 +29,15 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, automations, clause_compare, field_index, plans, vector_index
+from app import (
+    api_support,
+    approvals,
+    automations,
+    clause_compare,
+    field_index,
+    plans,
+    vector_index,
+)
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -1334,10 +1342,16 @@ def approve_review(
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, object] | JSONResponse:
-    """Human sign-off. Refused while any flagged field is still unverified."""
+    """Human sign-off. Refused while any flagged field is still unverified.
+
+    Refused (409 ``APPROVAL_WORKFLOW_REQUIRED``) for everyone, people and API keys, admins included, while
+    the document has a pending approval request or an active approval flow (M13) applies to it: then
+    only the flow's final approval signs the extraction off."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member, scope="documents:write")
-    require_document(db, org_id, user, document_id, write=True)
+    document = require_document(db, org_id, user, document_id, write=True)
+    if approvals.workflow_required(db, org_id, document):
+        raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
     run = _latest_run(db, org_id, document_id)
     pending = sign_off_extraction(db, org_id, run, user)
     if pending:

@@ -156,6 +156,14 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
     APPROVAL_WORKFLOW_IN_USE: "El flujo tiene solicitudes en curso: páusalo en vez de eliminarlo.",
     APPROVAL_WORKFLOW_NOT_APPLICABLE: "Ese flujo no aplica a este documento (proyecto o categoría).",
     NO_APPROVAL_WORKFLOW: "Ningún flujo activo aplica a este documento.",
+    APPROVAL_WORKFLOW_OVERRIDE_DENIED:
+      "Solo un administrador puede elegir otro flujo: este documento usa el flujo que le corresponde.",
+    APPROVAL_WORKFLOW_REQUIRED:
+      "Este documento se aprueba con su flujo de aprobación (en Aprobaciones), no con la aprobación directa.",
+    APPROVAL_RUN_CHANGED:
+      "El documento se volvió a procesar después de abrir la solicitud: cancélala y abre una nueva.",
+    APPROVAL_SAME_PERSON: "Ya aprobaste una etapa anterior: cada etapa la decide otra persona.",
+    EXTRACTION_NOT_FOUND: "El documento aún no tiene una extracción completada para aprobar.",
     APPROVAL_ALREADY_PENDING: "Este documento ya tiene una solicitud de aprobación en curso.",
     APPROVAL_REQUEST_NOT_FOUND: "No encontramos esa solicitud o no tienes acceso a ella.",
     APPROVAL_CLOSED: "La solicitud ya está cerrada.",

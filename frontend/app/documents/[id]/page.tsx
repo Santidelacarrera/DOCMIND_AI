@@ -6,6 +6,7 @@ import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
+import { approvalErrorMessage } from "../../../lib/approvals";
 import { sourceLabel } from "../../../lib/classification";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
@@ -319,7 +320,7 @@ function DocumentViewerInner() {
       setError(
         body.pending_fields?.length
           ? `Aún faltan campos por revisar: ${body.pending_fields.join(", ")}`
-          : body.detail || "No se pudo aprobar la revisión.",
+          : approvalErrorMessage(body.detail, body.detail || "No se pudo aprobar la revisión."),
       );
       return;
     }

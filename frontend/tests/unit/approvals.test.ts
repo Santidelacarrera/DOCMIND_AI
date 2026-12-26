@@ -76,6 +76,13 @@ describe("labels", () => {
       approvalErrorMessage({ code: "REVIEW_INCOMPLETE", pending_fields: ["total_amount"] }, "x"),
       /total_amount/,
     );
+    assert.match(approvalErrorMessage("APPROVAL_WORKFLOW_REQUIRED", "x"), /flujo de aprobación/);
+    assert.match(
+      approvalErrorMessage({ code: "APPROVAL_WORKFLOW_OVERRIDE_DENIED", workflow_id: "w1" }, "x"),
+      /Solo un administrador/,
+    );
+    assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a procesar/);
+    assert.match(approvalErrorMessage("APPROVAL_SAME_PERSON", "x"), /otra persona/);
     assert.equal(approvalErrorMessage("UNKNOWN", "respaldo"), "respaldo");
     assert.equal(approvalErrorMessage(null, "respaldo"), "respaldo");
   });

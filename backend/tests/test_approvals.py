@@ -7,6 +7,7 @@ marcada para revisión hasta que alguien confirma ese campo; el OCR falso clasif
 
 import json
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from app.models import (
     ExtractionRun,
     OrganizationMember,
     Role,
+    RunStatus,
 )
 from app.routers import approvals as approvals_router
 from tests.conftest import make_pdf
@@ -459,6 +461,198 @@ def test_editing_a_flow_does_not_change_an_open_request(client: Any, register: A
     assert patched.status_code == 200 and len(patched.json()["steps"]) == 2
     assert patched.json()["name"] == "Nuevo nombre"
     assert o.decide(req["id"], a, 0).json()["status"] == "approved"
+
+
+# ------------------------------------------------------------------- no way around the flow (#255)
+
+
+def _review_approve(o: Org, doc: str, headers: dict[str, str]) -> Any:
+    return o.client.post(f"/api/v1/documents/{doc}/review/approve?organization_id={o.org}", headers=headers)
+
+
+def _api_key(o: Org, scopes: list[str]) -> dict[str, str]:
+    response = o.client.post(
+        f"/api/v1/api-keys?organization_id={o.org}&name=clave-sintetica", json=scopes, headers=o.owner.headers
+    )
+    assert response.status_code in (200, 201), response.text
+    return {"Authorization": f"Bearer {response.json()['key']}"}
+
+
+def test_a_member_cannot_open_a_request_on_a_lighter_flow(client: Any, register: Any) -> None:
+    """Seguridad #255: with a 3-step flow for the project and a 1-step one for the whole organization, a
+    member naming the general flow used to get a request one vote away from approved."""
+    o = Org(client, register)
+    requester, peer = o.member("solicitante"), o.member("colega")
+    strict = o.made([MEMBER_STEP, MEMBER_STEP, ADMIN_STEP], name="Proyecto p1", project_id=o.project)
+    general = o.made([MEMBER_STEP], name="General")
+    doc = o.document()
+
+    refused = o.open(doc, requester, workflow_id=general["id"])
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == {"code": "APPROVAL_WORKFLOW_OVERRIDE_DENIED", "workflow_id": strict["id"]}
+    with SessionLocal() as db:
+        assert db.scalars(select(ApprovalRequest)).all() == []
+    # The one vote that used to approve the document now has no request to land on, and the one-step
+    # approval is closed too while the flow applies.
+    assert _review_approve(o, doc, peer.headers).json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    assert _run(doc).reviewed_at is None
+
+    # Naming the flow that applies, or none, opens the strict one.
+    req = o.opened(doc, requester, workflow_id=strict["id"])
+    assert req["workflow_id"] == strict["id"] and len(req["steps"]) == 3
+    o.client.post(f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}", headers=requester.headers)
+    assert o.opened(doc, requester)["workflow_id"] == strict["id"]
+
+    # An admin may choose another applicable flow (documented); the choice is audited apart.
+    other_doc = o.document()
+    chosen = o.opened(other_doc, workflow_id=general["id"])
+    assert chosen["workflow_id"] == general["id"]
+    assert "approval_request.workflow_override" in _actions(o.org)
+    # ... but never one that does not apply to the document.
+    contracts = o.made([MEMBER_STEP], name="Contratos", applies_to="contract")
+    assert o.open(o.document(), workflow_id=contracts["id"]).json()["detail"] == "APPROVAL_WORKFLOW_NOT_APPLICABLE"
+
+
+def test_review_approve_is_refused_while_a_flow_applies(client: Any, register: Any) -> None:
+    """Seguridad #255: the creator blocked by separation of duties (403 in decide) used to sign the
+    extraction off through /review/approve, and so did an API key with documents:write."""
+    o = Org(client, register)
+    creator, approver = o.member("solicitante"), o.member("aprobador")
+    key = _api_key(o, ["documents:read", "documents:write"])
+    flow = o.made([MEMBER_STEP])
+    doc = o.document()  # flagged field confirmed: nothing else stands in the way of a sign-off
+
+    # An active flow applies, even before any request is opened.
+    for headers in (creator.headers, o.owner.headers, key):
+        response = _review_approve(o, doc, headers)
+        assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    req = o.opened(doc, creator)
+    assert o.decide(req["id"], creator, 0).json()["detail"] == "SEPARATION_OF_DUTIES"
+    for headers in (creator.headers, o.owner.headers, key):
+        response = _review_approve(o, doc, headers)
+        assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    assert _run(doc).reviewed_at is None
+    assert "extraction.approve" not in _actions(o.org)
+
+    # A paused flow still leaves the pending request in charge.
+    client.patch(f"/api/v1/approvals/workflows/{flow['id']}?organization_id={o.org}", json={"active": False},
+                 headers=o.owner.headers)
+    assert _review_approve(o, doc, o.owner.headers).json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    client.patch(f"/api/v1/approvals/workflows/{flow['id']}?organization_id={o.org}", json={"active": True},
+                 headers=o.owner.headers)
+
+    # The legitimate way still works: the flow's final approval signs the extraction off.
+    done = o.decide(req["id"], approver, 0)
+    assert done.status_code == 200 and done.json()["status"] == "approved"
+    run = _run(doc)
+    assert run.reviewed_at is not None and str(run.reviewed_by) == approver.user
+
+
+def test_review_approve_without_an_active_flow_is_unchanged(client: Any, register: Any) -> None:
+    """Regression: no active flow and no pending request, the one-step approval works as before."""
+    o = Org(client, register)
+    member = o.member("revisora")
+    o.made([MEMBER_STEP], applies_to="contract")  # applies to other documents only
+    paused = o.made([MEMBER_STEP], name="Pausado", active=False)
+    doc = o.document(confirm=False)
+    incomplete = _review_approve(o, doc, member.headers)
+    assert incomplete.status_code == 409 and incomplete.json()["pending_fields"] == ["total_amount"]
+    o.confirm(doc)
+    approved = _review_approve(o, doc, member.headers)
+    assert approved.status_code == 200 and approved.json()["status"] == "approved"
+    assert str(_run(doc).reviewed_by) == member.user
+
+    # A request that was cancelled leaves nothing pending: once its flow is paused again, the one-step
+    # approval is back.
+    other = o.document()
+    client.patch(f"/api/v1/approvals/workflows/{paused['id']}?organization_id={o.org}", json={"active": True},
+                 headers=o.owner.headers)
+    req = o.opened(other)
+    client.post(f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}", headers=o.owner.headers)
+    client.patch(f"/api/v1/approvals/workflows/{paused['id']}?organization_id={o.org}", json={"active": False},
+                 headers=o.owner.headers)
+    assert _review_approve(o, other, member.headers).status_code == 200
+
+
+def test_a_request_signs_off_only_the_run_it_was_opened_on(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a, b = o.member("ana"), o.member("beto")
+    o.made([MEMBER_STEP, MEMBER_STEP])
+    doc = o.document()
+    req = o.opened(doc)
+    old = _run(doc)
+    assert o.decide(req["id"], a, 0).status_code == 200
+    # The document was reprocessed meanwhile (synthetic newer completed run).
+    with SessionLocal.begin() as db:
+        newer = ExtractionRun(
+            organization_id=old.organization_id, document_id=old.document_id, provider="mock",
+            status=RunStatus.completed, result={}, validation_issues=[],
+            created_at=old.created_at + timedelta(minutes=1),
+        )
+        db.add(newer)
+    stale = o.decide(req["id"], b, 1)
+    assert stale.status_code == 409 and stale.json()["detail"] == "APPROVAL_RUN_CHANGED"
+    assert len(_decisions(req["id"])) == 1
+    with SessionLocal() as db:
+        assert all(r.reviewed_at is None for r in db.scalars(select(ExtractionRun)).all())
+    # Rejecting a stale request is still possible; reopening picks the new run.
+    assert o.decide(req["id"], b, 1, "reject").json()["status"] == "rejected"
+    fresh = o.opened(doc)
+    assert fresh["extraction_run_id"] == str(newer.id)
+    assert o.decide(fresh["id"], a, 0).status_code == 200
+    assert o.decide(fresh["id"], b, 1).json()["status"] == "approved"
+    with SessionLocal() as db:
+        signed = db.get(ExtractionRun, newer.id)
+        assert signed is not None and signed.reviewed_at is not None
+        stale_run = db.get(ExtractionRun, old.id)
+        assert stale_run is not None and stale_run.reviewed_at is None
+
+
+def test_no_extraction_run_means_no_request_and_a_lost_run_blocks_approval(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a = o.member("ana")
+    o.made([MEMBER_STEP])
+    unprocessed = o.owner.upload(o.project, make_pdf(1), "sin-procesar-sintetico.pdf").json()["document_id"]
+    response = o.open(unprocessed)
+    assert response.status_code == 409 and response.json()["detail"] == "EXTRACTION_NOT_FOUND"
+    # A request whose run disappeared (the foreign key sets it null) cannot be approved.
+    req = o.opened(o.document())
+    with SessionLocal.begin() as db:
+        db.execute(update(ApprovalRequest).where(ApprovalRequest.id == uuid.UUID(req["id"]))
+                   .values(extraction_run_id=None))
+    lost = o.decide(req["id"], a, 0)
+    assert lost.status_code == 409 and lost.json()["detail"] == "APPROVAL_RUN_CHANGED"
+    assert _decisions(req["id"]) == []
+
+
+def test_each_step_is_decided_by_a_different_person(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    a, b = o.member("ana"), o.member("beto")
+    boss = o.person("jefa", Role.admin)
+    o.made([MEMBER_STEP, MEMBER_STEP, ADMIN_STEP])
+    req = o.opened(o.document())
+    assert o.decide(req["id"], a, 0).json()["current_step"] == 1
+    # a approved step 0: a does not decide step 1, and is not asked to.
+    for decision in ("approve", "reject"):
+        same = o.decide(req["id"], a, 1, decision)
+        assert same.status_code == 403 and same.json()["detail"] == "APPROVAL_SAME_PERSON"
+    assert o.get(req["id"], a).json()["can_decide"] is False
+    assert o.listing(a, "&awaiting_me=true")["items"] == []
+    assert [r["id"] for r in o.listing(b, "&awaiting_me=true")["items"]] == [req["id"]]
+    assert o.decide(req["id"], b, 1).json()["current_step"] == 2
+    # An admin who approved a member step does not decide the admin step either.
+    second = o.opened(o.document())
+    assert o.decide(second["id"], boss, 0).status_code == 200
+    assert o.decide(second["id"], boss, 1).json()["detail"] == "APPROVAL_SAME_PERSON"
+    assert o.decide(second["id"], b, 1).status_code == 200
+    assert o.decide(second["id"], boss, 2).json()["detail"] == "APPROVAL_SAME_PERSON"
+    # The boss's inbox keeps the request where the boss approved nothing before, not the other one.
+    assert [r["id"] for r in o.listing(boss, "&awaiting_me=true")["items"]] == [req["id"]]
+    assert o.decide(req["id"], boss, 2).json()["status"] == "approved"
+    assert approvals.already_involved([(0, "approve")], 1) is True
+    assert approvals.already_involved([(0, "reject")], 1) is False
+    assert approvals.already_involved([(1, "approve")], 1) is True
+    assert approvals.already_involved([(2, "approve")], 1) is False
 
 
 # ------------------------------------------------------------------------------- flow administration

@@ -28,7 +28,6 @@ from app.models import (
     ExtractionRun,
     OrganizationMember,
     Role,
-    RunStatus,
     User,
     utcnow,
 )
@@ -207,17 +206,36 @@ def _approvals_at(db: Session, item: ApprovalRequest, step: int) -> int:
 
 def _can_decide(
     db: Session, item: ApprovalRequest, document: Document, user: User, role: Role | None,
-    decided: set[tuple[int, uuid.UUID | None]], levels: dict[uuid.UUID, str | None],
+    own: list[tuple[int, str]], levels: dict[uuid.UUID, str | None],
 ) -> bool:
+    """Whether ``user`` may decide the current step; ``own`` is the (step, decision) pairs the user
+    already recorded on this request."""
     if item.status != approvals.PENDING or item.current_step >= len(item.steps):
         return False
-    if approvals.blocked_by_separation(item, user.id) or (item.current_step, user.id) in decided:
+    if approvals.blocked_by_separation(item, user.id) or approvals.already_involved(own, item.current_step):
         return False
     if not approvals.may_decide(item.steps[item.current_step], role, user.id):
         return False
     if document.project_id not in levels:
         levels[document.project_id] = project_level(db, item.organization_id, user, document.project_id)
     return levels[document.project_id] in (FULL, WRITE)
+
+
+def _own_decisions(
+    db: Session, org_id: uuid.UUID, user: User, request_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[int, str]]]:
+    out: dict[uuid.UUID, list[tuple[int, str]]] = {}
+    if not request_ids:
+        return out
+    for request_id, step, decision in db.execute(
+        select(ApprovalDecision.request_id, ApprovalDecision.step, ApprovalDecision.decision).where(
+            ApprovalDecision.organization_id == org_id,
+            ApprovalDecision.user_id == user.id,
+            ApprovalDecision.request_id.in_(request_ids),
+        )
+    ).all():
+        out.setdefault(request_id, []).append((step, decision))
+    return out
 
 
 def _request_out(item: ApprovalRequest, document: Document, *, can_decide: bool) -> dict[str, Any]:
@@ -242,8 +260,8 @@ def _request_out(item: ApprovalRequest, document: Document, *, can_decide: bool)
 
 def _detail(db: Session, item: ApprovalRequest, document: Document, user: User, role: Role | None) -> dict[str, Any]:
     rows = _decisions(db, item)
-    decided = {(d.step, d.user_id) for d, _ in rows}
-    out = _request_out(item, document, can_decide=_can_decide(db, item, document, user, role, decided, {}))
+    own = [(d.step, d.decision) for d, _ in rows if d.user_id == user.id]
+    out = _request_out(item, document, can_decide=_can_decide(db, item, document, user, role, own, {}))
     out["decisions"] = [
         {
             "id": str(d.id),
@@ -397,40 +415,42 @@ def create_request(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Open a request for a document the caller can change. The flow is the one that applies to the
-    document (its project, then its category), or ``workflow_id`` if given and applicable."""
+    """Open a request for a document the caller can change.
+
+    The flow is always the one that applies to the document (its project first, then its category, see
+    :func:`app.approvals.matching_workflows`). ``workflow_id`` is optional: a member may only name that
+    same flow (any other is 422 ``APPROVAL_WORKFLOW_OVERRIDE_DENIED``, so nobody picks a lighter flow);
+    an admin may name another flow that applies to the document, and that choice is audited as
+    ``approval_request.workflow_override``. The request signs off the newest completed extraction run,
+    so a document without one cannot be sent for approval (409 ``EXTRACTION_NOT_FOUND``)."""
     enforce(request, "approvals-write", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member)
+    role = member.role if member else None
     document = require_document(db, org_id, user, payload.document_id, write=True)
+    candidates = approvals.matching_workflows(db, org_id, document)
+    override = False
     if payload.workflow_id is not None:
         workflow = _workflow(db, org_id, payload.workflow_id)
         if not approvals.applies(workflow, document):
             raise HTTPException(422, "APPROVAL_WORKFLOW_NOT_APPLICABLE")
+        expected = candidates[0] if candidates else None
+        if expected is None or workflow.id != expected.id:
+            if role not in _ADMINS:
+                raise HTTPException(422, {
+                    "code": "APPROVAL_WORKFLOW_OVERRIDE_DENIED",
+                    "workflow_id": str(expected.id) if expected else None,
+                })
+            override = True
     else:
-        candidates = approvals.matching_workflows(db, org_id, document)
         if not candidates:
             raise HTTPException(409, "NO_APPROVAL_WORKFLOW")
         workflow = candidates[0]
-    already = db.scalar(
-        select(ApprovalRequest.id).where(
-            ApprovalRequest.organization_id == org_id,
-            ApprovalRequest.document_id == document.id,
-            ApprovalRequest.status == approvals.PENDING,
-        )
-    )
-    if already is not None:
+    if approvals.pending_request_id(db, org_id, document.id) is not None:
         raise HTTPException(409, "APPROVAL_ALREADY_PENDING")
-    run_id = db.scalar(
-        select(ExtractionRun.id)
-        .where(
-            ExtractionRun.organization_id == org_id,
-            ExtractionRun.document_id == document.id,
-            ExtractionRun.status == RunStatus.completed,
-        )
-        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
-        .limit(1)
-    )
+    run_id = approvals.latest_completed_run_id(db, org_id, document.id)
+    if run_id is None:
+        raise HTTPException(409, "EXTRACTION_NOT_FOUND")
     now = utcnow()
     item = ApprovalRequest(
         organization_id=org_id, workflow_id=workflow.id, document_id=document.id, extraction_run_id=run_id,
@@ -445,8 +465,10 @@ def create_request(
         db.rollback()
         raise HTTPException(409, "APPROVAL_ALREADY_PENDING") from None
     audit(db, "approval_request.create", "approval_request", str(item.id), user, org_id)
+    if override:
+        audit(db, "approval_request.workflow_override", "approval_request", str(item.id), user, org_id)
     db.commit()
-    return _detail(db, item, document, user, member.role if member else None)
+    return _detail(db, item, document, user, role)
 
 
 @router.get("/api/v1/approvals/requests")
@@ -488,35 +510,15 @@ def list_requests(
     levels: dict[uuid.UUID, str | None] = {}
     if awaiting_me:
         rows = db.execute(query.order_by(*order).limit(MAX_INBOX_SCAN)).all()
-        mine = set(db.execute(
-            select(ApprovalDecision.request_id, ApprovalDecision.step).where(
-                ApprovalDecision.organization_id == org_id,
-                ApprovalDecision.user_id == user.id,
-                ApprovalDecision.request_id.in_([r.id for r, _ in rows]),
-            )
-        ).all())
-        waiting = [
-            (r, d) for r, d in rows
-            if (r.id, r.current_step) not in mine
-            and _can_decide(db, r, d, user, role, set(), levels)
-        ]
+        mine = _own_decisions(db, org_id, user, [r.id for r, _ in rows])
+        waiting = [(r, d) for r, d in rows if _can_decide(db, r, d, user, role, mine.get(r.id, []), levels)]
         page, total = waiting[offset: offset + limit], len(waiting)
         flags = [True] * len(page)
     else:
         total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
         page = list(db.execute(query.order_by(*order).limit(limit).offset(offset)).all())
-        page_ids = [r.id for r, _ in page]
-        mine = set(db.execute(
-            select(ApprovalDecision.request_id, ApprovalDecision.step).where(
-                ApprovalDecision.organization_id == org_id,
-                ApprovalDecision.user_id == user.id,
-                ApprovalDecision.request_id.in_(page_ids),
-            )
-        ).all()) if page_ids else set()
-        flags = [
-            (r.id, r.current_step) not in mine and _can_decide(db, r, d, user, role, set(), levels)
-            for r, d in page
-        ]
+        mine = _own_decisions(db, org_id, user, [r.id for r, _ in page])
+        flags = [_can_decide(db, r, d, user, role, mine.get(r.id, []), levels) for r, d in page]
     return {
         "items": [_request_out(r, d, can_decide=flag) for (r, d), flag in zip(page, flags, strict=True)],
         "total": total,
@@ -565,29 +567,45 @@ def decide(
         raise HTTPException(403, "APPROVAL_NOT_ALLOWED")
     # Deciding changes the document's state: the same project write access as the one-step approval.
     require_document(db, org_id, user, document.id, write=True, not_found="APPROVAL_REQUEST_NOT_FOUND")
-    already = db.scalar(
-        select(ApprovalDecision.id).where(
-            ApprovalDecision.organization_id == org_id,
-            ApprovalDecision.request_id == item.id,
-            ApprovalDecision.step == step_index,
-            ApprovalDecision.user_id == user.id,
-        )
-    )
-    if already is not None:
+    own = [
+        (int(step_no), str(value))
+        for step_no, value in db.execute(
+            select(ApprovalDecision.step, ApprovalDecision.decision).where(
+                ApprovalDecision.organization_id == org_id,
+                ApprovalDecision.request_id == item.id,
+                ApprovalDecision.user_id == user.id,
+            )
+        ).all()
+    ]
+    if any(step_no == step_index for step_no, _ in own):
         raise HTTPException(409, "APPROVAL_ALREADY_DECIDED")
+    if approvals.already_involved(own, step_index):
+        # Each step is a different person: whoever approved an earlier step does not decide this one.
+        raise HTTPException(403, "APPROVAL_SAME_PERSON")
+
+    # The request signs off the run that was current when it was opened. A newer completed run (the
+    # document was reprocessed) or a run that is gone means the approvers would sign something they did
+    # not see: approvals are refused, the request has to be cancelled (or rejected) and opened again.
+    stale = item.extraction_run_id is None or approvals.latest_completed_run_id(
+        db, org_id, document.id
+    ) != item.extraction_run_id
+    if payload.decision == "approve" and stale:
+        raise HTTPException(409, "APPROVAL_RUN_CHANGED")
 
     last = step_index == len(item.steps) - 1
     completes = payload.decision == "approve" and _approvals_at(db, item, step_index) + 1 >= int(
         step.get("required_approvals", 1)
     )
-    if payload.decision == "approve" and completes and last and item.extraction_run_id is not None:
+    if payload.decision == "approve" and completes and last:
         run = db.scalar(
             select(ExtractionRun).where(
                 ExtractionRun.id == item.extraction_run_id, ExtractionRun.organization_id == org_id
             )
         )
+        if run is None:
+            raise HTTPException(409, "APPROVAL_RUN_CHANGED")
         # The one-step approval function: refuses (and changes nothing) while flagged fields are unverified.
-        if run is not None and run.reviewed_at is None:
+        if run.reviewed_at is None:
             pending = sign_off_extraction(db, org_id, run, user)
             if pending:
                 db.rollback()
