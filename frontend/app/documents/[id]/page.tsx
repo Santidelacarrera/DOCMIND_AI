@@ -70,6 +70,8 @@ type DuplicateCandidate = {
   reasons: string[];
   similarity: number | null;
   shared_keys: Array<{ folio: string; rut: string }>;
+  // Key fields both documents have with different values (two invoices of one template).
+  different_key_fields?: string[];
 };
 
 type DuplicatesPayload = { text_fingerprint: boolean; candidates: DuplicateCandidate[]; truncated: boolean };
@@ -80,6 +82,8 @@ const DUPLICATE_REASONS: Record<string, string> = {
   similar: "Texto parecido",
   same_key_fields: "Mismo folio y RUT",
 };
+
+const KEY_FIELD_LABELS: Record<string, string> = { folio: "folio", total: "total" };
 
 type ExtractionPayload = {
   run_id: string;
@@ -849,6 +853,14 @@ function DocumentViewerInner() {
                           </span>
                         ))}
                       </div>
+                      {(c.different_key_fields ?? []).length > 0 && (
+                        <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                          Distinto {(c.different_key_fields ?? []).map((k) => KEY_FIELD_LABELS[k] ?? k).join(" y ")}
+                          {(c.different_key_fields ?? []).includes("folio")
+                            ? ": probablemente otro documento de la misma plantilla."
+                            : "."}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>

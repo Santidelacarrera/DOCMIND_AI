@@ -41,6 +41,10 @@
 - Página web `/classification` («Clasificación» en el menú) con editor de reglas, prueba contra un documento, reclasificación y bandeja de pendientes; el detalle del documento muestra el origen de la categoría.
 - Usa la migración `0021_classification_rules` (tabla `classification_rules` con política RLS y dos columnas en `documents`).
 
+### Duplicados: facturas de una misma plantilla (notas de QA y seguridad)
+- Dos facturas distintas de la misma plantilla (mismo emisor, otro folio y monto) ya no salen como «texto casi idéntico»: si ambos documentos tienen folio indexado y los folios difieren, el parecido de texto baja a «parecido» y la respuesta trae `different_key_fields` (`folio`, `total`). La pestaña «Duplicados» lo muestra.
+- La migración `0020_document_text_simhash` lleva su propia copia de la función SimHash y ya no importa código de la aplicación; una prueba verifica que ambas den el mismo valor.
+
 ### Informes PDF/DOCX con respaldo documental (DocuMind 2.0, M7)
 - Nuevo `POST /api/v1/reports` y `GET /api/v1/reports/templates`, con la página **Informes** en el menú. Cuatro plantillas: ejecutivo (documentos, categorías, estado de procesamiento y campos clave), vencimientos (fechas de vencimiento, pago y término de campos extraídos y del texto, en ventanas de 30, 60 y 90 días desde una fecha de corte), financiero (montos por documento y totales por moneda y campo, separando lo verificado por una persona; no es contabilidad oficial) y auditoría de extracción (campos, confianza, evidencia, correcciones y pendientes de revisión).
 - Cada fila sale de un dato guardado en DocuMind y cita su documento y página con el fragmento literal, o el campo extraído con su estado de verificación. Una sección sin datos lo dice; no se completa con supuestos. Las fechas numéricas se leen como día/mes/año; las imposibles (31/02) quedan como «no interpretables» y no se corrigen. Nunca se suman monedas ni campos distintos.
