@@ -11,7 +11,8 @@ from app import (
 from app.db import Base
 
 TENANT = {*rls.TENANT_TABLES, *rls.TENANT_TABLES_0011, *rls.TENANT_TABLES_0012, *rls.TENANT_TABLES_0014,
-          *rls.TENANT_TABLES_0015, *rls.TENANT_TABLES_0018, *rls.TENANT_TABLES_0019}
+          *rls.TENANT_TABLES_0015, *rls.TENANT_TABLES_0018, *rls.TENANT_TABLES_0019, *rls.TENANT_TABLES_0021,
+          *rls.TENANT_TABLES_0022}
 # Outside tenant isolation on purpose: organizations has its own phase 3 policy (members see theirs);
 # users and password reset tokens belong to a person, not to an organization.
 NOT_TENANT = {"organizations", "users", "password_reset_tokens"}

@@ -14,10 +14,11 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# Markdown images (``![alt](url)`` and ``![alt][ref]``) are found by ``_has_markdown_image``, not by a
+# regex: ``!\[[^\]]*\]\([^)]*\)`` rescans to the end of the text from every ``![``, so a text made of many
+# ``![`` without a ``]`` costs quadratic time (CodeQL py/polynomial-redos).
 _ACTIVE = re.compile(
-    r"!\[[^\]]*\]\([^)]*\)"
-    r"|!\[[^\]]*\]\[[^\]]*\]"
-    r"|<\s*(?:img|script|iframe|object|embed|link|meta|svg|form|style)\b"
+    r"<\s*(?:img|script|iframe|object|embed|link|meta|svg|form|style)\b"
     r"|\bon(?:error|load|click|mouseover|focus|submit)\s*="
     r"|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text/html|image/svg\+xml|text/javascript)",
     re.IGNORECASE,
@@ -85,7 +86,30 @@ def has_active_content(text: str) -> bool:
     Strips invisible/zero-width characters first so obfuscated payloads like ``java\\u200bscript:`` cannot bypass.
     """
     normalized = strip_bidi_and_zero_width(text)
-    return bool(_ACTIVE.search(normalized))
+    return _has_markdown_image(normalized) or bool(_ACTIVE.search(normalized))
+
+
+def _has_markdown_image(text: str) -> bool:
+    """True when ``text`` matches ``!\\[[^\\]]*\\]\\([^)]*\\)`` or ``!\\[[^\\]]*\\]\\[[^\\]]*\\]``, in linear time.
+
+    For an ``![`` at ``i`` the alt text can only end at the first ``]`` after ``i + 1``; the image is
+    there when that ``]`` is followed by ``(`` and some ``)`` comes later, or by ``[`` and some ``]``
+    comes later. Every ``![`` before the same ``]`` shares it, so the ``]`` is searched once per run.
+    """
+    last_paren = text.rfind(")")
+    last_bracket = text.rfind("]")
+    close = -1
+    start = text.find("![")
+    while start != -1:
+        if close < start + 2:
+            close = text.find("]", start + 2)
+            if close == -1:
+                return False
+        after = text[close + 1 : close + 2]
+        if (after == "(" and last_paren > close + 1) or (after == "[" and last_bracket > close + 1):
+            return True
+        start = text.find("![", close + 1)
+    return False
 
 
 def contains_secret_leak(text: str) -> bool:
@@ -110,8 +134,11 @@ def detect_prompt_injection(text: str) -> list[str]:
 def defang_tag(text: str, tag: str) -> str:
     """Defang opening/closing XML-like tags (case-insensitive, tolerant of whitespace and BiDi chars)."""
     cleaned = strip_bidi_and_zero_width(text)
-    pattern = re.compile(rf"<\s*(/?)\s*{re.escape(tag)}\b", re.IGNORECASE)
-    return pattern.sub(lambda m: f"<{m.group(1)}\u200b{tag}", cleaned)
+    # Same tags as ``<\s*(/?)\s*tag\b``, without its two adjacent ``\s*``: when the ``/`` is absent they split
+    # one run of whitespace in every way, so ``<`` and many spaces cost quadratic time (whole documents pass
+    # through here before the LLM sees them).
+    pattern = re.compile(rf"<\s*(?:(/)\s*)?{re.escape(tag)}\b", re.IGNORECASE)
+    return pattern.sub(lambda m: f"<{m.group(1) or ''}\u200b{tag}", cleaned)
 
 
 def safe_attribute(value: str, limit: int = MAX_SOURCE_CHARS) -> str:

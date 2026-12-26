@@ -814,6 +814,8 @@ def document(
         "size_bytes": item.size_bytes,
         "pages": item.page_count,
         "category": item.category,
+        "category_source": item.category_source,
+        "category_needs_review": bool(item.category_needs_review),
         "tags": list(item.tags or []),
         "tables_detected": item.tables_detected,
         "protected": bool(item.protected),
@@ -880,6 +882,10 @@ def update_document_metadata(
         item.protected = bool(payload.protected)
     if payload.category is not None:
         item.category = payload.category.strip().lower()[:64] or None
+        # A person's choice (M3): processing and reclassification never replace it, and it leaves the
+        # classification review queue. Clearing it hands the document back to automatic classification.
+        item.category_source = "manual" if item.category else None
+        item.category_needs_review = False
     if payload.tags is not None:
         cleaned = sorted({t.strip().lower()[:40] for t in payload.tags if t.strip()})[:20]
         item.tags = cleaned
@@ -888,6 +894,7 @@ def update_document_metadata(
     return {
         "id": str(item.id),
         "category": item.category,
+        "category_source": item.category_source,
         "tags": list(item.tags or []),
         "protected": bool(item.protected),
     }

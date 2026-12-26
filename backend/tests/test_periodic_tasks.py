@@ -24,6 +24,7 @@ EXPECTED = {
     "reconcile-storage": ("app.worker.reconcile_storage", 86400),
     # Agent plans (M8): resume plans whose worker died or whose broker message was lost.
     "recover-stuck-agent-plans": ("app.worker.recover_stuck_plans", 60),
+    "evaluate-due-alerts": ("app.worker.evaluate_due_alerts", 3600),
 }
 # ContextRAG sync retirement phase 2: these tasks no longer exist.
 RETIRED = {"deliver-contextrag-events": "app.worker.deliver_contextrag_events",
