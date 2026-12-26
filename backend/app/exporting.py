@@ -3,7 +3,8 @@
 Every exported value is untrusted (file names, tags and extracted text come from documents and users),
 so each cell goes through the same steps before it is written:
 
-1. characters XML 1.0 forbids (``\\x00``-``\\x08``, ``\\x0b``, ``\\x0c``, ``\\x0e``-``\\x1f``) are removed.
+1. characters XML 1.0 forbids (``\\x00``-``\\x08``, ``\\x0b``, ``\\x0c``, ``\\x0e``-``\\x1f``, lone
+   surrogates ``\\ud800``-``\\udfff`` and the non-characters ``\\ufffe``/``\\uffff``) are removed.
    This happens *before* step 2: removing them afterwards would turn ``"\\x01=HYPERLINK(...)"`` back
    into a formula;
 2. in the spreadsheet formats a value that a spreadsheet would read as a formula (it starts, after any
@@ -14,6 +15,11 @@ so each cell goes through the same steps before it is written:
 DOCX and PDF reuse the dependency-free writers of :mod:`app.report_render`, which escape the text for
 XML and PDF strings. A ``notice`` (for example that the export was truncated) is written into the file
 itself: last row of a CSV or XLSX, a paragraph before the table of a DOCX or PDF.
+
+Size: CSV and XLSX are written in one pass (XLSX in openpyxl's write-only mode, so 5000 rows take a
+fraction of a second). DOCX and PDF lay every row out and cost far more per row, so they hold at most
+``MAX_RENDERED_ROWS`` rows: a longer table is cut there, with a notice in the file and the
+``X-Export-Truncated``/``X-Export-Rows`` headers.
 """
 
 import csv
@@ -28,7 +34,7 @@ from typing import Literal
 from fastapi.responses import Response
 
 from app import report_render
-from app.api_support import content_disposition, sanitize_filename
+from app.api_support import XML_ILLEGAL_PATTERN, content_disposition, sanitize_filename
 
 ExportFormat = Literal["csv", "xlsx", "docx", "pdf"]
 FORMATS: tuple[ExportFormat, ...] = ("csv", "xlsx", "docx", "pdf")
@@ -39,11 +45,21 @@ MEDIA_TYPES: dict[str, str] = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pdf": "application/pdf",
 }
-# Same set as openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE (kept here so CSV, DOCX and PDF clean identically).
-ILLEGAL_CHARACTERS_RE = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")
+# Every character XML 1.0 forbids: the set of api_support.neutralize_formula, wider than openpyxl's own
+# ILLEGAL_CHARACTERS_RE (which lets U+FFFE/U+FFFF and lone surrogates through and so breaks the XLSX).
+ILLEGAL_CHARACTERS_RE = re.compile(XML_ILLEGAL_PATTERN)
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 MAX_DOC_CELL_CHARS = 1200  # a DOCX/PDF cell; CSV/XLSX keep the whole value
 _XLSX_CELL_LIMIT = 32767  # Excel refuses longer cells
+RENDERED_FORMATS: tuple[ExportFormat, ...] = ("docx", "pdf")
+# DOCX/PDF lay out every row (5000 long rows took 9.5-14 s as PDF): at most this many rows per file.
+MAX_RENDERED_ROWS = 1000
+
+
+def row_limit(fmt: str, spreadsheet_limit: int) -> int:
+    """How many rows an export of ``fmt`` may hold: ``spreadsheet_limit`` for CSV/XLSX, at most
+    ``MAX_RENDERED_ROWS`` for DOCX/PDF."""
+    return min(spreadsheet_limit, MAX_RENDERED_ROWS) if fmt in RENDERED_FORMATS else spreadsheet_limit
 
 
 @dataclass(frozen=True)
@@ -55,7 +71,7 @@ class ExportFile:
 
 
 def clean_text(value: str) -> str:
-    """``value`` without the control characters XML 1.0 (and so XLSX and DOCX) cannot hold."""
+    """``value`` without the characters XML 1.0 (and so XLSX and DOCX) cannot hold."""
     return ILLEGAL_CHARACTERS_RE.sub("", value)
 
 
@@ -107,21 +123,23 @@ def _csv(columns: Sequence[str], rows: Sequence[Sequence[object]], notice: str |
 
 def _xlsx(columns: Sequence[str], rows: Sequence[Sequence[object]], title: str, notice: str | None) -> bytes:
     from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
 
-    workbook = Workbook()
-    sheet = workbook.active
-    assert sheet is not None
-    sheet.title = re.sub(r"[\[\]:*?/\\]", "", clean_text(title))[:31] or "Datos"
+    # Write-only mode streams the rows: no sheet[max_row] lookup per row (that made 5000 rows take ~8 s).
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet(re.sub(r"[\[\]:*?/\\]", "", clean_text(title))[:31] or "Datos")
 
     def put(values: Sequence[object]) -> None:
-        cells = []
+        cells: list[object] = []
         for value in values:
             cell = spreadsheet_cell(value)
-            cells.append(cell[:_XLSX_CELL_LIMIT] if isinstance(cell, str) else cell)
+            if isinstance(cell, str):
+                text = WriteOnlyCell(sheet, value=cell[:_XLSX_CELL_LIMIT])
+                text.data_type = "s"  # text stays text, whatever it looks like
+                cells.append(text)
+            else:
+                cells.append(cell)
         sheet.append(cells)
-        for cell in sheet[sheet.max_row]:
-            if isinstance(cell.value, str):
-                cell.data_type = "s"  # text stays text, whatever it looks like
 
     put(columns)
     for row in rows:
@@ -176,6 +194,15 @@ def export_table(
         raise ValueError(f"unsupported export format: {fmt}")
     if not columns:
         raise ValueError("an export needs at least one column")
+    headers: dict[str, str] = {}
+    if fmt in RENDERED_FORMATS and len(rows) > MAX_RENDERED_ROWS:
+        rows = rows[:MAX_RENDERED_ROWS]
+        cut = (
+            f"El {fmt.upper()} muestra solo las primeras {MAX_RENDERED_ROWS} filas; "
+            "exporta en CSV o XLSX para obtener todas."
+        )
+        notice = f"{notice} {cut}" if notice else cut
+        headers = {"X-Export-Truncated": "true", "X-Export-Rows": str(len(rows))}
     if fmt == "csv":
         content = _csv(columns, rows, notice)
     elif fmt == "xlsx":
@@ -184,7 +211,7 @@ def export_table(
         blocks = _blocks(columns, rows, title, notice, details, widths)
         render = report_render.render_docx if fmt == "docx" else report_render.render_pdf
         content = render(blocks, title=document_cell(title))
-    return ExportFile(content, MEDIA_TYPES[fmt], export_filename(filename, fmt))
+    return ExportFile(content, MEDIA_TYPES[fmt], export_filename(filename, fmt), headers)
 
 
 def export_filename(stem: str, fmt: str) -> str:

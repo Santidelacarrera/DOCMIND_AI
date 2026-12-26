@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from app import clause_compare, report_render, rut
-from app.api_support import neutralize_formula
+from app.api_support import neutralize_formula, strip_xml_illegal
 from app.ingestion.answering import ABSTENTION, terms
 from app.ingestion.entities import RuleConfig, RuleEntityDetector
 from app.ingestion.pii import es_dni_ok, phone_ok
@@ -516,10 +516,10 @@ def export_comparison(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str
         return out.getvalue().encode("utf-8"), "text/csv", "comparison.csv"
 
     from openpyxl import Workbook
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
     def _xlsx_safe(value: object) -> object:
-        return ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value
+        # Every character XML cannot hold: controls, lone surrogates and U+FFFE/U+FFFF.
+        return strip_xml_illegal(value) if isinstance(value, str) else value
 
     wb = Workbook()
     ws = wb.active

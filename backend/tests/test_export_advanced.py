@@ -11,17 +11,22 @@ import zipfile
 from typing import Any
 
 import pytest
+from defusedxml import minidom as defused_minidom
 from openpyxl import load_workbook
 from pypdf import PdfReader
 from sqlalchemy import select
 
-from app import exporting, worker
+from app import api_support, exporting, intelligence, worker
+from app import contract_risk as cr
 from app.db import SessionLocal
 from app.models import AuditLog, ExtractionField, ExtractionRun, RunStatus
 from app.routers import documents as documents_router
 
 ATTACK = '\x01=HYPERLINK("http://evil.example.test","x")'
 FORMATS = ("csv", "xlsx", "docx", "pdf")
+# Characters XML 1.0 forbids that openpyxl's own ILLEGAL_CHARACTERS_RE lets through: the two
+# non-characters break every reader of the saved workbook, a lone surrogate breaks the save itself.
+XML_BREAKERS = ("\uffff", "\ufffe", "\ud800")
 
 
 # --------------------------------------------------------------------------- helpers
@@ -278,14 +283,22 @@ def test_hostile_values_stay_text_in_the_document_export(client: Any, register: 
         assert "filename*=UTF-8''extraccion-" in disposition and "%C3%B1" in disposition  # the ñ, percent-encoded
 
 
-def test_document_export_needs_the_exports_scope(client: Any, register: Any) -> None:
+def test_document_export_needs_the_exports_and_the_documents_scope(client: Any, register: Any) -> None:
     acct = register()
-    _processed(acct, acct.project())
+    doc = _processed(acct, acct.project("visible"))
     reader = _key(client, acct, ["documents:read"])
     assert _export(client, acct, headers=reader).status_code == 403
+    # exports:read alone does not list or search documents: the export is a listing too.
     exporter = _key(client, acct, ["exports:read"])
-    assert _export(client, acct, headers=exporter).status_code == 200
+    for fmt in FORMATS:
+        refused = _export(client, acct, "q=visible", fmt=fmt, headers=exporter)
+        assert refused.status_code == 403 and refused.json() == {"detail": "INSUFFICIENT_SCOPE"}, fmt
+    both = _key(client, acct, ["exports:read", "documents:read"])
+    assert _export(client, acct, headers=both).status_code == 200
     assert _export(client, acct, headers={}).status_code == 401
+    # The single extraction export keeps its own scope (exports:read), as before M16.
+    single = client.get(f"/api/v1/documents/{doc}/export?organization_id={acct.org}&format=csv", headers=exporter)
+    assert single.status_code == 200
 
 
 def test_deleted_and_hidden_documents_stay_out(client: Any, register: Any) -> None:
@@ -296,7 +309,7 @@ def test_deleted_and_hidden_documents_stay_out(client: Any, register: Any) -> No
     hidden = acct.upload(p2, filename="oculto.pdf").json()["document_id"]
     assert client.delete(f"/api/v1/documents/{gone}?organization_id={acct.org}", headers=acct.headers).status_code == 204
     assert _csv_ids(_export(client, acct)) == {kept, hidden}
-    scoped = _key(client, acct, ["exports:read"], [p1])
+    scoped = _key(client, acct, ["exports:read", "documents:read"], [p1])
     assert _csv_ids(_export(client, acct, headers=scoped)) == {kept}
     assert _csv_ids(_export(client, acct, f"project_id={p2}", headers=scoped)) == set()
     text = _pdf_text(_export(client, acct, fmt="pdf", headers=scoped).content)
@@ -407,3 +420,188 @@ def test_the_listing_is_unchanged_by_the_shared_query(client: Any, register: Any
         "id", "filename", "mime_type", "size_bytes", "pages", "category", "tags", "tables_detected",
         "status", "failure_code", "created_at", "deleted_at", "project_id",
     }
+
+
+# --------------------------------------------------------------------------- characters XML cannot hold
+
+
+def _parsed(fmt: str, content: bytes) -> str:
+    """The file opened by a real reader of its format; its text for the assertions."""
+    if fmt == "csv":
+        return content.decode("utf-8")
+    if fmt == "xlsx":
+        workbook = load_workbook(io.BytesIO(content))
+        return "\n".join(
+            str(v) for sheet in workbook.worksheets for row in sheet.iter_rows(values_only=True) for v in row
+            if v is not None
+        )
+    if fmt == "docx":
+        xml = _docx_text(content)
+        defused_minidom.parseString(xml.encode("utf-8"))  # well-formed XML 1.0
+        return xml
+    return _pdf_text(content)
+
+
+def test_the_xml_illegal_set_is_shared_and_complete() -> None:
+    assert exporting.ILLEGAL_CHARACTERS_RE.pattern == api_support._XML_ILLEGAL.pattern
+    forbidden = [chr(c) for c in (*range(0x09), 0x0B, 0x0C, *range(0x0E, 0x20), 0xD800, 0xDBFF, 0xDC00,
+                                  0xDFFF, 0xFFFE, 0xFFFF)]
+    allowed = ["\t", "\n", "\r", " ", "\x7f", "\ud7ff", "\ue000", "\ufffd", "\U00010000", "\U0001fffe", "ñ"]
+    for ch in forbidden:
+        assert exporting.clean_text(f"a{ch}b") == "ab", hex(ord(ch))
+        assert api_support.strip_xml_illegal(f"a{ch}b") == "ab", hex(ord(ch))
+    for ch in allowed:
+        assert exporting.clean_text(f"a{ch}b") == f"a{ch}b", hex(ord(ch))
+    # Stripped before the formula check, in both helpers.
+    for breaker in XML_BREAKERS:
+        assert api_support.neutralize_formula(f"{breaker}=1+1") == "'=1+1"
+        assert exporting.spreadsheet_cell(f"{breaker}=1+1") == "'=1+1"
+    assert api_support.neutralize_formula(5) == 5
+
+
+@pytest.mark.parametrize("breaker", XML_BREAKERS)
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_export_table_survives_characters_xml_cannot_hold(fmt: str, breaker: str) -> None:
+    value = f"et{breaker}iqueta"
+    file = exporting.export_table(
+        [[value, f"={breaker}SUM(A1)", 1], [breaker, None, 2]],
+        [f"col{breaker}", "b", "c"],
+        fmt,
+        f"Tí{breaker}tulo",
+        f"aviso{breaker}",
+        filename=f"arch{breaker}ivo",
+    )
+    text = _parsed(fmt, file.content)
+    assert "etiqueta" in text and "aviso" in text and breaker not in text
+    assert breaker not in file.filename and file.filename == f"archivo.{fmt}"
+    if fmt == "xlsx":
+        sheet = load_workbook(io.BytesIO(file.content)).active
+        assert sheet is not None and sheet.title == "Título"
+        assert [c.value for c in sheet[2]] == ["etiqueta", "'=SUM(A1)", 1]
+        assert sheet[2][0].data_type == "s" and sheet[2][1].data_type == "s"
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "csv", "docx", "pdf"])
+def test_document_export_with_a_non_character_label_opens(client: Any, register: Any, fmt: str) -> None:
+    acct = register()
+    doc = acct.upload(acct.project(), filename="etiquetada.pdf").json()["document_id"]
+    patched = client.patch(
+        f"/api/v1/documents/{doc}/metadata?organization_id={acct.org}",
+        json={"tags": ["\uffff", "ur\ufffegente"], "category": "\uffff=1+1"}, headers=acct.headers,
+    )
+    assert patched.status_code == 200, patched.text
+    response = _export(client, acct, fmt=fmt)
+    assert response.status_code == 200, response.text
+    text = _parsed(fmt, response.content)
+    assert "urgente" in text and "\uffff" not in text and "\ufffe" not in text
+    if fmt == "xlsx":
+        row = _xlsx_values(response.content)[1]
+        assert row[3] == "'=1+1" and row[4] == "urgente, "
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_extraction_export_with_non_characters_opens(client: Any, register: Any, fmt: str) -> None:
+    acct = register()
+    doc = acct.upload(acct.project()).json()["document_id"]
+    _seed_extraction(acct, doc, {"etiqueta": "\uffff", "nota": "va\ufffelor", "lista": ["a\uffff", {"k": "\ufffe"}]})
+    response = client.get(f"/api/v1/documents/{doc}/export?organization_id={acct.org}&format={fmt}", headers=acct.headers)
+    assert response.status_code == 200, response.text
+    text = _parsed(fmt, response.content)
+    assert "valor" in text and "\uffff" not in text and "\ufffe" not in text
+
+
+@pytest.mark.parametrize("breaker", XML_BREAKERS)
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_contract_risk_export_survives_characters_xml_cannot_hold(fmt: str, breaker: str) -> None:
+    report = {
+        "document_id": "x",
+        "filename": "sintetico.pdf",
+        **cr.analyze([f"={breaker}HYPERLINK(1) El contrato se renovará automáticamente{breaker}."]),
+    }
+    assert report["findings"], "the synthetic clause must produce a finding"
+    body, _media, _name = cr.export_report(report, fmt)
+    text = _parsed(fmt, body)
+    assert breaker not in text and "renovará automáticamente" in text and cr.DISCLAIMER in text
+
+
+@pytest.mark.parametrize("breaker", XML_BREAKERS)
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_comparison_export_survives_characters_xml_cannot_hold(fmt: str, breaker: str) -> None:
+    report = intelligence.compare_documents(
+        [
+            {"document_id": "a", "filename": f"ba{breaker}se.pdf",
+             "pages": [f"1. Renta mensual de 10 UF{breaker}.\n2. Plazo de un año."],
+             "fields": [{"name": f"to{breaker}tal", "value": f"={breaker}10", "page": 1, "snippet": f"10{breaker} UF"}]},
+            {"document_id": "b", "filename": "nuevo.pdf",
+             "pages": [f"1. Renta mensual de 12 UF{breaker}.\n2. Plazo de un año."],
+             "fields": [{"name": f"to{breaker}tal", "value": "12", "page": 1, "snippet": "12 UF"}]},
+        ]
+    )
+    content, _media, _name = intelligence.export_comparison(report, fmt)
+    text = _parsed(fmt, content)
+    assert breaker not in text and "nuevo.pdf" in text
+    if fmt == "xlsx":
+        workbook = load_workbook(io.BytesIO(content))
+        assert workbook.sheetnames == ["Comparison", "Clausulas"]
+        assert "'=10" in text and "base.pdf" in text
+
+
+# --------------------------------------------------------------------------- size
+
+
+def test_xlsx_of_the_full_export_size_is_written_in_one_pass() -> None:
+    rows = [[f"id-{n}", f"=archivo-{n}.pdf", n, None] for n in range(exporting.MAX_RENDERED_ROWS * 5)]
+    file = exporting.export_table(rows, ["ID", "Archivo", "N", "Nada"], "xlsx", "Documentos", "aviso final")
+    sheet = load_workbook(io.BytesIO(file.content), read_only=True).active
+    assert sheet is not None
+    values = list(sheet.iter_rows(values_only=True))
+    assert len(values) == len(rows) + 2  # header, every row, the notice
+    assert values[1][:3] == ("id-0", "'=archivo-0.pdf", 0) and values[-1][0] == "# aviso final"
+    assert file.headers == {}  # spreadsheets are not cut by the rendered-format cap
+
+
+@pytest.mark.parametrize("fmt", ["docx", "pdf"])
+def test_rendered_formats_are_capped_with_a_notice(fmt: str, monkeypatch: Any) -> None:
+    monkeypatch.setattr(exporting, "MAX_RENDERED_ROWS", 2)
+    rows = [[f"fila-{n}"] for n in range(3)]
+    file = exporting.export_table(rows, ["col"], fmt, "t", "aviso previo")
+    text = _parsed(fmt, file.content)
+    assert "fila-0" in text and "fila-1" in text and "fila-2" not in text
+    assert "aviso previo" in text and "solo las primeras 2 filas" in text
+    assert file.headers == {"X-Export-Truncated": "true", "X-Export-Rows": "2"}
+    whole = exporting.export_table(rows[:2], ["col"], fmt, "t")
+    assert whole.headers == {} and "solo las primeras" not in _parsed(fmt, whole.content)
+    assert exporting.row_limit(fmt, 5000) == 2 and exporting.row_limit("xlsx", 5000) == 5000
+    assert exporting.row_limit("csv", 5000) == 5000 and exporting.row_limit(fmt, 1) == 1
+
+
+def test_document_export_caps_pdf_and_docx_but_not_spreadsheets(client: Any, register: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(exporting, "MAX_RENDERED_ROWS", 2)
+    acct = register()
+    project = acct.project()
+    for n in range(3):
+        acct.upload(project, filename=f"doc-{n}.pdf")
+    for fmt in ("pdf", "docx"):
+        response = _export(client, acct, fmt=fmt)
+        assert response.headers["x-export-truncated"] == "true" and response.headers["x-export-rows"] == "2"
+        text = _parsed(fmt, response.content)
+        assert "se cortó en 2 documentos" in text and "exporta en CSV o XLSX" in text
+        assert sum(f"doc-{n}.pdf" in text for n in range(3)) == 2
+    for fmt in ("csv", "xlsx"):
+        response = _export(client, acct, fmt=fmt)
+        assert response.headers["x-export-truncated"] == "false" and response.headers["x-export-rows"] == "3"
+
+
+def test_extraction_export_caps_pdf_and_docx(client: Any, register: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(exporting, "MAX_RENDERED_ROWS", 2)
+    acct = register()
+    doc = acct.upload(acct.project()).json()["document_id"]
+    _seed_extraction(acct, doc, {"uno": "1", "dos": "2", "tres": "3"})
+    base = f"/api/v1/documents/{doc}/export?organization_id={acct.org}&format="
+    for fmt in ("pdf", "docx"):
+        response = client.get(base + fmt, headers=acct.headers)
+        assert response.status_code == 200
+        assert response.headers["x-export-truncated"] == "true" and response.headers["x-export-rows"] == "2"
+        assert "solo las primeras 2 filas" in _parsed(fmt, response.content)
+    csv_rows = list(csv.reader(io.StringIO(client.get(base + "csv", headers=acct.headers).text)))
+    assert len(csv_rows) == 4

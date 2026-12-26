@@ -65,7 +65,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from app.api_support import neutralize_formula
+from app.api_support import neutralize_formula, strip_xml_illegal
 from app.rag.conflicts import _score as conflict_score  # same detector compare_documents uses
 from app.rag.text import CORPORATE_SUFFIXES, is_abbreviation
 
@@ -792,7 +792,6 @@ def export_report(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str]:
         return out.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "riesgos-contractuales.csv"
 
     from openpyxl import Workbook
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
     wb = Workbook()
     ws = wb.active
@@ -800,8 +799,9 @@ def export_report(report: dict[str, Any], fmt: str) -> tuple[bytes, str, str]:
     ws.title = "Riesgos"
     ws.append(EXPORT_COLUMNS)
     for row in rows:
-        # Control characters from the document text are not valid XML: drop them, as the other exports do.
-        ws.append([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in row])
+        # Characters XML cannot hold (controls, lone surrogates, U+FFFE/U+FFFF) are already gone from
+        # the neutralized cells; strip again so no cell of the row is written without that check.
+        ws.append([strip_xml_illegal(v) if isinstance(v, str) else v for v in row])
     notice = wb.create_sheet("Aviso")
     notice.append([DISCLAIMER])
     notice.append([f"Método: {METHOD}"])

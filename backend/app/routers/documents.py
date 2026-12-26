@@ -551,20 +551,24 @@ def export_documents(
 ) -> Response:
     """The documents of ``GET /api/v1/documents`` with the same filters, as a file (M16).
 
-    Same visibility as the listing (organization, the caller's projects, never deleted documents), the
-    ``exports:read`` scope, at most ``MAX_EXPORT_ROWS`` rows; a truncated export says so inside the file
-    and in ``X-Export-Truncated``.
+    Same visibility as the listing (organization, the caller's projects, never deleted documents). An API
+    key needs both ``exports:read`` and ``documents:read``: the export lists and searches documents like
+    ``GET /api/v1/documents`` does. At most ``MAX_EXPORT_ROWS`` rows in CSV/XLSX and
+    ``exporting.MAX_RENDERED_ROWS`` in DOCX/PDF; a truncated export says so inside the file and in
+    ``X-Export-Truncated``.
     """
     enforce(request, "export", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="exports:read")
+    membership(org_id, user, db, scope="documents:read")  # both scopes: an export is also a listing
+    limit = exporting.row_limit(format, MAX_EXPORT_ROWS)
     field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     rows, reached = _visible_document_rows(
         db, org_id, user, status=status, project_id=project_id, category=category, tag=tag, q=q,
-        include_deleted=False, field_filters=field_filters, limit=MAX_EXPORT_ROWS + 1,
+        include_deleted=False, field_filters=field_filters, limit=limit + 1,
     )
-    truncated = reached or len(rows) > MAX_EXPORT_ROWS
-    rows = rows[:MAX_EXPORT_ROWS]
+    truncated = reached or len(rows) > limit
+    rows = rows[:limit]
     project_names = dict(
         db.execute(
             select(Project.id, Project.name).where(
@@ -589,8 +593,12 @@ def export_documents(
         for d, job_status, failure_code in rows
     ]
     notice = (
-        f"La exportación se cortó en {MAX_EXPORT_ROWS} documentos y puede haber más que coincidan; "
-        "acota los filtros para exportar el resto."
+        f"La exportación se cortó en {limit} documentos y puede haber más que coincidan; "
+        + (
+            "acota los filtros para exportar el resto."
+            if limit == MAX_EXPORT_ROWS
+            else f"acota los filtros o exporta en CSV o XLSX (hasta {MAX_EXPORT_ROWS} documentos)."
+        )
         if truncated
         else None
     )
