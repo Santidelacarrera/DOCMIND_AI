@@ -29,7 +29,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, clause_compare, field_index, plans, vector_index
+from app import api_support, automations, clause_compare, field_index, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -880,6 +880,7 @@ def update_document_metadata(
         if isinstance(user, ApiPrincipal) or member is None or member.role not in (Role.owner, Role.admin):
             raise HTTPException(403, "FORBIDDEN")
         item.protected = bool(payload.protected)
+    previous_category = item.category
     if payload.category is not None:
         item.category = payload.category.strip().lower()[:64] or None
         # A person's choice (M3): processing and reclassification never replace it, and it leaves the
@@ -891,6 +892,9 @@ def update_document_metadata(
         item.tags = cleaned
     audit(db, "document.metadata", "document", str(item.id), user, org_id)
     db.commit()
+    if item.category != previous_category:
+        automations.emit(automations.CLASSIFICATION_CHANGED, org_id, item.id, uuid.uuid4())
+        db.refresh(item)  # an automation may have tagged the document meanwhile
     return {
         "id": str(item.id),
         "category": item.category,
@@ -1223,21 +1227,23 @@ def edit_field(
     field.corrected_by = user.id if isinstance(user, User) else None
     field.corrected_at = utcnow()
     # Every step is kept, not only the last one (GET /extraction-fields/{id}/history).
-    db.add(
-        ExtractionFieldCorrection(
-            organization_id=org_id,
-            document_id=row[1].document_id,
-            field_id=field.id,
-            previous_value=previous,
-            new_value=value,
-            reason=field.correction_reason,
-            corrected_by=field.corrected_by,
-            created_at=field.corrected_at,
-        )
+    correction = ExtractionFieldCorrection(
+        organization_id=org_id,
+        document_id=row[1].document_id,
+        field_id=field.id,
+        previous_value=previous,
+        new_value=value,
+        reason=field.correction_reason,
+        corrected_by=field.corrected_by,
+        created_at=field.corrected_at,
     )
+    db.add(correction)
     field_index.update_field(db, row[1], field)
     audit(db, "extraction.edit", "extraction_field", str(field.id), user, org_id)
     db.commit()
+    if value != previous:
+        # Automations (M18), after the commit, in their own transaction; a confirmation is no correction.
+        automations.emit(automations.EXTRACTION_CORRECTED, org_id, row[1].document_id, correction.id)
     return {
         "id": str(field.id),
         "value": field.value,

@@ -16,7 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, approvals
+from app import api_support, approvals, automations
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -624,6 +624,11 @@ def decide(
     elif item.status == approvals.REJECTED:
         audit(db, "approval_request.rejected", "approval_request", str(item.id), user, org_id)
     db.commit()
+    if item.status in (approvals.APPROVED, approvals.REJECTED):
+        # Automations (M18), after the commit, in their own transaction; the decision already stands.
+        automations.emit(
+            automations.APPROVAL_COMPLETED, org_id, document.id, item.id, approval_outcome=item.status
+        )
     return _detail(db, item, document, user, role)
 
 

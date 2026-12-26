@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 
-from app import alerts, classification, duplicates, field_index
+from app import alerts, automations, classification, duplicates, field_index
 from app.core import settings
 from app.db import SessionLocal
 from app.extraction_merge import _Computed
@@ -53,6 +53,8 @@ def _commit_success(claim: _Claim, computed: _Computed, log: _StepLog) -> bool:
     committed = _commit_success_tx(claim, computed, log)
     if committed:
         alerts.after_extraction(claim.organization_id, claim.document_id)
+        # Automations (M18): own transaction, after the commit; never raises.
+        automations.emit(automations.DOCUMENT_PROCESSED, claim.organization_id, claim.document_id, claim.job_id)
     return committed
 
 
@@ -195,6 +197,7 @@ def _commit_failure(claim: _Claim, error: ProcessingError, log: _StepLog) -> str
     outcome = _commit_failure_tx(claim, error, log)
     if outcome == "failed":
         alerts.after_failure(claim.organization_id, claim.document_id, claim.job_id)
+        automations.emit(automations.DOCUMENT_FAILED, claim.organization_id, claim.document_id, claim.job_id)
     return outcome
 
 
