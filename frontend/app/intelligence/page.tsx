@@ -504,6 +504,12 @@ export default function IntelligencePage() {
                     {comparison.summary.by_status.modificada} · Agregadas: {comparison.summary.by_status.agregada} ·
                     Eliminadas: {comparison.summary.by_status.eliminada}
                   </p>
+                  {comparison.alignment?.truncated && (
+                    <p role="status" style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                      {comparison.alignment.note ??
+                        "Los documentos son demasiado extensos para alinear todas sus cláusulas en una consulta."}
+                    </p>
+                  )}
                   {items.length === 0 ? (
                     <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
                       Sin diferencias por cláusula para este filtro.
