@@ -96,8 +96,9 @@ PLAN_TOOLS: dict[str, PlanTool] = {
         PlanTool("get_processing_status", "Estado del procesamiento", "Estado real de procesamiento."),
         PlanTool(
             "generate_excel", "Generar Excel",
-            "Planilla XLSX con campos extraidos (source=fields) o resultados de busqueda (source=search).",
-            {"source": _Arg("choice", choices=("fields", "search")), "query": _Arg("str", 500)},
+            "Planilla XLSX con campos extraidos (source=fields), fechas y vencimientos (source=dates) "
+            "o resultados de busqueda (source=search).",
+            {"source": _Arg("choice", choices=("fields", "dates", "search")), "query": _Arg("str", 500)},
         ),
         PlanTool(
             "delete_document", "Eliminar documento (requiere confirmacion)",
@@ -206,6 +207,23 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 )
 
 
+# What a "generar Excel" step exports, from the data step right before it: "vencimientos + Excel"
+# exports the dates, "busca ... + Excel" the fragments, anything else the extracted fields.
+_EXCEL_SOURCE_OF = {
+    "extract_dates_and_deadlines": "dates",
+    "search_fragments": "search",
+    "get_extracted_fields": "fields",
+    "aggregate_amounts": "fields",
+}
+
+
+def _excel_source(previous: list[PlanStep]) -> str:
+    for step in reversed(previous):
+        if step.tool in _EXCEL_SOURCE_OF:
+            return _EXCEL_SOURCE_OF[step.tool]
+    return "fields"
+
+
 def rules_plan(order: str, scope_document_ids: list[uuid.UUID] | None) -> ProposedPlan:
     folded = _fold(order)
     found: list[tuple[int, str]] = []
@@ -232,7 +250,7 @@ def rules_plan(order: str, scope_document_ids: list[uuid.UUID] | None) -> Propos
         elif name in ("search_fragments", "search_documents"):
             steps.append(PlanStep(name, {"query": query} if name == "search_fragments" else {}))
         elif name == "generate_excel":
-            source = "search" if any(s.tool == "search_fragments" for s in steps) else "fields"
+            source = _excel_source(steps)
             steps.append(PlanStep(name, {"source": source, "query": query} if source == "search" else {"source": source}))
         else:
             steps.append(PlanStep(name, {}))

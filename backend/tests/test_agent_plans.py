@@ -655,3 +655,272 @@ def test_search_compare_and_search_excel_steps_with_the_index(client, register, 
     assert "no está disponible" in done["steps"][0]["summary"]
     assert done["steps"][1]["table"]["columns"][0] == "Documento" and done["steps"][1]["table"]["rows"]
     assert "al menos 2" in done["steps"][2]["summary"]
+
+
+# -------------------------------------------------- review fixes: XML, inactive user, limit, retention
+@pytest.mark.parametrize("bad", [chr(0xFFFF), chr(0xFFFE), chr(0xD800), chr(0xDFFF)], ids=["uffff", "ufffe", "ud800", "udfff"])
+def test_excel_drops_non_characters_and_lone_surrogates(bad: str) -> None:
+    from app.api_support import neutralize_formula, strip_xml_illegal
+
+    assert excel.safe_cell(f"a{bad}b") == "ab"
+    assert excel.safe_cell(f"{bad}=1+1") == "'=1+1"
+    assert strip_xml_illegal(f"x{bad}\x01y") == "xy"
+    assert neutralize_formula(f"{bad}@SUM(A1)") == "'@SUM(A1)"
+    content = excel.build_xlsx(
+        f"Título{bad}", ["Documento", f"Valor{bad}"], [[f"doc{bad}.pdf", f"{bad}=HYPERLINK(\"x\")", 3, None, True]],
+        generated_at=utcnow(), note=f"nota{bad}",
+    )
+    wb = load_workbook(io.BytesIO(content))  # the file opens: nothing XML 1.0 refuses is inside
+    rows = list(wb["Resultados"].iter_rows())
+    assert [c.value for c in rows[0]][:2] == ["Documento", "Valor"]
+    assert [c.value for c in rows[1]][:3] == ["doc.pdf", "'=HYPERLINK(\"x\")", 3]
+    assert all(c.data_type != "f" for row in rows for c in row)
+    assert rows[1][1].data_type == "s"
+    assert wb["Origen"]["B1"].value == "Título"
+
+
+def test_excel_download_opens_with_uffff_and_lone_surrogates_in_fields(client, register, plans_env) -> None:
+    acc = register("plan-xml")
+    proj = acc.project("XML")
+    doc = _doc(acc, proj, "xml.pdf", ["Factura TEST-001 Cliente Juan Pérez Total 15.000"])
+    with SessionLocal() as db:
+        run_id = db.scalar(select(ExtractionRun.id).where(ExtractionRun.document_id == uuid.UUID(doc)))
+        rows = db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run_id)).all()
+        assert len(rows) >= 2
+        rows[0].value = "Juan\uffff Pérez\ufffe"
+        rows[1].value = "TEST\ud800-001"
+        db.commit()
+    plan = _create(
+        client, acc, order="excel", document_ids=[doc],
+        steps=[{"tool": "generate_excel", "arguments": {"source": "fields"}}],
+    ).json()
+    assert _run(client, acc, plan["id"]).json()["status"] == "completed"
+    res = client.get(f"/api/v1/assistant/plans/{plan['id']}/excel?organization_id={acc.org}", headers=acc.headers)
+    assert res.status_code == 200, res.text
+    values = [c for row in load_workbook(io.BytesIO(res.content))["Resultados"].iter_rows(values_only=True) for c in row]
+    assert "Juan Pérez" in values and "TEST-001" in values
+    assert not any(isinstance(v, str) and any(ch in v for ch in "\uffff\ufffe\ud800") for v in values)
+
+
+def _set_user(email: str, **values: Any) -> None:
+    from app.models import User
+
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        assert user is not None
+        for key, value in values.items():
+            setattr(user, key, value)
+        db.commit()
+
+
+def test_deactivated_user_stops_the_plan_as_user_inactive(client, register, plans_env) -> None:
+    acc = register("plan-inactive")
+    plan = _create(client, acc, order="lote", steps=LONG).json()
+    assert _run(client, acc, plan["id"]).status_code == 202
+    _set_user(acc.email, is_active=False)
+    assert worker.run_agent_plan.run(acc.org, plan["id"]) == "failed"  # type: ignore[attr-defined]
+    _set_user(acc.email, is_active=True)  # only to read the result through the API
+    final = _get(client, acc, plan["id"]).json()
+    assert final["status"] == "failed" and final["error"] == "USER_INACTIVE"
+    assert final["steps"][0]["status"] == "failed" and final["steps"][0]["error"] == "USER_INACTIVE"
+    assert [s["status"] for s in final["steps"][1:]] == ["skipped"] * 4
+    assert _usage("agent_plan_step") == 0  # not one step ran on behalf of a deactivated person
+
+
+def test_user_who_left_the_organization_is_stopped_on_resumption(client, register, plans_env, monkeypatch) -> None:
+    from app.models import OrganizationMember, User
+
+    acc = register("plan-left")
+    plan = _create(client, acc, order="lote", steps=LONG).json()
+    _run(client, acc, plan["id"])
+    original = plan_runner.EXECUTORS["aggregate_amounts"]
+    crash = {"left": 1}
+
+    def _crash_once(ctx, args):
+        if crash["left"]:
+            crash["left"] -= 1
+            raise _WorkerLost()
+        return original(ctx, args)
+
+    monkeypatch.setitem(plan_runner.EXECUTORS, "aggregate_amounts", _crash_once)
+    with pytest.raises(_WorkerLost):
+        worker.run_agent_plan.run(acc.org, plan["id"])  # type: ignore[attr-defined]
+    assert _get(client, acc, plan["id"]).json()["progress"]["done"] == 2
+
+    # The person leaves the organization while the plan waits to be resumed.
+    with SessionLocal() as db:
+        user_id = db.scalar(select(User.id).where(User.email == acc.email))
+        member = db.scalar(
+            select(OrganizationMember).where(
+                OrganizationMember.organization_id == uuid.UUID(acc.org), OrganizationMember.user_id == user_id
+            )
+        )
+        assert member is not None
+        db.delete(member)
+        db.commit()
+    monkeypatch.setattr(settings(), "stuck_job_seconds", 0)
+    assert worker.recover_stuck_plans.run() == 1  # type: ignore[attr-defined]
+    before = _usage("agent_plan_step")
+    assert worker.run_agent_plan.run(acc.org, plan["id"]) == "failed"  # type: ignore[attr-defined]
+    assert _usage("agent_plan_step") == before
+    with SessionLocal() as db:
+        row = db.get(AgentPendingAction, uuid.UUID(plan["id"]))
+        assert row is not None and row.status == plan_runner.FAILED
+        state = row.arguments_json
+        assert state["error"] == "USER_INACTIVE"
+        assert [s["status"] for s in state["steps"]] == ["done", "done", "failed", "pending", "pending"]
+
+
+def test_active_plans_per_person_are_capped(client, register, plans_env, monkeypatch) -> None:
+    acc = register("plan-cap")
+    other = register("plan-cap-other")
+    assert settings().agent_max_active_plans == 3
+    ids = [_create(client, acc, order="lote", steps=LONG).json()["id"] for _ in range(4)]
+    for plan_id in ids[:3]:
+        assert _run(client, acc, plan_id).status_code == 202
+    blocked = _run(client, acc, ids[3])
+    assert blocked.status_code == 429 and blocked.json()["detail"] == "PLAN_ACTIVE_LIMIT"
+    assert _get(client, acc, ids[3]).json()["status"] == "proposed"  # nothing changed
+    # Another person (another organization) is not affected by these plans.
+    assert _run(client, other, _create(client, other, order="lote", steps=LONG).json()["id"]).status_code == 202
+    # A plan that finishes (here: cancelled) frees its place.
+    client.post(f"/api/v1/assistant/plans/{ids[0]}/cancel?organization_id={acc.org}", headers=acc.headers)
+    assert _run(client, acc, ids[3]).status_code == 202
+    # Short (synchronous) plans count too while they wait for a confirmation; the cap is configurable.
+    monkeypatch.setattr(settings(), "agent_max_active_plans", 1)
+    sync_plan = _create(client, other, order="estado").json()
+    limited = _run(client, other, sync_plan["id"])
+    assert limited.status_code == 429 and limited.json()["detail"] == "PLAN_ACTIVE_LIMIT"
+    with SessionLocal() as db:
+        assert plan_runner.count_active(db, uuid.UUID(acc.org), _user_id(acc.email)) == 3
+
+
+def _user_id(email: str) -> uuid.UUID:
+    from app.models import User
+
+    with SessionLocal() as db:
+        found = db.scalar(select(User.id).where(User.email == email))
+        assert found is not None
+        return found
+
+
+def test_plans_are_purged_by_retention_with_their_confirmations(client, register, plans_env) -> None:
+    from app.retention import purge_expired
+
+    acc = register("plan-retention")
+    proj = acc.project("Borradores")
+    doc = _doc(acc, proj, "borrador.pdf", ["Borrador sin valor, se puede eliminar."])
+    old = _create(
+        client, acc, order="elimina el borrador", document_ids=[doc],
+        steps=[{"tool": "delete_document", "arguments": {"document_id": doc}}],
+    ).json()
+    waiting = _run(client, acc, old["id"]).json()
+    action_id = waiting["steps"][0]["pending_action"]["id"]
+    recent = _create(client, acc, order="estado").json()
+    with SessionLocal() as db:
+        row = db.get(AgentPendingAction, uuid.UUID(old["id"]))
+        assert row is not None
+        row.created_at = utcnow() - timedelta(days=settings().plan_retention_days + 1)
+        db.commit()
+    summary = purge_expired()
+    assert summary["agent_plans"] == 1
+    with SessionLocal() as db:
+        assert db.get(AgentPendingAction, uuid.UUID(old["id"])) is None
+        assert db.get(AgentPendingAction, uuid.UUID(action_id)) is None
+        assert db.get(AgentPendingAction, uuid.UUID(recent["id"])) is not None
+    assert _get(client, acc, old["id"]).status_code == 404
+    # The document the purged plan proposed to delete is untouched.
+    assert client.get(f"/api/v1/documents/{doc}?organization_id={acc.org}", headers=acc.headers).status_code == 200
+    # New plans expire after PLAN_RETENTION_DAYS.
+    with SessionLocal() as db:
+        fresh = db.get(AgentPendingAction, uuid.UUID(recent["id"]))
+        assert fresh is not None
+        lifetime = fresh.expires_at - fresh.created_at
+        assert abs(lifetime - timedelta(days=settings().plan_retention_days)) < timedelta(minutes=1)
+
+
+def test_privacy_export_and_erasure_cover_plans_of_that_person_only(client, register, plans_env) -> None:
+    acc = register("plan-privacy")
+    other = register("plan-privacy-other")
+    proj = acc.project("Privado")
+    doc = _doc(acc, proj, "privado.pdf", ["Factura TEST-001 Total 15.000"])
+    mine = _create(client, acc, order="Suma los montos del lote privado", document_ids=[doc]).json()
+    _run(client, acc, mine["id"])
+    theirs = _create(client, other, order="estado del procesamiento").json()
+
+    export = client.get(f"/api/v1/privacy/me/export?organization_id={acc.org}", headers=acc.headers)
+    assert export.status_code == 200, export.text
+    plans_out = export.json()["agent_plans"]
+    assert [p["id"] for p in plans_out] == [mine["id"]]
+    assert plans_out[0]["order"] == "Suma los montos del lote privado"
+    assert plans_out[0]["status"] == "completed"
+    assert plans_out[0]["steps"][0]["tool"] == "aggregate_amounts" and "15" in plans_out[0]["steps"][0]["summary"]
+    assert theirs["id"] not in export.text
+
+    # After the document is deleted, the export keeps the step but not its summary.
+    client.delete(f"/api/v1/documents/{doc}?organization_id={acc.org}", headers=acc.headers)
+    hidden = client.get(f"/api/v1/privacy/me/export?organization_id={acc.org}", headers=acc.headers).json()
+    assert hidden["agent_plans"][0]["steps"][0]["summary"] is None
+
+    erased = client.delete(f"/api/v1/privacy/me/history?organization_id={acc.org}", headers=acc.headers)
+    assert erased.status_code == 200 and erased.json()["agent_plans_deleted"] == 1
+    assert _get(client, acc, mine["id"]).status_code == 404
+    assert client.get(f"/api/v1/assistant/plans?organization_id={acc.org}", headers=acc.headers).json() == []
+    # Someone else's plans (another organization) are not touched, even with a foreign organization id.
+    wrong = client.delete(f"/api/v1/privacy/me/history?organization_id={other.org}", headers=acc.headers)
+    assert wrong.status_code == 403
+    assert _get(client, other, theirs["id"]).status_code == 200
+    summary = client.get(f"/api/v1/privacy/policy-summary?organization_id={acc.org}", headers=acc.headers).json()
+    assert summary["retention"]["agent_plans_days"] == settings().plan_retention_days
+
+
+def test_deadlines_and_excel_exports_dates_with_type_page_and_text(client, register, plans_env) -> None:
+    acc = register("plan-dates")
+    proj = acc.project("Contratos")
+    doc = _doc(
+        acc, proj, "contrato.pdf",
+        [
+            "Contrato de servicios firmado el 01/12/2026.",
+            "La factura vence el 15/01/2027 y se paga en una cuota.",
+            "=HYPERLINK(\"http://evil.example\") pago el 20-02-2027.",
+        ],
+    )
+    proposed = planner.rules_plan("Busca los vencimientos y genera un Excel", None)
+    assert proposed.steps[-1].tool == "generate_excel" and proposed.steps[-1].arguments == {"source": "dates"}
+    assert planner.rules_plan("Vencimientos + Excel", None).steps[-1].arguments == {"source": "dates"}
+    assert planner.rules_plan("Fechas, luego campos y un Excel", None).steps[-1].arguments == {"source": "fields"}
+
+    plan = _create(client, acc, order="Vencimientos + Excel", document_ids=[doc]).json()
+    assert [s["tool"] for s in plan["steps"]] == ["extract_dates_and_deadlines", "generate_excel"]
+    final = _run(client, acc, plan["id"]).json()
+    assert final["status"] == "completed", final
+    dates_step, sheet_step = final["steps"]
+    assert dates_step["table"]["columns"] == ["Documento", "Fecha", "Tipo", "Página"]
+    by_date = {r[1]: r[2] for r in dates_step["table"]["rows"]}
+    assert by_date["2027-01-15"] == "Vencimiento"
+    assert dates_step["citations"] and dates_step["citations"][0]["document"] == "contrato.pdf"
+    assert sheet_step["table"]["columns"] == ["Documento", "Fecha", "Fecha en el texto", "Tipo", "Página", "Texto"]
+
+    res = client.get(f"/api/v1/assistant/plans/{plan['id']}/excel?organization_id={acc.org}", headers=acc.headers)
+    assert res.status_code == 200
+    rows = list(load_workbook(io.BytesIO(res.content))["Resultados"].iter_rows(values_only=True))
+    assert rows[0] == ("Documento", "Fecha", "Fecha en el texto", "Tipo", "Página", "Texto")
+    data = {r[1]: r for r in rows[1:]}
+    assert {"2026-12-01", "2027-01-15", "2027-02-20"} <= set(data)
+    due = data["2027-01-15"]
+    assert due[0] == "contrato.pdf" and due[2] == "15/01/2027" and due[3] == "Vencimiento" and due[4] == 1
+    assert "vence el 15/01/2027" in due[5]  # the literal text that backs the row
+    assert data["2026-12-01"][3] == "Firma"
+    # Sorted by date; document text that looks like a formula stays inert text.
+    assert [r[1] for r in rows[1:4]] == sorted(r[1] for r in rows[1:4])
+    for row in rows[1:]:
+        assert not any(isinstance(v, str) and v.startswith(("=", "+", "@")) for v in row)
+
+    # Another organization's dates never reach this plan (the scope is checked again at every step).
+    b = register("plan-dates-b")
+    other_doc = _doc(b, b.project("B"), "secreto-b.pdf", ["Vence el 30/06/2027 secreto B."])
+    assert _create(client, acc, order="Vencimientos + Excel", document_ids=[other_doc]).status_code == 404
+    whole = _create(client, acc, order="Vencimientos + Excel").json()
+    _run(client, acc, whole["id"])
+    res_all = client.get(f"/api/v1/assistant/plans/{whole['id']}/excel?organization_id={acc.org}", headers=acc.headers)
+    assert "secreto-b" not in str(list(load_workbook(io.BytesIO(res_all.content))["Resultados"].iter_rows(values_only=True)))

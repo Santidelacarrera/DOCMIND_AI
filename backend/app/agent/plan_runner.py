@@ -25,6 +25,7 @@ import base64
 import copy
 import json
 import logging
+import re
 import secrets
 import uuid
 from collections.abc import Callable
@@ -33,7 +34,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import conversations, plans, vector_index
@@ -42,7 +43,7 @@ from app.agent.excel import build_xlsx
 from app.api_support import audit
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
-from app.models import AgentPendingAction, Document, User, as_aware_utc, utcnow
+from app.models import AgentPendingAction, Document, OrganizationMember, User, as_aware_utc, utcnow
 from app.project_access import accessible_project_ids, require_project
 from app.security import membership
 
@@ -62,7 +63,7 @@ TERMINAL = frozenset({COMPLETED, CANCELLED, FAILED, REJECTED})
 # A plan runs in the background (Celery) when it is long or covers many documents.
 ASYNC_STEP_THRESHOLD = 3
 ASYNC_DOCUMENT_THRESHOLD = 25
-PLAN_RETENTION = timedelta(days=30)
+ACTIVE_STATUSES = (QUEUED, AWAITING)  # plus any "running:<token>"
 MAX_TABLE_ROWS = 50
 MAX_EXCEL_ROWS = 1000
 MAX_SCOPE_DOCUMENTS = 50
@@ -255,7 +256,7 @@ def create_plan(
         arguments_json=state,
         summary=f"Plan del agente ({len(proposal.steps)} pasos)",
         status=PROPOSED,
-        expires_at=utcnow() + PLAN_RETENTION,
+        expires_at=utcnow() + timedelta(days=cfg.plan_retention_days),
     )
     db.add(plan)
     if proposal.planner == "llm":
@@ -314,9 +315,44 @@ def _dispatch(
     execute(db, org_id, plan_id, token)
 
 
+def _active_filter() -> Any:
+    return or_(AgentPendingAction.status.in_(ACTIVE_STATUSES), AgentPendingAction.status.like(f"{RUNNING}:%"))
+
+
+def count_active(db: Session, org_id: uuid.UUID, user_id: uuid.UUID) -> int:
+    """Plans of this person in this organization that are queued, running or waiting for a confirmation."""
+    return int(
+        db.scalar(
+            select(func.count(AgentPendingAction.id)).where(
+                AgentPendingAction.organization_id == org_id,
+                AgentPendingAction.user_id == user_id,
+                AgentPendingAction.tool_name == PLAN_TOOL,
+                _active_filter(),
+            )
+        )
+        or 0
+    )
+
+
+def _enforce_active_limit(db: Session, org_id: uuid.UUID, user: User) -> None:
+    """At most AGENT_MAX_ACTIVE_PLANS plans in progress per person and organization (429 PLAN_ACTIVE_LIMIT).
+
+    The person's membership row is locked first (PostgreSQL), so two simultaneous starts cannot both
+    pass the count; the lock lasts until the start commits its status change."""
+    db.execute(
+        select(OrganizationMember.user_id)
+        .where(OrganizationMember.organization_id == org_id, OrganizationMember.user_id == user.id)
+        .with_for_update()
+    )
+    if count_active(db, org_id, user.id) >= settings().agent_max_active_plans:
+        db.rollback()
+        raise HTTPException(429, "PLAN_ACTIVE_LIMIT")
+
+
 def start_plan(db: Session, org_id: uuid.UUID, user: User, plan: AgentPendingAction) -> None:
     if plan.status != PROPOSED:
         raise HTTPException(409, "PLAN_NOT_RUNNABLE")
+    _enforce_active_limit(db, org_id, user)
     audit(db, "assistant.plan.started", "agent_plan", str(plan.id), user, org_id)
     _dispatch(db, org_id, user, plan.id, PROPOSED, _state(plan))
 
@@ -368,13 +404,30 @@ class StepOutput:
     data: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
-            "summary": self.summary,
-            "table": self.table,
-            "citations": self.citations[:10],
-            "document_ids": sorted(set(self.document_ids)),
-            "data": self.data,
-        }
+        return _without_surrogates(
+            {
+                "summary": self.summary,
+                "table": self.table,
+                "citations": self.citations[:10],
+                "document_ids": sorted(set(self.document_ids)),
+                "data": self.data,
+            }
+        )
+
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _without_surrogates(value: Any) -> Any:
+    """A step result without lone surrogates: they cannot be encoded as UTF-8, so a document value
+    holding one would make sealing (or the JSON column) fail and stop the plan."""
+    if isinstance(value, str):
+        return _SURROGATE.sub("", value)
+    if isinstance(value, dict):
+        return {k: _without_surrogates(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_surrogates(v) for v in value]
+    return value
 
 
 def _table(title: str, columns: list[str], rows: list[list[Any]]) -> dict[str, Any]:
@@ -477,17 +530,29 @@ def _ex_aggregate_amounts(ctx: _Ctx, args: dict[str, Any]) -> StepOutput:
     )
 
 
-def _ex_extract_dates(ctx: _Ctx, args: dict[str, Any]) -> StepOutput:
-    res = tools.extract_dates_and_deadlines(
+def _date_rows(ctx: _Ctx, limit: int, max_documents: int) -> list[dict[str, Any]]:
+    return tools.dated_entries(
         ctx.db, ctx.org_id, ctx.visible, project_id=ctx.project_id, document_ids=ctx.document_ids,
-        limit=int(args.get("limit", 20)),
+        limit=limit, max_documents=max_documents,
+        per_document=50 if limit > 50 else 10,
     )
-    rows = [[d["document"], d["date"], d["page"]] for d in res["dates"]]
+
+
+def _date_citation(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "document_id": item["document_id"], "document": item["document"], "page": item["page"],
+        "chunk_index": 0, "score": 0.85, "excerpt": item["excerpt"],
+    }
+
+
+def _ex_extract_dates(ctx: _Ctx, args: dict[str, Any]) -> StepOutput:
+    items = _date_rows(ctx, int(args.get("limit", 20)), 20)
+    rows = [[d["document"], d["iso_date"] or d["date"], d["type_label"], d["page"]] for d in items]
     return StepOutput(
-        f"{len(res['dates'])} fecha(s) detectadas.",
-        _table("Fechas y vencimientos", ["Documento", "Fecha", "Página"], rows),
-        res["citations"],
-        _ids(res["dates"]),
+        f"{len(items)} fecha(s) detectadas.",
+        _table("Fechas y vencimientos", ["Documento", "Fecha", "Tipo", "Página"], rows),
+        [_date_citation(d) for d in items],
+        _ids(items),
     )
 
 
@@ -529,7 +594,16 @@ def _ex_status(ctx: _Ctx, args: dict[str, Any]) -> StepOutput:
 
 def _ex_generate_excel(ctx: _Ctx, args: dict[str, Any]) -> StepOutput:
     rows: list[dict[str, Any]] = []
-    if args.get("source") == "search":
+    if args.get("source") == "dates":
+        # One row per date written in the documents: the date itself, its type read from the words
+        # next to it, the page and the literal text that shows it (so every row can be checked).
+        title = "Fechas y vencimientos"
+        columns = ["Documento", "Fecha", "Fecha en el texto", "Tipo", "Página", "Texto"]
+        rows = [
+            {"d": d["document_id"], "c": [d["document"], d["iso_date"] or "", d["date"], d["type_label"], d["page"], d["excerpt"]]}
+            for d in _date_rows(ctx, MAX_EXCEL_ROWS, 200)
+        ]
+    elif args.get("source") == "search":
         title = "Resultados de búsqueda"
         columns = ["Documento", "Página", "Puntaje", "Fragmento"]
         frags: list[dict[str, Any]] = []
@@ -599,6 +673,24 @@ def _context(db: Session, org_id: uuid.UUID, user: User, plan_id: uuid.UUID, sta
     return _Ctx(db, org_id, user, visible, project, doc_ids, str(order))
 
 
+def _active_owner(db: Session, org_id: uuid.UUID, user_id: uuid.UUID) -> User:
+    """The plan's owner, still active and still a member of the organization, or USER_INACTIVE.
+
+    Checked before every step (a resumed plan included): a person who was deactivated or left the
+    organization mid-plan stops the plan as failed, and no further step runs on their behalf."""
+    user = db.scalar(select(User).where(User.id == user_id).execution_options(populate_existing=True))
+    if user is None or not user.is_active:
+        raise HTTPException(403, "USER_INACTIVE")
+    member = db.scalar(
+        select(OrganizationMember.user_id).where(
+            OrganizationMember.organization_id == org_id, OrganizationMember.user_id == user_id
+        )
+    )
+    if member is None:
+        raise HTTPException(403, "USER_INACTIVE")
+    return user
+
+
 def _propose_sensitive(ctx: _Ctx, plan_id: uuid.UUID, index: int, step: dict[str, Any]) -> AgentPendingAction:
     target = uuid.UUID(step["arguments"]["document_id"])
     if ctx.document_ids is None or target not in set(ctx.document_ids):
@@ -665,9 +757,7 @@ def execute(db: Session, org_id: uuid.UUID, plan_id: uuid.UUID, token: str) -> N
             return
         step = steps[index]
         try:
-            user = db.get(User, plan.user_id)
-            if user is None:
-                raise HTTPException(403, "FORBIDDEN")
+            user = _active_owner(db, org_id, plan.user_id)
             ctx = _context(db, org_id, user, plan_id, state)
             if step["tool"] in planner.SENSITIVE_PLAN_TOOLS:
                 pending = _propose_sensitive(ctx, plan_id, index, step)
@@ -1003,3 +1093,138 @@ def excel_export(
     audit(db, "assistant.plan.excel_downloaded", "agent_plan", str(plan.id), user, org_id)
     db.commit()
     return content, f"docmind-plan-{str(plan.id)[:8]}-paso-{step['index'] + 1}.xlsx"
+
+
+# --------------------------------------------------------------------------- retention and privacy
+def _linked_action_ids(plan: AgentPendingAction) -> list[uuid.UUID]:
+    out: list[uuid.UUID] = []
+    for step in (plan.arguments_json or {}).get("steps", []):
+        raw = step.get("pending_action_id")
+        if not raw:
+            continue
+        try:
+            out.append(uuid.UUID(str(raw)))
+        except ValueError:
+            continue
+    return out
+
+
+def delete_plans(db: Session, plans_to_delete: list[AgentPendingAction]) -> int:
+    """Hard-delete plans (order, steps, sealed results) and the confirmations their steps proposed.
+
+    A worker still running one of them finds no row at its next conditional write and stops."""
+    if not plans_to_delete:
+        return 0
+    by_org: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for plan in plans_to_delete:
+        by_org.setdefault(plan.organization_id, []).extend(_linked_action_ids(plan))
+    for org_id, action_ids in by_org.items():
+        if action_ids:
+            db.execute(
+                delete(AgentPendingAction).where(
+                    AgentPendingAction.id.in_(action_ids),
+                    AgentPendingAction.organization_id == org_id,
+                    AgentPendingAction.tool_name != PLAN_TOOL,
+                ).execution_options(synchronize_session=False)
+            )
+    ids = [p.id for p in plans_to_delete]
+    db.execute(
+        delete(AgentPendingAction)
+        .where(AgentPendingAction.id.in_(ids), AgentPendingAction.tool_name == PLAN_TOOL)
+        .execution_options(synchronize_session=False)
+    )
+    return len(ids)
+
+
+def purge_older_than(db: Session, cutoff: datetime, batch: int = 500) -> int:
+    """Retention (PLAN_RETENTION_DAYS): every plan created before ``cutoff``, whatever its status."""
+    total = 0
+    while True:
+        rows = list(
+            db.scalars(
+                select(AgentPendingAction)
+                .where(AgentPendingAction.tool_name == PLAN_TOOL, AgentPendingAction.created_at < cutoff)
+                .limit(batch)
+            ).all()
+        )
+        if not rows:
+            return total
+        total += delete_plans(db, rows)
+        if len(rows) < batch:
+            return total
+
+
+def erase_for_user(db: Session, org_id: uuid.UUID, user_id: uuid.UUID) -> int:
+    """Right of erasure (DELETE /privacy/me/history): all of this person's plans in this organization."""
+    rows = list(
+        db.scalars(
+            select(AgentPendingAction).where(
+                AgentPendingAction.organization_id == org_id,
+                AgentPendingAction.user_id == user_id,
+                AgentPendingAction.tool_name == PLAN_TOOL,
+            )
+        ).all()
+    )
+    return delete_plans(db, rows)
+
+
+def export_for_user(db: Session, org_id: uuid.UUID, user: User, limit: int = 200) -> list[dict[str, Any]]:
+    """Right of access (GET /privacy/me/export): this person's plans, read-only.
+
+    Each plan carries its order and its steps (tool, arguments, status, error, summary). A step's
+    summary is left out when it refers to a document the person can no longer see, as in the plan
+    view; tables and citations stay with the documents themselves."""
+    rows = db.scalars(
+        select(AgentPendingAction)
+        .where(
+            AgentPendingAction.organization_id == org_id,
+            AgentPendingAction.user_id == user.id,
+            AgentPendingAction.tool_name == PLAN_TOOL,
+        )
+        .order_by(AgentPendingAction.created_at.desc())
+        .limit(limit)
+    ).all()
+    opened: list[tuple[AgentPendingAction, dict[str, Any], dict[int, Any]]] = []
+    referenced: set[str] = set()
+    for plan in rows:
+        state = plan.arguments_json or {}
+        results: dict[int, Any] = {}
+        for step in state.get("steps", []):
+            if step.get("result") is not None:
+                value = _open(org_id, plan.id, int(step["index"]) + 1, step["result"])
+                results[int(step["index"])] = value
+                if isinstance(value, dict):
+                    referenced.update(value.get("document_ids") or [])
+        opened.append((plan, state, results))
+    live = _visible_live(db, org_id, user, referenced) if referenced else set()
+    out: list[dict[str, Any]] = []
+    for plan, state, results in opened:
+        steps_out = []
+        for step in state.get("steps", []):
+            result = results.get(int(step["index"]))
+            summary = None
+            if isinstance(result, dict) and not set(result.get("document_ids") or []) - live:
+                summary = result.get("summary")
+            steps_out.append(
+                {
+                    "index": step["index"],
+                    "tool": step["tool"],
+                    "arguments": step.get("arguments") or {},
+                    "status": step.get("status"),
+                    "error": step.get("error"),
+                    "finished_at": step.get("finished_at"),
+                    "summary": summary,
+                }
+            )
+        out.append(
+            {
+                "id": str(plan.id),
+                "status": public_status(plan.status),
+                "order": _open(org_id, plan.id, 0, state.get("order")),
+                "error": state.get("error"),
+                "created_at": as_aware_utc(plan.created_at).isoformat(),
+                "resolved_at": as_aware_utc(plan.resolved_at).isoformat() if plan.resolved_at else None,
+                "steps": steps_out,
+            }
+        )
+    return out

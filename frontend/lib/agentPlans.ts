@@ -120,11 +120,14 @@ const PLAN_ERRORS: Record<string, string> = {
   EXCEL_NOT_AVAILABLE: "No hay un Excel listo en este plan.",
   AGENT_DISABLED: "El agente está desactivado en este entorno.",
   FORBIDDEN: "No tienes permiso para esta acción.",
+  PLAN_ACTIVE_LIMIT:
+    "Ya tienes el máximo de planes en curso. Espera a que uno termine o cancélalo antes de ejecutar otro.",
+  USER_INACTIVE: "El plan se detuvo: la cuenta que lo creó fue desactivada o ya no pertenece a la organización.",
 };
 
 export function planErrorMessage(status: number, detail: unknown): string {
-  if (status === 429) return "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.";
   if (typeof detail === "string" && PLAN_ERRORS[detail]) return PLAN_ERRORS[detail];
+  if (status === 429) return "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.";
   if (status === 401) return "Tu sesión expiró. Vuelve a iniciar sesión.";
   if (status === 403) return "No tienes permiso para usar planes en esta organización.";
   if (status === 422) return "Revisa la orden: hay un valor fuera de los límites.";

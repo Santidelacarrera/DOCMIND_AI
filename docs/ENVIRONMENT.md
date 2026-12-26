@@ -62,6 +62,8 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `PASSWORD_RESET_EXPIRY_MINUTES` | Minutos de validez de los tokens de recuperación de contraseña (30 por defecto) |
 | `FEATURE_SSO_OIDC_ENABLED`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_ALLOWED_DOMAINS` | SSO empresarial OIDC con PKCE S256 (desactivado `false` por defecto); el secreto queda solo en servidor ([SECURITY.md](SECURITY.md)) |
 | `FEATURE_AGENT_ENABLED`, `AGENT_MAX_STEPS`, `AGENT_TIMEOUT_SECONDS` | Controla **DocMind Assistant**, límite de pasos por turno y timeout interno ([AI_AGENT_ARCHITECTURE.md](AI_AGENT_ARCHITECTURE.md)) |
+| `AGENT_MAX_ACTIVE_PLANS` | Planes del agente que una persona puede tener en curso a la vez (en cola, ejecutándose o esperando confirmación); el siguiente responde 429 `PLAN_ACTIVE_LIMIT` (3) |
+| `PLAN_RETENTION_DAYS` | Un plan del agente (orden, pasos y resultados) se borra tras estos días desde su creación (30) |
 | `FEATURE_VOICE_ENABLED`, `FEATURE_REALTIME_VOICE_ENABLED`, `VOICE_REALTIME_MAX_CONCURRENT_SESSIONS`, `AUDIO_PROVIDER`, `AUDIO_MAX_*` | Voz por turnos (`mock` / `openai`), límites de archivo, pasarela WebSocket `WS /api/v1/assistant/voice/realtime` (`false` por defecto) y tope de sesiones concurrentes (`3`) ([MULTIMODAL_ARCHITECTURE.md](MULTIMODAL_ARCHITECTURE.md)) |
 | `AI_MONTHLY_BUDGET_USD`, `AI_PRICING_JSON` | Tope mensual de gasto IA por organización (`0.0` = sin tope) y tabla JSON de tarifas por proveedor/modelo |
 

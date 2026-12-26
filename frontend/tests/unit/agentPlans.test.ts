@@ -46,6 +46,8 @@ describe("plan errors", () => {
   it("explains known codes and statuses", () => {
     assert.equal(planErrorMessage(422, "UNKNOWN_TOOL"), "El plan usa una herramienta que no existe.");
     assert.equal(planErrorMessage(429, "RATE_LIMITED").startsWith("Demasiadas"), true);
+    assert.equal(planErrorMessage(429, "PLAN_ACTIVE_LIMIT").includes("máximo de planes en curso"), true);
+    assert.equal(planCodeMessage("USER_INACTIVE")?.includes("desactivada"), true);
     assert.equal(planErrorMessage(403, "INSUFFICIENT_SCOPE").includes("permiso"), true);
     assert.equal(planErrorMessage(500, undefined), "No se pudo completar la operación del plan.");
     assert.equal(planCodeMessage("ACTION_EXPIRED"), "La confirmación expiró: el plan se detuvo.");

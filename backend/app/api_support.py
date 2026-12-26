@@ -72,8 +72,17 @@ def content_disposition(filename: str, inline: bool = False) -> str:
 _FORMULA_PREFIXES = ("=", "+", "-", "@", chr(9), chr(13), chr(10))
 
 
-# The characters openpyxl refuses (same class as openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE).
-_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# Every character XML 1.0 cannot hold (Char ::= #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] |
+# [#x10000-#x10FFFF]): the C0 controls but tab and line breaks, lone surrogates and U+FFFE/U+FFFF.
+# openpyxl's own ILLEGAL_CHARACTERS_RE covers only the controls: it lets U+FFFE/U+FFFF through (the
+# workbook is saved but no reader can open it) and a lone surrogate makes the save itself fail.
+XML_ILLEGAL_PATTERN = r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+_XML_ILLEGAL = re.compile(XML_ILLEGAL_PATTERN)
+
+
+def strip_xml_illegal(value: str) -> str:
+    """``value`` without the characters XML 1.0 (and so XLSX and DOCX) cannot hold."""
+    return _XML_ILLEGAL.sub("", value)
 
 
 def neutralize_formula(value: object) -> object:
@@ -82,7 +91,7 @@ def neutralize_formula(value: object) -> object:
     Control characters that XML (and so XLSX) cannot hold are removed first: an exporter that dropped
     them after this check would turn "\x01=HYPERLINK(...)" back into a live formula."""
     if isinstance(value, str):
-        value = _XML_ILLEGAL.sub("", value)
+        value = strip_xml_illegal(value)
         if value.startswith(_FORMULA_PREFIXES):
             return "'" + value
     return value
