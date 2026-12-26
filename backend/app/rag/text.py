@@ -228,3 +228,15 @@ def reference_codes(text: str) -> set[str]:
 def reference_code_parts(text: str) -> set[str]:
     """The parts of the reference codes in ``text``, lower case (``{"qk", "2290"}`` for QK-2290)."""
     return {part.casefold() for run in _code_runs(text) for part in run}
+
+
+def outer_braces(text: str) -> str | None:
+    """From the first ``{`` to the last ``}`` of ``text``, or None when there is no such span.
+
+    The same span ``re.search(r"\\{.*\\}", text, re.DOTALL)`` finds, in linear time: that regex
+    rescans to the end of the text from every ``{``, so a model output of many ``{`` without a
+    ``}`` costs quadratic time.
+    """
+    first = text.find("{")
+    last = text.rfind("}")
+    return text[first : last + 1] if first != -1 and last > first else None

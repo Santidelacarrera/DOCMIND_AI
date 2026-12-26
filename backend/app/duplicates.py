@@ -8,6 +8,12 @@ Three signals, strongest first, all within one organization and the projects the
 * ``same_key_fields``: both documents' latest extractions carry the same folio and the same RUT
   (the same invoice uploaded twice as different files).
 
+Invoices printed from one template share almost all their text: two different invoices of the same
+issuer (another folio, another total) can sit a few bits apart. So when both documents have an indexed
+folio and the folios differ, a text match is never reported as ``near_identical``: it is lowered to
+``similar`` and the response lists the key fields that differ (``different_key_fields``). A byte-for-byte
+copy (``identical``) is not a text signal and is left as it is.
+
 Nothing here deletes or merges anything: it only reports candidates for a person to decide.
 """
 
@@ -82,3 +88,36 @@ def key_pairs(rows: Sequence[Any]) -> dict[uuid.UUID, set[tuple[str, str]]]:
         for doc in folios
         if ruts.get(doc)
     }
+
+
+# Field names that hold a document total (total_amount, monto_total, mnttotal): compared, never searched.
+TOTAL_CONTAINS = ("total",)
+KEY_FIELDS = ("folio", "total")
+
+
+def is_total_field(name: str) -> bool:
+    return name_matches(name, TOTAL_CONTAINS)
+
+
+def key_values(rows: Sequence[Any]) -> dict[uuid.UUID, dict[str, set[Any]]]:
+    """Folio and total values per document from index rows (document_id, field_name, value_text, value_number).
+
+    A field that is a folio is never also read as a total; empty values are skipped."""
+    out: dict[uuid.UUID, dict[str, set[Any]]] = {}
+    for document_id, field_name, value_text, value_number in rows:
+        if is_folio_field(field_name):
+            if value_text:
+                out.setdefault(document_id, {}).setdefault("folio", set()).add(value_text)
+        elif is_total_field(field_name) and value_number is not None:
+            out.setdefault(document_id, {}).setdefault("total", set()).add(float(value_number))
+    return out
+
+
+def different_key_fields(a: dict[str, set[Any]], b: dict[str, set[Any]]) -> list[str]:
+    """Key fields both documents have and that share no value (two invoices of one template)."""
+    return [key for key in KEY_FIELDS if a.get(key) and b.get(key) and not a[key] & b[key]]
+
+
+def guard_text_kind(kind: str, different: Sequence[str]) -> str:
+    """A text match between documents with different folios is at most ``similar``."""
+    return "similar" if kind == "near_identical" and "folio" in different else kind

@@ -47,6 +47,7 @@ BODIES: dict[tuple[str, str], Any] = {
     },
     ("POST", "/api/v1/reports"): {"template": "ejecutivo", "project_id": str(uuid.uuid4())},
     ("POST", "/api/v1/ask"): {"question": "vacaciones del personal"},
+    ("POST", "/api/v1/ask/multidoc"): {"question": "vacaciones del personal", "mode": "answer"},
     ("POST", "/api/v1/assistant/chat"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/confirm/{action_id}"): {"approved": True},
@@ -58,6 +59,14 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/billing/checkout"): {"target_plan": "STARTER", "billing_cycle": "monthly"},
     ("POST", "/api/v1/billing/subscription/cancel"): {"immediate": False},
     ("POST", "/api/v1/billing/refund"): {"transaction_id": str(uuid.uuid4())},
+    ("POST", "/api/v1/alerts/rules"): {"name": "x", "kind": "failed_processing", "params": {}},
+    ("PATCH", "/api/v1/alerts/rules/{rule_id}"): {"active": False},
+    ("POST", "/api/v1/alerts/rules/{rule_id}/test"): {"document_id": str(uuid.uuid4())},
+    ("POST", "/api/v1/classification/rules"): {"category": "evil", "label": "Evil", "keywords": ["evil"]},
+    ("PATCH", "/api/v1/classification/rules/{rule_id}"): {"active": False},
+    ("POST", "/api/v1/classification/test"): {"document_id": str(uuid.uuid4())},
+    ("POST", "/api/v1/classification/review/{document_id}"): {"category": "evil"},
+    ("POST", "/api/v1/classification/reclassify"): {},
     ("POST", "/api/v1/feedback"): {
         "question": "outsider question",
         "answer": "outsider answer",
@@ -107,6 +116,11 @@ class World:
             json={"email": "guest@example.com", "role": "MEMBER"}, headers=v.headers,
         ).json()["id"]
         self.user = client.get("/api/v1/auth/me", headers=v.headers).json()["id"]
+        self.rule = client.post(
+            f"/api/v1/classification/rules?organization_id={v.org}",
+            json={"category": "victim-rule", "label": "Victim rule", "keywords": ["victim-keyword"]},
+            headers=v.headers,
+        ).json()["id"]
         self.ids = {
             "document_id": self.document, "field_id": self.field, "schema_id": self.schema,
             "key_id": self.api_key, "webhook_id": self.webhook, "invitation_id": self.invitation,
@@ -118,10 +132,11 @@ class World:
             "conversation_id": str(uuid.uuid4()),
             "memory_id": str(uuid.uuid4()),
             "action_id": str(uuid.uuid4()),
+            "rule_id": self.rule,
         }
         self.secrets = [
             self.document, "victim-secret-contract", self.schema, "victim-schema", self.webhook,
-            "guest@example.com", self.invitation, v.email,
+            "guest@example.com", self.invitation, v.email, self.rule, "victim-keyword",
         ]
 
     def request(self, route: APIRoute, method: str, headers: dict[str, str], org: str) -> Any:
@@ -135,7 +150,10 @@ class World:
             return self.client.post(
                 url, files={"file": ("x.pdf", make_pdf(), "application/pdf")}, headers=headers
             )
-        if (method, template) == ("POST", "/api/v1/assistant/voice/transcribe"):
+        if (method, template) in {
+            ("POST", "/api/v1/assistant/voice/transcribe"),
+            ("POST", "/api/v1/assistant/voice/command"),
+        }:
             return self.client.post(
                 url, files={"file": ("x.wav", b"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav")}, headers=headers
             )

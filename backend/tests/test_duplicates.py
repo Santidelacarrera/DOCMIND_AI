@@ -1,5 +1,7 @@
 """Duplicados y casi duplicados (DocuMind 2.0, módulo 4). Datos sintéticos."""
 
+import ast
+import importlib.util
 import json
 import uuid
 from pathlib import Path
@@ -118,6 +120,111 @@ def test_same_folio_and_rut_are_reported_even_with_different_text(client: Any, r
     found = _by_id(_dups(acct, one).json())
     assert found[two]["reasons"] == ["same_key_fields"]
     assert found[two]["shared_keys"] == [{"folio": "f-100", "rut": "76086428-5"}]
+
+
+# Two different invoices printed from one template (same issuer, other folio and total). SYNTHETIC data.
+_INVOICE = (
+    "factura electronica sintetica emitida por comercial ejemplo limitada giro venta de articulos de oficina "
+    "direccion avenida siempre viva numero cien comuna de prueba ciudad de ejemplo cliente empresa sintetica de "
+    "pruebas detalle de la venta resmas de papel carta cajas de lapices pasta azul archivadores de palanca "
+    "corchetes y clips condiciones de pago treinta dias desde la emision de la factura forma de pago "
+    "transferencia bancaria a la cuenta corriente del emisor documento generado solo para pruebas de duplicados "
+    "folio {folio} monto total {total} pesos timbre electronico sintetico verifique este documento en el sitio "
+    "de pruebas"
+)
+
+
+def _patch_field(acct: Any, document_id: str, name: str, value: object) -> None:
+    data = acct.client.get(
+        f"/api/v1/documents/{document_id}/extraction?organization_id={acct.org}", headers=acct.headers
+    ).json()
+    field = next(f for f in data["fields"] if f["name"] == name)
+    r = acct.client.patch(
+        f"/api/v1/extraction-fields/{field['id']}?organization_id={acct.org}&reason=prueba",
+        content=json.dumps(value), headers={**acct.headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_template_invoices_with_different_folios_are_at_most_similar(client: Any, register: Any) -> None:
+    acct = register()
+    project = acct.project()
+    first_words = _INVOICE.format(folio="1001", total="150000").split()
+    second_words = _INVOICE.format(folio="1002", total="238000").split()
+    # Precondition: the text alone would call them near-identical.
+    a, b = duplicates.simhash([" ".join(first_words)]), duplicates.simhash([" ".join(second_words)])
+    assert a is not None and b is not None
+    assert duplicates.classify(duplicates.distance(a, b)) == "near_identical"
+
+    one = _upload(acct, project, first_words, "factura_1001.pdf")
+    two = _upload(acct, project, second_words, "factura_1002.pdf")
+    # Without folios in the extraction (the mock gives both TEST-001) the text signal stands.
+    found = _by_id(_dups(acct, one).json())
+    assert found[two]["reasons"] == ["near_identical"]
+    assert found[two]["different_key_fields"] == []
+
+    _patch_field(acct, one, "invoice_number", "1001")
+    _patch_field(acct, two, "invoice_number", "1002")
+    found = _by_id(_dups(acct, one).json())
+    assert found[two]["reasons"] == ["similar"]
+    assert found[two]["different_key_fields"] == ["folio"]
+    assert found[two]["distance_bits"] == duplicates.distance(a, b)
+
+    _patch_field(acct, two, "total_amount", 238000)
+    found = _by_id(_dups(acct, two).json())
+    assert found[one]["reasons"] == ["similar"]
+    assert found[one]["different_key_fields"] == ["folio", "total"]
+
+    # Same folio again: the text match is near-identical again and nothing is marked as different
+    # (the total still differs, which is shown but does not lower the match).
+    _patch_field(acct, two, "invoice_number", "1001")
+    found = _by_id(_dups(acct, one).json())
+    assert found[two]["reasons"] == ["near_identical"]
+    assert found[two]["different_key_fields"] == ["total"]
+
+
+def test_key_values_and_guard() -> None:
+    a, b = uuid.uuid4(), uuid.uuid4()
+    rows = [
+        (a, "invoice_number", "f-1", None), (a, "total_amount", "15000", 15000.0),
+        (a, "folio_total", "f-9", None),  # a folio, never read as a total
+        (b, "numero_factura", "f-2", None), (b, "monto_total", "15000", 15000.0),
+        (b, "customer_name", "x", None),
+    ]
+    keys = duplicates.key_values(rows)
+    assert keys[a] == {"folio": {"f-1", "f-9"}, "total": {15000.0}}
+    assert keys[b] == {"folio": {"f-2"}, "total": {15000.0}}
+    assert duplicates.different_key_fields(keys[a], keys[b]) == ["folio"]
+    assert duplicates.different_key_fields(keys[a], {}) == []
+    assert duplicates.guard_text_kind("near_identical", ["folio"]) == "similar"
+    assert duplicates.guard_text_kind("near_identical", ["total"]) == "near_identical"
+    assert duplicates.guard_text_kind("similar", ["folio"]) == "similar"
+
+
+def test_migration_0020_keeps_its_own_copy_of_simhash() -> None:
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0020_document_text_simhash.py"
+    imported = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert "app" not in imported, imported
+    spec = importlib.util.spec_from_file_location("migration_0020", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    samples = [
+        [" ".join(WORDS)],
+        [" ".join(reversed(WORDS))],
+        ["  ".join(w.upper() for w in WORDS)],
+        [_INVOICE.format(folio="1001", total="150000"), "Página dos: Ñandú, acción, cédula ÁRBOL."],
+        ["muy poco texto"],
+        [""],
+        [" ".join(f"palabra{i}" for i in range(25_000))],
+    ]
+    for pages in samples:
+        assert module.simhash(pages) == duplicates.simhash(pages)
 
 
 def test_deleted_and_other_organizations_documents_are_never_candidates(client: Any, register: Any) -> None:

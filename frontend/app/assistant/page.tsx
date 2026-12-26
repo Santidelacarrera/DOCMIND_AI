@@ -7,6 +7,15 @@ import { IconMic, IconPaperclip, IconVolume } from "../../components/Icons";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api, apiUrl, csrfHeaders } from "../../lib/api";
 import { formatDateTimeCL } from "../../lib/format";
+import {
+  VOICE_COMMAND_PATH,
+  buildVoiceCommandForm,
+  decodeSpeech,
+  parseVoiceCommandResponse,
+  voiceErrorMessage,
+  voicePhaseLabel,
+  type VoicePhase,
+} from "../../lib/voiceCommand";
 import { useWorkspace } from "../../lib/workspace";
 
 type Project = { id: string; name: string };
@@ -46,6 +55,7 @@ type Turn = {
   tables?: AgentTable[];
   tool_calls?: Array<{ tool: string }>;
   pending_action?: PendingAction | null;
+  via_voice?: boolean;
 };
 
 export default function AssistantPage() {
@@ -74,6 +84,14 @@ export default function AssistantPage() {
   const recordedChunksRef = useRef<Blob[]>([]);
   const audioElemRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Spoken orders to the agent (M10): record, send, show transcript + answer; never auto-confirm.
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
+  const [speakAnswers, setSpeakAnswers] = useState(false);
+  const commandRecorderRef = useRef<MediaRecorder | null>(null);
+  const commandChunksRef = useRef<Blob[]>([]);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -287,6 +305,110 @@ export default function AssistantPage() {
     }
     setNotice(`Archivo "${file.name}" adjuntado al contexto seguro del chat.`);
     await loadSidebar();
+  }
+
+  function playSpeech(mediaType: string, audioB64: string) {
+    stopAudioPlayback();
+    const url = URL.createObjectURL(new Blob([decodeSpeech(audioB64)], { type: mediaType }));
+    setAudioUrl(url);
+    setTimeout(() => {
+      if (audioElemRef.current) {
+        audioElemRef.current.volume = audioVolume;
+        void audioElemRef.current.play().then(() => setAudioPlaying(true)).catch(() => {});
+      }
+    }, 30);
+  }
+
+  async function sendVoiceCommand(audio: Blob) {
+    if (!orgId) return;
+    setVoicePhase("sending");
+    try {
+      const res = await api(`${VOICE_COMMAND_PATH}?organization_id=${encodeURIComponent(orgId)}`, {
+        method: "POST",
+        body: buildVoiceCommandForm(audio, {
+          conversationId: selectedConvId || undefined,
+          projectId: projectScope || undefined,
+          documentIds: selectedDocIds,
+          speak: speakAnswers,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      if (!res.ok) {
+        setVoiceError(voiceErrorMessage(res.status, body.detail));
+        setVoicePhase("error");
+        return;
+      }
+      const result = parseVoiceCommandResponse(body);
+      const { agent } = result;
+      const lastSeq = turns[turns.length - 1]?.seq ?? 0;
+      const assistantSeq = agent.seq ?? lastSeq + 2;
+      setVoiceTranscript(result.transcript);
+      setTurns((prev) => [
+        ...prev,
+        { seq: assistantSeq - 1, role: "user", text: result.transcript, via_voice: true },
+        {
+          seq: assistantSeq,
+          role: "assistant",
+          text: agent.answer,
+          abstained: agent.abstained,
+          citations: agent.citations,
+          conflicts: agent.conflicts,
+          tables: agent.tables,
+          tool_calls: agent.tool_calls,
+          pending_action: agent.pending_action,
+        },
+      ]);
+      if (agent.conversation_id) setSelectedConvId(agent.conversation_id);
+      if (result.confirmationRequired) {
+        setNotice("La orden requiere tu confirmación: usa el botón «Confirmar y ejecutar». Decir «sí» no la confirma.");
+      }
+      if (result.speech) playSpeech(result.speech.media_type, result.speech.audio_b64);
+      setVoicePhase("idle");
+      await loadSidebar();
+    } catch {
+      setVoiceError("Error de conexión al enviar la orden por voz.");
+      setVoicePhase("error");
+    }
+  }
+
+  async function toggleVoiceCommand() {
+    setVoiceError(null);
+    if (voicePhase === "recording" && commandRecorderRef.current) {
+      commandRecorderRef.current.stop();
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceError("Tu navegador no permite grabar audio en este contexto.");
+      setVoicePhase("error");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      commandChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) commandChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        commandRecorderRef.current = null;
+        if (commandChunksRef.current.length === 0) {
+          setVoiceError("No se grabó audio. Vuelve a intentarlo.");
+          setVoicePhase("error");
+          return;
+        }
+        const blob = new Blob(commandChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        commandChunksRef.current = [];
+        void sendVoiceCommand(blob);
+      };
+      commandRecorderRef.current = recorder;
+      recorder.start();
+      setVoiceTranscript(null);
+      setVoicePhase("recording");
+    } catch {
+      setVoiceError("Permiso de micrófono denegado o dispositivo de audio no disponible.");
+      setVoicePhase("error");
+    }
   }
 
   function cancelGeneration() {
@@ -621,6 +743,7 @@ export default function AssistantPage() {
                     <div className="toolbar" style={{ justifyContent: "space-between" }}>
                       <div className="turn-role">
                         {t.role === "user" ? "Usuario" : "DocMind Assistant"}{" "}
+                        {t.via_voice && <Badge tone="accent">Orden por voz</Badge>}{" "}
                         {t.abstained && <Badge tone="warn">Evidencia insuficiente</Badge>}
                       </div>
                       {t.role === "assistant" && (
@@ -731,6 +854,21 @@ export default function AssistantPage() {
           </div>
 
           <form onSubmit={sendMessage} className="assistant-composer">
+            <div aria-live="polite" role="status" className="voice-command-status" style={{ fontSize: 12 }}>
+              {voicePhase !== "idle" && voicePhase !== "error" && (
+                <span style={{ color: "var(--accent)", fontWeight: 500 }}>{voicePhaseLabel(voicePhase)}</span>
+              )}
+              {voicePhase === "idle" && voiceTranscript && (
+                <span>
+                  Orden por voz recibida: «{voiceTranscript}». La respuesta está en la conversación.
+                </span>
+              )}
+            </div>
+            {voiceError && (
+              <AlertBanner tone="danger" role="alert">
+                {voiceError}
+              </AlertBanner>
+            )}
             {(streamStage || recording || transcribing) && (
               <div style={{ fontSize: 12, color: "var(--accent)", fontWeight: 500 }}>
                 {recording
@@ -767,11 +905,34 @@ export default function AssistantPage() {
                   type="button"
                   className={recording ? "btn-danger btn-sm" : "btn-secondary btn-sm"}
                   onClick={() => void toggleMicRecording()}
-                  disabled={transcribing}
+                  disabled={transcribing || voicePhase === "recording" || voicePhase === "sending"}
                 >
                   <IconMic size={14} />
                   {recording ? "Detener voz" : "Dictar"}
                 </button>
+                <button
+                  type="button"
+                  className={voicePhase === "recording" ? "btn-danger btn-sm" : "btn-secondary btn-sm"}
+                  onClick={() => void toggleVoiceCommand()}
+                  disabled={voicePhase === "sending" || recording || transcribing || busy || !orgId}
+                  aria-pressed={voicePhase === "recording"}
+                  title="Graba una orden y el agente la ejecuta como si la hubieras escrito. Las acciones sensibles siempre piden confirmación con botón."
+                >
+                  <IconMic size={14} />
+                  {voicePhase === "recording"
+                    ? "Detener y enviar"
+                    : voicePhase === "sending"
+                      ? "Enviando orden..."
+                      : "Orden por voz"}
+                </button>
+                <label className="inline-check" style={{ fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={speakAnswers}
+                    onChange={(e) => setSpeakAnswers(e.target.checked)}
+                  />
+                  <span>Leer respuesta corta en voz alta</span>
+                </label>
               </div>
               <div className="toolbar">
                 {busy && (

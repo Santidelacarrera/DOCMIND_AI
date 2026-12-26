@@ -6,6 +6,7 @@ import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
+import { sourceLabel } from "../../../lib/classification";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -16,6 +17,8 @@ type DocDetail = {
   size_bytes: number;
   pages: number;
   category: string | null;
+  category_source?: string | null;
+  category_needs_review?: boolean;
   tags: string[];
   tables_detected: number;
   protected: boolean;
@@ -67,6 +70,8 @@ type DuplicateCandidate = {
   reasons: string[];
   similarity: number | null;
   shared_keys: Array<{ folio: string; rut: string }>;
+  // Key fields both documents have with different values (two invoices of one template).
+  different_key_fields?: string[];
 };
 
 type DuplicatesPayload = { text_fingerprint: boolean; candidates: DuplicateCandidate[]; truncated: boolean };
@@ -77,6 +82,8 @@ const DUPLICATE_REASONS: Record<string, string> = {
   similar: "Texto parecido",
   same_key_fields: "Mismo folio y RUT",
 };
+
+const KEY_FIELD_LABELS: Record<string, string> = { folio: "folio", total: "total" };
 
 type ExtractionPayload = {
   run_id: string;
@@ -389,7 +396,7 @@ function DocumentViewerInner() {
         title={doc?.filename ?? "Cargando documento..."}
         description={
           doc
-            ? `${translateCategory(doc.category)} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
+            ? `${translateCategory(doc.category)}${doc.category_source ? ` (${sourceLabel(doc.category_source)})` : ""}${doc.category_needs_review ? " · categoría pendiente de revisión" : ""} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
             : undefined
         }
         actions={
@@ -846,6 +853,14 @@ function DocumentViewerInner() {
                           </span>
                         ))}
                       </div>
+                      {(c.different_key_fields ?? []).length > 0 && (
+                        <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                          Distinto {(c.different_key_fields ?? []).map((k) => KEY_FIELD_LABELS[k] ?? k).join(" y ")}
+                          {(c.different_key_fields ?? []).includes("folio")
+                            ? ": probablemente otro documento de la misma plantilla."
+                            : "."}
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>
