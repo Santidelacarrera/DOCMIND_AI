@@ -442,6 +442,9 @@ def _set_category(db: Session, action: dict[str, Any], document: Document, ctx: 
         return Outcome("set_category", SKIPPED, "MANUAL_CATEGORY_KEPT")
     if document.category == action["category"]:
         return Outcome("set_category", OK, "UNCHANGED")
+    # Nothing automatic changes which approval flow signs a document off (same rule as processing).
+    if approvals.automatic_category_blocked(db, document.organization_id, document, action["category"]):
+        return Outcome("set_category", SKIPPED, "APPROVAL_FLOW_KEPT")
     document.category = action["category"]
     # Stored as an automatic category (org_rule): processing and reclassification may replace it later,
     # and the document leaves the classification review queue.
@@ -458,19 +461,6 @@ def _set_category(db: Session, action: dict[str, Any], document: Document, ctx: 
 
     ctx.after_commit.append(follow_up)
     return Outcome("set_category", OK, "CATEGORY_SET")
-
-
-def _latest_run_id(db: Session, document: Document) -> uuid.UUID | None:
-    return db.scalar(
-        select(ExtractionRun.id)
-        .where(
-            ExtractionRun.organization_id == document.organization_id,
-            ExtractionRun.document_id == document.id,
-            ExtractionRun.status == RunStatus.completed,
-        )
-        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
-        .limit(1)
-    )
 
 
 def _request_approval(db: Session, action: dict[str, Any], document: Document, ctx: _Context) -> Outcome:
@@ -500,11 +490,16 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
     )
     if pending is not None:
         return Outcome("request_approval", OK, "ALREADY_PENDING")
+    # A request signs off one completed extraction run: without one (a failed document, say) it could
+    # never be approved, so none is opened.
+    run_id = approvals.latest_completed_run_id(db, org_id, document.id)
+    if run_id is None:
+        return Outcome("request_approval", SKIPPED, "NO_EXTRACTION")
     now = utcnow()
     # created_by stays empty: an automation is nobody, so separation of duties excludes no person.
     db.add(ApprovalRequest(
         organization_id=org_id, workflow_id=workflow.id, document_id=document.id,
-        extraction_run_id=_latest_run_id(db, document), status=approvals.PENDING, current_step=0,
+        extraction_run_id=run_id, status=approvals.PENDING, current_step=0,
         steps=list(workflow.steps), separation_of_duties=workflow.separation_of_duties, created_by=None,
         created_at=now, updated_at=now,
     ))

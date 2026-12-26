@@ -28,7 +28,12 @@ class MaxBodySizeMiddleware:
         path = scope["path"]
         is_upload = scope["method"] == "POST" and (
             path == self.upload_path
-            or path in {"/api/v1/assistant/attachments", "/api/v1/assistant/voice/transcribe"}
+            or path
+            in {
+                "/api/v1/assistant/attachments",
+                "/api/v1/assistant/voice/transcribe",
+                "/api/v1/assistant/voice/command",
+            }
             or (path.startswith("/api/v1/documents/") and path.endswith("/versions"))
         )
         limit = self.upload_limit if is_upload else JSON_BODY_LIMIT

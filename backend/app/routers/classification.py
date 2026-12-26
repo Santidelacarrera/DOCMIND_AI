@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, automations, classification
+from app import api_support, approvals, automations, classification
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -425,12 +425,18 @@ def resolve_review(
     """Confirm or change a document's category. It becomes a person's choice: never replaced again."""
     enforce(request, "classification_review", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
-    membership(org_id, user, db, Role.member, scope="documents:write")
+    member = membership(org_id, user, db, Role.member, scope="documents:write")
     doc = require_document(db, org_id, user, document_id, write=True)
     try:
         category = classification.clean_category(payload.category)
     except classification.RuleError as exc:
         raise _invalid(exc) from None
+    # M13: the category decides which approval flow signs the document off. Under a flow (one applies, or
+    # a request is pending) only an admin signed in as a person confirms or changes it, audited apart.
+    is_admin_person = isinstance(user, User) and member is not None and member.role in (Role.owner, Role.admin)
+    verdict = approvals.category_change(db, org_id, doc, admin_person=is_admin_person)
+    if verdict == approvals.CATEGORY_REFUSED:
+        raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
     previous = doc.category
     doc.category = category
     doc.category_source = classification.SOURCE_MANUAL
@@ -443,6 +449,9 @@ def resolve_review(
         user,
         org_id,
     )
+    if verdict == approvals.CATEGORY_ADMIN_OVERRIDE:
+        assert isinstance(user, User)
+        approvals.audit_category_override(db, org_id, doc, previous, user)
     db.commit()
     if previous != category:
         # Automations (M18), after the commit, in their own transaction.
@@ -496,7 +505,7 @@ def reclassify(
         has_more = len(found) > RECLASSIFY_MAX
         docs = list(found[:RECLASSIFY_MAX])
     rules = classification.active_rules(db, org_id)
-    changed = skipped_unprocessed = skipped_unknown_source = to_review = processed = 0
+    changed = skipped_unprocessed = skipped_unknown_source = skipped_approval_flow = to_review = processed = 0
     deadline = time.monotonic() + RECLASSIFY_SECONDS
     for start in range(0, len(docs), _PAGE_BATCH):
         if time.monotonic() > deadline:
@@ -518,6 +527,11 @@ def reclassify(
             # A processed document with no text pages is still classified by its file name.
             pages, ocr_used = pages_by_doc.get(doc.id, ([], False))
             result = _classify_document(db, org_id, doc, pages, ocr_used, rules)
+            if approvals.automatic_category_blocked(db, org_id, doc, result.category):
+                # M13: a bulk run never moves a document to another approval flow (or out of one), nor one
+                # with a pending request. An admin changes it one by one (audited) if it is really wrong.
+                skipped_approval_flow += 1
+                continue
             if result.needs_review:
                 to_review += 1
             new = (result.category, result.source, result.needs_review)
@@ -534,6 +548,7 @@ def reclassify(
         "needs_review": to_review,
         "skipped_unprocessed": skipped_unprocessed,
         "skipped_unknown_source": skipped_unknown_source,
+        "skipped_approval_flow": skipped_approval_flow,
         "has_more": has_more,
         "next_offset": payload.offset + processed if has_more else None,
         "limit": RECLASSIFY_MAX,

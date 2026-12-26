@@ -550,7 +550,8 @@ export default function ClassificationPage() {
               Revisados {formatNumberCL(reclassResult.processed)}, cambiaron {formatNumberCL(reclassResult.changed)},
               a revisión {formatNumberCL(reclassResult.needs_review)}, sin procesar{" "}
               {formatNumberCL(reclassResult.skipped_unprocessed)}, de origen desconocido sin tocar{" "}
-              {formatNumberCL(reclassResult.skipped_unknown_source)}.
+              {formatNumberCL(reclassResult.skipped_unknown_source)}, en un flujo de aprobación sin tocar{" "}
+              {formatNumberCL(reclassResult.skipped_approval_flow)}.
               {reclassResult.has_more ? " Quedan más documentos." : ""}
             </AlertBanner>
           )}

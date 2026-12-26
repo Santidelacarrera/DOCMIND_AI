@@ -688,3 +688,37 @@ def test_alembic_0024_creates_and_drops_the_automation_tables(
     finally:
         monkeypatch.undo()
         settings.cache_clear()
+
+
+def test_request_approval_needs_a_completed_extraction(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    o = Org(client, register)
+    o.workflow()
+    rule = o.made("document.failed", [{"type": "request_approval"}])
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise ProcessingError("DOCUMENT_INVALID")
+
+    monkeypatch.setattr(worker, "_compute", broken)
+    document = o.process(filename="roto.pdf")
+    [run] = _runs_of(rule["id"])
+    assert run.status == "skipped" and run.detail == "request_approval:NO_EXTRACTION"
+    with SessionLocal() as db:
+        assert not db.scalars(
+            select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document))
+        ).all()
+
+
+def test_set_category_never_moves_a_document_out_of_its_approval_flow(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    o.workflow()
+    opener = o.made("document.processed", [{"type": "request_approval"}])
+    document = o.process()
+    assert [r.detail for r in _runs_of(opener["id"])] == ["request_approval:APPROVAL_REQUESTED"]
+    before = o.document(document).category
+    setter = o.made("document.processed", [{"type": "set_category", "category": "contract"}])
+    automations.emit(automations.DOCUMENT_PROCESSED, uuid.UUID(o.org), uuid.UUID(document), "otra-ocurrencia")
+    [run] = _runs_of(setter["id"])
+    assert run.status == "skipped" and run.detail == "set_category:APPROVAL_FLOW_KEPT"
+    assert o.document(document).category == before

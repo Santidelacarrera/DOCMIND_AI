@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, select, update
 
-from app import alerts, automations, classification, duplicates, field_index
+from app import alerts, approvals, automations, classification, duplicates, field_index
 from app.core import settings
 from app.db import SessionLocal
 from app.extraction_merge import _Computed
@@ -23,6 +23,7 @@ from app.metrics import (
     LLM_ESTIMATED_COST_TOTAL,
 )
 from app.models import (
+    AuditLog,
     Document,
     DocumentPage,
     ExtractionField,
@@ -102,9 +103,26 @@ def _commit_success_tx(claim: _Claim, computed: _Computed, log: _StepLog) -> boo
             tables_detected=computed.tables_detected,
         )
         if classification.may_replace(document.category, document.category_source):
-            document.category = result.category
-            document.category_source = result.source
-            document.category_needs_review = result.needs_review
+            if approvals.automatic_category_blocked(db, job.organization_id, document, result.category):
+                # M13: reprocessing never moves a document to another approval flow or out of one, and
+                # never under a pending request (which stays pending and in charge). The category stays;
+                # the document goes to the classification review queue, where only an admin may change
+                # it (audited), and the decision is recorded here.
+                document.category_needs_review = True
+                db.add(
+                    AuditLog(
+                        organization_id=job.organization_id,
+                        actor_id=None,
+                        action="document.category_kept_for_approval",
+                        target_type="document",
+                        target_id=str(document.id),
+                        metadata_={"kept_category": document.category, "suggested_category": result.category},
+                    )
+                )
+            else:
+                document.category = result.category
+                document.category_source = result.source
+                document.category_needs_review = result.needs_review
         existing_tags = list(document.tags or [])
         document.tags = sorted(set(existing_tags) | set(result.tags))[:16]
         document.text_simhash = duplicates.simhash(computed.pages_text)

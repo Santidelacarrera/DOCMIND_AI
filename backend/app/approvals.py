@@ -14,6 +14,12 @@ steps of a copy of its flow:
   appears (or that run is gone) approvals are refused and the request has to be cancelled and reopened;
 * while a request is pending, or an active flow applies, the one-step approval
   (``/documents/{id}/review/approve``) is refused for everyone: only the flow signs off;
+* the category of a document a flow applies to (or with a pending request) is not changed by members or
+  API keys: only an admin, signed in as a person, may change it, and that is audited
+  (:func:`category_change`); automatic classification (processing, reclassification) leaves it alone when
+  the change would take the document to another flow or out of one (:func:`automatic_category_blocked`);
+* a request is not approved once a field of the document was corrected after it was opened
+  (:func:`fields_changed_since`): the approvers would sign values they did not see;
 * one reject closes the request as ``rejected``;
 * when a step has its approvals the request moves to the next one, and after the last it is
   ``approved`` (the router then signs off the extraction with the one-step approval function);
@@ -36,10 +42,13 @@ from sqlalchemy.orm import Session
 from app.models import (
     ApprovalRequest,
     ApprovalWorkflow,
+    AuditLog,
     Document,
+    ExtractionFieldCorrection,
     ExtractionRun,
     Role,
     RunStatus,
+    User,
     utcnow,
 )
 
@@ -125,6 +134,19 @@ def validate_steps(raw: Any) -> list[dict[str, Any]]:
             else:
                 step["user_ids"] = ids
         steps.append(step)
+    if not errors:
+        # Each step needs a different person (already_involved): someone named in two steps could only
+        # ever decide one of them, so such a flow could never be completed.
+        seen: dict[str, int] = {}
+        for index, step in enumerate(steps):
+            for user_id in step.get("user_ids") or []:
+                if user_id in seen:
+                    errors.append(
+                        f"steps[{index}].user_ids: {user_id} ya está en la etapa {seen[user_id] + 1};"
+                        " cada etapa la decide otra persona"
+                    )
+                else:
+                    seen[user_id] = index
     if errors:
         raise InvalidWorkflow(errors)
     return steps
@@ -168,23 +190,29 @@ def blocked_by_separation(request: ApprovalRequest, user_id: uuid.UUID) -> bool:
     return bool(request.separation_of_duties) and request.created_by == user_id
 
 
-def matching_workflows(db: Session, org_id: uuid.UUID, document: Document) -> list[ApprovalWorkflow]:
-    """Active flows of the organization that apply to this document, most specific first.
-
-    A flow of the document's own project beats an organization-wide one; a flow for the document's
-    category beats one for ``any``; older first after that."""
-    category = (document.category or "").lower()
+def workflows_for(
+    db: Session, org_id: uuid.UUID, project_id: uuid.UUID, category: str | None
+) -> list[ApprovalWorkflow]:
+    """Active flows of the organization for a document of ``project_id`` with ``category``, most
+    specific first: a flow of the project beats an organization-wide one; a flow for the category beats
+    one for ``any``; older first after that."""
+    wanted = (category or "").lower()
     rows = db.scalars(
         select(ApprovalWorkflow)
         .where(
             ApprovalWorkflow.organization_id == org_id,
             ApprovalWorkflow.active.is_(True),
-            or_(ApprovalWorkflow.project_id.is_(None), ApprovalWorkflow.project_id == document.project_id),
-            or_(ApprovalWorkflow.applies_to == ANY, ApprovalWorkflow.applies_to == category),
+            or_(ApprovalWorkflow.project_id.is_(None), ApprovalWorkflow.project_id == project_id),
+            or_(ApprovalWorkflow.applies_to == ANY, ApprovalWorkflow.applies_to == wanted),
         )
         .order_by(ApprovalWorkflow.created_at, ApprovalWorkflow.id)
     ).all()
     return sorted(rows, key=lambda w: (w.project_id is None, w.applies_to == ANY))
+
+
+def matching_workflows(db: Session, org_id: uuid.UUID, document: Document) -> list[ApprovalWorkflow]:
+    """Active flows of the organization that apply to this document, most specific first."""
+    return workflows_for(db, org_id, document.project_id, document.category)
 
 
 def applies(workflow: ApprovalWorkflow, document: Document) -> bool:
@@ -210,6 +238,88 @@ def workflow_required(db: Session, org_id: uuid.UUID, document: Document) -> boo
         pending_request_id(db, org_id, document.id) is not None
         or bool(matching_workflows(db, org_id, document))
     )
+
+
+_MAX_CORRECTIONS_COMPARED = 500
+# Verdicts of category_change.
+CATEGORY_FREE, CATEGORY_ADMIN_OVERRIDE, CATEGORY_REFUSED = "free", "admin_override", "refused"
+
+
+def category_change(db: Session, org_id: uuid.UUID, document: Document, *, admin_person: bool) -> str:
+    """Whether a person or key may change (or confirm, or clear) the category of ``document``.
+
+    The flow that applies to a document depends on its category, so changing the category of a document
+    under a flow (one applies, or a request is pending) could take it to a lighter flow or out of every
+    flow. Only an admin signed in as a person (``admin_person``) may do it, and the caller audits it with
+    :func:`audit_category_override`; members and API keys are refused. A document no flow applies to is
+    free to change."""
+    if not workflow_required(db, org_id, document):
+        return CATEGORY_FREE
+    return CATEGORY_ADMIN_OVERRIDE if admin_person else CATEGORY_REFUSED
+
+
+def audit_category_override(
+    db: Session, org_id: uuid.UUID, document: Document, previous: str | None, user: User
+) -> None:
+    """Audit an admin's change of the category of a document under a flow: from what, to what, and the
+    request that was pending at that moment (it stays pending and in charge)."""
+    pending = pending_request_id(db, org_id, document.id)
+    db.add(
+        AuditLog(
+            organization_id=org_id,
+            actor_id=user.id,
+            action="document.category_override_under_approval",
+            target_type="document",
+            target_id=str(document.id),
+            metadata_={
+                "previous_category": previous,
+                "new_category": document.category,
+                "pending_request_id": str(pending) if pending else None,
+            },
+        )
+    )
+
+
+def automatic_category_blocked(
+    db: Session, org_id: uuid.UUID, document: Document, new_category: str | None
+) -> bool:
+    """Whether automatic classification must leave the document's category as it is.
+
+    It must when the change would move a document out of the flow that applies to it now (to another flow
+    or to none), or when a request is pending: nothing automatic changes which flow signs a document off.
+    A change that keeps the same flow in charge (e.g. an ``any`` flow), that only brings a document under a
+    flow for the first time, or the first classification of a document with no category, goes ahead."""
+    if (new_category or "").lower() == (document.category or "").lower():
+        return False
+    if pending_request_id(db, org_id, document.id) is not None:
+        return True
+    if not document.category:
+        return False  # the first classification is what decides the flow; nobody chose one before it
+    current = matching_workflows(db, org_id, document)
+    if not current:
+        return False
+    after = workflows_for(db, org_id, document.project_id, new_category)
+    return not after or after[0].id != current[0].id
+
+
+def fields_changed_since(db: Session, org_id: uuid.UUID, request: ApprovalRequest) -> bool:
+    """Whether a field of the request's document got a new value after the request was opened.
+
+    A confirmation (the same value again) is not a change: it is how flagged fields get verified before
+    the final approval. Bounded: more than 500 corrections since the request opened count as a change
+    without comparing them one by one."""
+    rows = db.execute(
+        select(ExtractionFieldCorrection.previous_value, ExtractionFieldCorrection.new_value)
+        .where(
+            ExtractionFieldCorrection.organization_id == org_id,
+            ExtractionFieldCorrection.document_id == request.document_id,
+            ExtractionFieldCorrection.created_at > request.created_at,
+        )
+        .limit(_MAX_CORRECTIONS_COMPARED + 1)
+    ).all()
+    if len(rows) > _MAX_CORRECTIONS_COMPARED:
+        return True
+    return any(previous != new for previous, new in rows)
 
 
 def latest_completed_run_id(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> uuid.UUID | None:
