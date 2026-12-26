@@ -209,6 +209,7 @@ from app.routers import (
     reports,
     risks,
     schemas,
+    tax_cl,
     timeline,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
@@ -236,6 +237,7 @@ for _router in (
     privacy.router,
     feedback.router,
     finance.router,
+    tax_cl.router,
     reports.router,
     timeline.router,
     risks.router,

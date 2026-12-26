@@ -49,6 +49,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/review", key: "review", label: "Revisión humana", icon: IconReview },
     { href: "/intelligence", key: "intelligence", label: "Comparación", icon: IconCompare },
     { href: "/finance", key: "finance", label: "Panel financiero", icon: IconFinance },
+    { href: "/tax", key: "tax", label: "Tributario", icon: IconBilling },
     { href: "/reports", key: "reports", label: "Informes", icon: IconDocuments },
     { href: "/timeline", key: "timeline", label: "Línea de tiempo", icon: IconTimeline },
     { href: "/risks", key: "risks", label: "Riesgos contractuales", icon: IconAudit },
