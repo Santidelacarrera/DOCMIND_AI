@@ -11,6 +11,7 @@ import {
   IconAudit,
   IconBell,
   IconBilling,
+  IconCalendar,
   IconCompare,
   IconDashboard,
   IconDocuments,
@@ -83,6 +84,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/legal", key: "legal", label: "Jurídico Chile", icon: IconFolder },
     { href: "/reports", key: "reports", label: "Informes", icon: IconDocuments },
     { href: "/timeline", key: "timeline", label: "Línea de tiempo", icon: IconTimeline },
+    { href: "/calendar", key: "calendar", label: "Calendario", icon: IconCalendar },
     { href: "/risks", key: "risks", label: "Riesgos contractuales", icon: IconAudit },
   ];
 

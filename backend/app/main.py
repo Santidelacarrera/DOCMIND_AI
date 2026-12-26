@@ -198,6 +198,7 @@ from app.routers import (
     auth,
     billing,
     classification,
+    calendar,
     conversations,
     documents,
     duplicates,
@@ -252,5 +253,6 @@ for _router in (
     classification.router,
     legal_cl.router,
     voice_command.router,
+    calendar.router,
 ):
     app.router.routes.extend(_router.routes)

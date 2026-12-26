@@ -152,6 +152,12 @@
 - Filtros por proyecto, categoría, documentos, rango de fechas y tipo de evento, con códigos 422 estables. Se leen como máximo los 100 documentos más recientes que cumplen los filtros (la respuesta avisa con `documents_truncated`) y los eventos se paginan con `limit`/`offset`.
 - Página nueva «Línea de tiempo» (`/timeline`, en el menú): filtros, eventos agrupados por mes, enlace al documento en la página citada y la marca «Verificado por una persona», «Campo extraído» o «Detectado en el texto».
 
+### Calendario (M11)
+- `GET /api/v1/calendar?organization_id=&from=&to=&project_id=&event_type=` agrupa por día los eventos de la línea de tiempo (sin tablas nuevas): vencimientos, pagos, renovaciones, audiencias y plazos, y «otro» para el resto (emisión, firma, inicio, término), con el tipo original de la línea de tiempo. Cada evento trae el documento, la página y el fragmento literal que lo respalda. Rango de hasta 400 días; si falta un extremo se usa el mes del otro (o el mes actual).
+- `GET /api/v1/calendar.ics` entrega los mismos eventos como archivo iCalendar (RFC 5545) escrito a mano: eventos de día completo, UID estable por organización y evento, textos escapados (comas, punto y coma, barras invertidas y saltos de línea; los caracteres de control del documento se descartan), líneas plegadas a 75 octetos sin cortar caracteres UTF-8 y CRLF. Requiere el alcance `exports:read`, queda en la auditoría (`calendar.export_ics`) y es una descarga autenticada, sin enlaces públicos ni tokens.
+- Topes por consulta: 100 documentos, 5.000 eventos y 2.000.000 de caracteres de texto de páginas (medidos en la base de datos antes de cargar el texto; una página que no cabe se corta en el último espacio para no leer una fecha a medias). La línea de tiempo usa el mismo recorrido y ahora también informa `text_truncated` y `max_text_chars`, sin otros cambios en su respuesta.
+- Página nueva «Calendario» (`/calendar`, en el menú): grilla del mes propia (lunes a domingo), navegación con flechas, Inicio/Fin y RePág/AvPág, lista de eventos del día elegido con enlace al documento en la página citada, filtros por proyecto y tipo, y descarga del .ics del mes.
+
 ## [1.0.1] — 2026-12-16 (Ciclo autónomo de 10 iteraciones en `feat/docmind-1.1-autonomous`)
 
 ### Rendimiento, Base de Datos y Parser Tributario Chileno
