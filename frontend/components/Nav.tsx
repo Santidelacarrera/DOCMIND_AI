@@ -80,6 +80,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     { href: "/finance", key: "finance", label: "Panel financiero", icon: IconFinance },
     { href: "/tax", key: "tax", label: "Tributario", icon: IconBilling },
     { href: "/alerts", key: "alerts", label: "Alertas", icon: IconBell },
+    { href: "/legal", key: "legal", label: "Jurídico Chile", icon: IconFolder },
     { href: "/reports", key: "reports", label: "Informes", icon: IconDocuments },
     { href: "/timeline", key: "timeline", label: "Línea de tiempo", icon: IconTimeline },
     { href: "/risks", key: "risks", label: "Riesgos contractuales", icon: IconAudit },
