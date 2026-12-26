@@ -196,6 +196,7 @@ from app.routers import (
     assistant,
     auth,
     billing,
+    classification,
     conversations,
     documents,
     duplicates,
@@ -244,5 +245,6 @@ for _router in (
     timeline.router,
     risks.router,
     duplicates.router,
+    classification.router,
 ):
     app.router.routes.extend(_router.routes)
