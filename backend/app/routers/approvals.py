@@ -591,6 +591,10 @@ def decide(
     ) != item.extraction_run_id
     if payload.decision == "approve" and stale:
         raise HTTPException(409, "APPROVAL_RUN_CHANGED")
+    # The same goes for a field whose value a person changed after the request was opened: the steps
+    # already approved saw other values. Confirming a value (no change) is not a correction.
+    if payload.decision == "approve" and approvals.fields_changed_since(db, org_id, item):
+        raise HTTPException(409, "APPROVAL_FIELDS_CHANGED")
 
     last = step_index == len(item.steps) - 1
     completes = payload.decision == "approve" and _approvals_at(db, item, step_index) + 1 >= int(

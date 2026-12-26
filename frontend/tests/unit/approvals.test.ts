@@ -83,6 +83,7 @@ describe("labels", () => {
     );
     assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a procesar/);
     assert.match(approvalErrorMessage("APPROVAL_SAME_PERSON", "x"), /otra persona/);
+    assert.match(approvalErrorMessage("APPROVAL_FIELDS_CHANGED", "x"), /Se corrigió un campo/);
     assert.equal(approvalErrorMessage("UNKNOWN", "respaldo"), "respaldo");
     assert.equal(approvalErrorMessage(null, "respaldo"), "respaldo");
   });

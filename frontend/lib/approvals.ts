@@ -162,6 +162,8 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
       "Este documento se aprueba con su flujo de aprobación (en Aprobaciones), no con la aprobación directa.",
     APPROVAL_RUN_CHANGED:
       "El documento se volvió a procesar después de abrir la solicitud: cancélala y abre una nueva.",
+    APPROVAL_FIELDS_CHANGED:
+      "Se corrigió un campo de la extracción después de abrir la solicitud: recházala o cancélala y abre una nueva.",
     APPROVAL_SAME_PERSON: "Ya aprobaste una etapa anterior: cada etapa la decide otra persona.",
     EXTRACTION_NOT_FOUND: "El documento aún no tiene una extracción completada para aprobar.",
     APPROVAL_ALREADY_PENDING: "Este documento ya tiene una solicitud de aprobación en curso.",

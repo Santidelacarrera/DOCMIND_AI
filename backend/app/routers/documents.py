@@ -876,16 +876,28 @@ def update_document_metadata(
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member, scope="documents:write")
     item = require_document(db, org_id, user, document_id, write=True)
+    is_admin_person = isinstance(user, User) and member is not None and member.role in (Role.owner, Role.admin)
+    category_verdict = approvals.CATEGORY_FREE
+    if payload.category is not None:
+        # M13: the category decides which approval flow signs the document off. Under a flow (one applies,
+        # or a request is pending) only an admin signed in as a person changes it, audited apart.
+        category_verdict = approvals.category_change(db, org_id, item, admin_person=is_admin_person)
+        if category_verdict == approvals.CATEGORY_REFUSED:
+            raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
     if payload.protected is not None:
-        if isinstance(user, ApiPrincipal) or member is None or member.role not in (Role.owner, Role.admin):
+        if not is_admin_person:
             raise HTTPException(403, "FORBIDDEN")
         item.protected = bool(payload.protected)
     if payload.category is not None:
+        previous_category = item.category
         item.category = payload.category.strip().lower()[:64] or None
         # A person's choice (M3): processing and reclassification never replace it, and it leaves the
         # classification review queue. Clearing it hands the document back to automatic classification.
         item.category_source = "manual" if item.category else None
         item.category_needs_review = False
+        if category_verdict == approvals.CATEGORY_ADMIN_OVERRIDE:
+            assert isinstance(user, User)
+            approvals.audit_category_override(db, org_id, item, previous_category, user)
     if payload.tags is not None:
         cleaned = sorted({t.strip().lower()[:40] for t in payload.tags if t.strip()})[:20]
         item.tags = cleaned

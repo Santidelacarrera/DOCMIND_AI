@@ -7,7 +7,7 @@ import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
 import { approvalErrorMessage } from "../../../lib/approvals";
-import { sourceLabel } from "../../../lib/classification";
+import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -355,7 +355,8 @@ function DocumentViewerInner() {
       setNotice("Metadatos actualizados.");
       await loadAll();
     } else {
-      setError("No se pudieron actualizar los metadatos.");
+      const body = await res.json().catch(() => null);
+      setError(classificationErrorMessage(res.status, body, "No se pudieron actualizar los metadatos."));
     }
   }
 
