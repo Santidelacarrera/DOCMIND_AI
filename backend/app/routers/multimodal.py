@@ -35,7 +35,7 @@ from app.ingestion.embeddings import EmbedderUnavailable
 from app.ingestion.vectorstore import EmbeddingModelMismatch
 from app.models import Conversation, ConversationMessage, Role, User
 from app.multimodal import realtime
-from app.multimodal.audio import get_audio_adapter, validate_audio_upload
+from app.multimodal.audio import get_audio_adapter, screen_audio_upload
 from app.rag.safety import redact_leaked_secrets
 from app.rate_limit import enforce
 from app.routers import documents as documents_router
@@ -73,7 +73,7 @@ async def transcribe_voice(
     cost.enforce_ai_budget(db, org_id)
 
     raw_bytes = await file.read(cfg.audio_max_upload_bytes + 1)
-    _, duration = validate_audio_upload(
+    _, duration = screen_audio_upload(
         raw_bytes,
         content_type=file.content_type,
         declared_duration_seconds=duration_seconds,
@@ -421,7 +421,7 @@ async def realtime_voice_ws(websocket: WebSocket) -> None:
                     raw_audio = bytes(audio_buffer)
                     audio_buffer.clear()  # zero raw audio retention
                     try:
-                        _, duration = validate_audio_upload(
+                        _, duration = screen_audio_upload(
                             raw_audio,
                             content_type=str(msg.get("content_type") or "audio/wav"),
                             declared_duration_seconds=msg.get("duration_seconds"),

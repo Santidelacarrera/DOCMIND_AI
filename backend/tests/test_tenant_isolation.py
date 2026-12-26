@@ -150,7 +150,10 @@ class World:
             return self.client.post(
                 url, files={"file": ("x.pdf", make_pdf(), "application/pdf")}, headers=headers
             )
-        if (method, template) == ("POST", "/api/v1/assistant/voice/transcribe"):
+        if (method, template) in {
+            ("POST", "/api/v1/assistant/voice/transcribe"),
+            ("POST", "/api/v1/assistant/voice/command"),
+        }:
             return self.client.post(
                 url, files={"file": ("x.wav", b"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav")}, headers=headers
             )

@@ -215,6 +215,7 @@ from app.routers import (
     schemas,
     tax_cl,
     timeline,
+    voice_command,
 )
 from app.worker import (  # noqa: F401  (re-exported for tests)
     process_document,
@@ -250,5 +251,6 @@ for _router in (
     alerts.router,
     classification.router,
     legal_cl.router,
+    voice_command.router,
 ):
     app.router.routes.extend(_router.routes)
