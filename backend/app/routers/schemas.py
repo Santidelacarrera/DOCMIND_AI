@@ -40,7 +40,12 @@ from app.security import (
     membership,
     require_user,
 )
-from app.validation import definition_problem, issues_require_review, validate_fields
+from app.validation import (
+    ValidationUnavailable,
+    definition_problem,
+    issues_require_review,
+    validate_fields,
+)
 
 logger = logging.getLogger("docmind")
 _config = settings()
@@ -322,7 +327,13 @@ def preview_schema(
     raw = {row.name: row.original_value for row in rows}
     confidence = {row.name: row.confidence for row in rows if row.confidence is not None}
     fields, normalized = schema_keywords.normalize_fields(json_schema, raw)
-    issues = validate_fields(json_schema, fields, confidence)
+    # This endpoint runs in the API's thread pool, where no timer can stop a slow pattern: validate_fields
+    # then validates in a separate process that is killed at MAX_VALIDATION_SECONDS (the issue says
+    # FIELDS_VALIDATION_TIMEOUT). Busy or unable to start one, it answers 503 rather than validate unbounded.
+    try:
+        issues = validate_fields(json_schema, fields, confidence)
+    except ValidationUnavailable:
+        raise HTTPException(503, "VALIDATION_UNAVAILABLE", headers={"Retry-After": "5"}) from None
     per_field = schema_keywords.min_confidence(json_schema)
     default = settings().confidence_review_threshold
     declared = json_schema.get("properties")

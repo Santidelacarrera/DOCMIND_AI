@@ -27,6 +27,8 @@ the ``{"fields": {...}, "confidence": {...}}`` envelope is never stored at all.
 """
 
 import math
+import multiprocessing
+import os
 import re
 import re._constants as sre_constants  # type: ignore[import-not-found]  # no stubs; the deprecated sre_* aliases warn
 import re._parser as sre_parse  # type: ignore[import-not-found]
@@ -433,7 +435,9 @@ NOT_REPAIRABLE = frozenset(
 
 # A pattern can still backtrack for seconds: overlapping alternatives under a repeat, such as (a|aa)+, are
 # not refused when the schema is saved, and the model writes the value the pattern runs on. Python's re
-# checks for signals while it matches, so a timer stops it; past this time the answer is reported
+# checks for signals while it matches, so in the worker's main thread a timer stops it (_time_limit); off the
+# main thread (the API's thread pool, POST /schemas/preview) the validation runs in a separate process that
+# is killed at this limit (_error_rows_isolated). Either way, past this time the answer is reported
 # (FIELDS_VALIDATION_TIMEOUT) instead of validated.
 MAX_VALIDATION_SECONDS = 2.0
 
@@ -452,22 +456,28 @@ def _replaceable_alarm_handler(handler: Any) -> bool:
         and getattr(handler, "__name__", None) == "_shutdown_cleanup")
 
 
+def _alarm_usable() -> bool:
+    """Can _time_limit set its timer here: the main thread, no other real-time timer running, and a SIGALRM
+    handler it may borrow (see _replaceable_alarm_handler)?"""
+    return (
+        hasattr(signal, "setitimer")
+        and threading.current_thread() is threading.main_thread()
+        and signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+        and _replaceable_alarm_handler(signal.getsignal(signal.SIGALRM)))
+
+
 @contextmanager
 def _time_limit(seconds: float) -> Iterator[None]:
     """Raise _ValidationTimeout after ``seconds``, where a timer can be set safely: the main thread (where
     a Celery prefork worker runs its task) with no other real-time timer running and a SIGALRM handler that
     is the default one or billiard's (see _replaceable_alarm_handler); that handler is put back afterwards.
-    Elsewhere nothing is bounded here and the task's own time limits (task_soft_time_limit and task_time_limit in
-    app.worker, from PROCESSING_TIMEOUT_SECONDS) stay the backstop, which Celery applies with its default prefork
-    pool; docs/OPERATIONS.md says to run the worker with it. Today only the worker
-    validates extracted values: the API hands documents to it with process_document.delay."""
-    if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
+    Elsewhere nothing is bounded here: _schema_issues checks _alarm_usable first and, where the timer cannot be
+    set (the API runs its synchronous endpoints, such as POST /schemas/preview, in a thread pool), validates in a
+    separate process instead (_error_rows_isolated)."""
+    if not _alarm_usable():
         yield
         return
     previous = signal.getsignal(signal.SIGALRM)
-    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0) or not _replaceable_alarm_handler(previous):
-        yield
-        return
     armed = [True]
 
     def _expire(_signum: int, _frame: object) -> None:
@@ -505,24 +515,141 @@ def _schema_issues(json_schema: dict[str, Any] | None, fields: dict[str, Any]) -
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_DEEP"}]
         if expansion * _value_count(fields) > MAX_VALIDATION_WORK:
             return [{"field": None, "rule": "schema", "message": "FIELDS_TOO_LARGE"}]
-        with _time_limit(MAX_VALIDATION_SECONDS):
-            errors = sorted(local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+        if _alarm_usable():
+            with _time_limit(MAX_VALIDATION_SECONDS):
+                rows = _error_rows(json_schema, fields)
+        else:
+            isolated = _error_rows_isolated(json_schema, fields)
+            if isolated is None:
+                raise _ValidationTimeout
+            rows = isolated
     except _ValidationTimeout:
         return [{"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}]
-    except (SchemaError, Unresolvable, RecursionError, TypeError, ValueError):
+    except _VALIDATION_DEFINITION_ERRORS:
         return [{"field": None, "rule": "schema", "message": "SCHEMA_DEFINITION_INVALID"}]
     issues: list[dict[str, Any]] = []
-    error: ValidationError
-    for error in errors:
-        field_name = ".".join(str(p) for p in error.path) or None
+    for path, message in rows:
+        field_name = ".".join(str(p) for p in path) or None
         issues.append(
             {
                 "field": field_name,
                 "rule": "schema",
-                "message": error.message[:500],
+                "message": message[:500],
             }
         )
     return issues
+
+
+# What validating a value can raise when the schema itself is unusable; reported as SCHEMA_DEFINITION_INVALID.
+_VALIDATION_DEFINITION_ERRORS = (SchemaError, Unresolvable, RecursionError, TypeError, ValueError)
+
+
+def _error_rows(json_schema: dict[str, Any], fields: dict[str, Any]) -> list[tuple[list[Any], str]]:
+    """The validation errors as (path, message), sorted by path: the part of _schema_issues that a pattern
+    can make slow, and the only part that runs in a separate process when no timer can be set."""
+    errors: list[ValidationError] = sorted(
+        local_validator(json_schema).iter_errors(fields), key=lambda e: list(e.path))
+    return [(list(error.path), error.message) for error in errors]
+
+
+# Off the main thread (the API runs its synchronous endpoints in a thread pool) no timer can stop a slow
+# pattern: SIGALRM only reaches the main thread, and Python's re cannot be stopped from another thread. There
+# the validation runs in a single-use process that is killed once MAX_VALIDATION_SECONDS have passed since it
+# started validating. At most _ISOLATED_SLOTS such processes run at once per API process; a request that
+# cannot get one within _SLOT_WAIT_SECONDS gets ValidationUnavailable (503 at the API) instead of waiting longer.
+_ISOLATED_SLOTS = threading.BoundedSemaphore(max(1, min(4, os.cpu_count() or 1)))
+_SLOT_WAIT_SECONDS = 10.0
+# How long a new process may take to start and report that it is ready (not attacker-controlled: the values
+# are only read after this point). Forkserver children start in milliseconds; spawn (Windows) is slower.
+_STARTUP_SECONDS = 30.0
+# The child also stops itself (SIGALRM with the default action ends the process) this long after its own
+# limit, so that it cannot outlive an API process that died before killing it.
+_SELF_STOP_MARGIN_SECONDS = 1.0
+_CONTEXT_LOCK = threading.Lock()
+_context: Any = None
+
+
+class ValidationUnavailable(RuntimeError):
+    """The isolated validation could not run now: every slot stayed taken for _SLOT_WAIT_SECONDS, or the
+    separate process did not start. Says nothing about the value; the API answers 503 VALIDATION_UNAVAILABLE."""
+
+
+def _isolated_context() -> Any:
+    """forkserver where the platform has it (a fork from a small single-threaded server, safe from a process
+    with threads, with this module already imported), spawn otherwise (Windows)."""
+    global _context
+    with _CONTEXT_LOCK:
+        if _context is None:
+            if "forkserver" in multiprocessing.get_all_start_methods():
+                _context = multiprocessing.get_context("forkserver")
+                _context.set_forkserver_preload([__name__])
+            else:
+                _context = multiprocessing.get_context("spawn")
+        return _context
+
+
+def _isolated_child(conn: Any, json_schema: dict[str, Any], fields: dict[str, Any], limit: float) -> None:
+    """Runs in the separate process: reports that it is ready, validates, sends the outcome."""
+    try:
+        if hasattr(signal, "setitimer"):
+            signal.signal(signal.SIGALRM, signal.SIG_DFL)
+            signal.setitimer(signal.ITIMER_REAL, limit + _SELF_STOP_MARGIN_SECONDS)
+        conn.send(("ready",))
+        try:
+            rows = _error_rows(json_schema, fields)
+        except _VALIDATION_DEFINITION_ERRORS:
+            conn.send(("invalid",))
+            return
+        except Exception as exc:  # reported to the parent, which raises it as a RuntimeError
+            conn.send(("crash", type(exc).__name__))
+            return
+        conn.send(("ok", rows))
+    finally:
+        conn.close()
+
+
+def _error_rows_isolated(json_schema: dict[str, Any], fields: dict[str, Any]) -> list[tuple[list[Any], str]] | None:
+    """_error_rows in a separate process, or None when it took longer than MAX_VALIDATION_SECONDS (the
+    process is then killed). Raises SchemaError where _error_rows would have raised one of
+    _VALIDATION_DEFINITION_ERRORS, so the caller reports SCHEMA_DEFINITION_INVALID as before."""
+    limit = MAX_VALIDATION_SECONDS
+    if not _ISOLATED_SLOTS.acquire(timeout=_SLOT_WAIT_SECONDS):
+        raise ValidationUnavailable("no isolated validation slot became free")
+    receiver = sender = process = None
+    started = False
+    try:
+        context = _isolated_context()
+        receiver, sender = context.Pipe(duplex=False)
+        process = context.Process(target=_isolated_child, args=(sender, json_schema, fields, limit))
+        process.start()
+        started = True
+        sender.close()
+        if not receiver.poll(_STARTUP_SECONDS) or receiver.recv() != ("ready",):
+            raise ValidationUnavailable("the validation process did not start")
+        if not receiver.poll(limit):
+            return None
+        outcome = receiver.recv()
+    except EOFError as exc:  # the process ended without an answer (before or after saying it was ready)
+        raise ValidationUnavailable("the validation process ended without an answer") from exc
+    except OSError as exc:  # it could not be started (no forkserver, no free process or descriptor)
+        raise ValidationUnavailable("the validation process did not start") from exc
+    finally:
+        for end in (sender, receiver):
+            if end is not None:
+                end.close()
+        if process is not None:
+            if started:
+                if process.is_alive():
+                    process.kill()
+                process.join()  # reaped here: no process is left behind, whatever happened above
+            process.close()
+        _ISOLATED_SLOTS.release()
+    if outcome[0] == "ok":
+        rows: list[tuple[list[Any], str]] = outcome[1]
+        return rows
+    if outcome[0] == "invalid":
+        raise SchemaError("the schema raised while validating")
+    raise RuntimeError(f"validation failed in the separate process: {outcome[1]}")
 
 
 def _confidence_issues(

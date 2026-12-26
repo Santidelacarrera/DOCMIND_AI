@@ -346,3 +346,214 @@ def test_an_api_key_needs_documents_read_to_preview_against_a_document(client, r
     other = register("other")
     response = client.post(f"/api/v1/schemas/preview?organization_id={other.org}", json=GOOD, headers=key_headers)
     assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------- slow patterns off the main thread
+
+# Security on #244: overlapping alternatives under a repeat pass the save check, and SIGALRM only stops a
+# pattern in the main thread. The API runs POST /schemas/preview in a thread pool, so there the validation
+# runs in a separate process that is killed at MAX_VALIDATION_SECONDS. Synthetic values only.
+SLOW = _schema(folio={"type": ["string", "null"], "pattern": "^(a|aa)+$"})
+SLOW_VALUE = "a" * 60 + "b"  # backtracks for far longer than any test run without the limit
+TIMEOUT_ISSUE = {"field": None, "rule": "schema", "message": "FIELDS_VALIDATION_TIMEOUT"}
+
+
+def _in_thread(function: Any, *args: Any) -> tuple[Any, float]:
+    import threading
+    import time
+
+    out: dict[str, Any] = {}
+
+    def run() -> None:
+        started = time.monotonic()
+        try:
+            out["value"] = function(*args)
+        except BaseException as exc:  # handed back to the test
+            out["error"] = exc
+        out["seconds"] = time.monotonic() - started
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join(timeout=60)
+    assert not thread.is_alive(), "the validation never came back"
+    if "error" in out:
+        raise out["error"]
+    return out["value"], out["seconds"]
+
+
+def _gone(pid: int) -> bool:
+    import os
+    import time
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            with open(f"/proc/{pid}/stat") as stat:
+                if stat.read().rsplit(")", 1)[1].split()[0] in {"Z", "X"}:
+                    return True  # a zombie waiting to be reaped by the forkserver runs nothing
+        except FileNotFoundError:
+            return True
+        except OSError:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+        time.sleep(0.05)
+    return False
+
+
+def test_the_save_check_lets_the_slow_patterns_through() -> None:
+    """The known limit that makes the runtime bound necessary (not a goal: if the save check learns to refuse
+    them, the bound below still protects schemas saved before)."""
+    from app.validation import definition_problem
+
+    for pattern in ("^(a|aa)+$", "^(\\w|\\d)+$", "^(.|\\s)+x$"):
+        assert definition_problem(_schema(a={"type": "string", "pattern": pattern})) is None
+
+
+def test_off_the_main_thread_a_slow_pattern_stops_in_time_and_leaves_no_process(monkeypatch) -> None:
+    import multiprocessing
+    import time
+
+    from app import validation
+
+    pids: list[int] = []
+    original_start = multiprocessing.process.BaseProcess.start
+
+    def recorded_start(self: Any) -> None:  # patched on the class: the instance is pickled for the child
+        original_start(self)
+        pids.append(self.pid)
+
+    monkeypatch.setattr(multiprocessing.process.BaseProcess, "start", recorded_start)
+    # Warm-up through the same path (the forkserver starts once per API process): an ordinary value gives
+    # exactly what the main thread gives.
+    for value in ("aaaa", "aab", None, 7):
+        in_thread, _ = _in_thread(validate_fields, SLOW, {"folio": value}, {"folio": 0.99})
+        assert in_thread == validate_fields(SLOW, {"folio": value}, {"folio": 0.99})
+    assert len(pids) == 4  # each went through the separate process
+    started = time.monotonic()
+    issues, seconds = _in_thread(validate_fields, SLOW, {"folio": SLOW_VALUE}, {"folio": 0.99})
+    assert issues == [TIMEOUT_ISSUE]
+    assert seconds < 3 and time.monotonic() - started < 3
+    assert all(_gone(pid) for pid in pids), "a validation process outlived its request"
+    assert multiprocessing.active_children() == []
+    # Every slot is free again.
+    slots = validation._ISOLATED_SLOTS
+    taken = [slots.acquire(blocking=False) for _ in range(64)]
+    assert sum(taken) == max(1, min(4, __import__("os").cpu_count() or 1))
+    for ok in taken:
+        if ok:
+            slots.release()
+
+
+def test_the_other_slow_patterns_stop_too(monkeypatch) -> None:
+    from app import validation
+
+    monkeypatch.setattr(validation, "MAX_VALIDATION_SECONDS", 0.5)
+    # (\w|\d)+ is not slow in practice (re merges the two classes), so only the overlapping (.|\s)+.
+    for pattern, value in (("^(.|\\s)+x$", " " * 60),):
+        schema = _schema(a={"type": "string", "pattern": pattern})
+        issues, seconds = _in_thread(validate_fields, schema, {"a": value}, {"a": 0.99})
+        assert issues == [TIMEOUT_ISSUE] and seconds < 3
+
+
+def test_the_separate_process_reports_like_the_validation_in_place() -> None:
+    from jsonschema.exceptions import SchemaError
+
+    from app import validation
+
+    schema = _schema(n={"type": "number", "minimum": 0}, s={"type": "string", "enum": ["x"]},
+                     items={"type": "array", "items": {"type": "integer"}})
+    fields = {"n": -1, "s": "y", "items": [1, "two", 3]}
+    isolated, _ = _in_thread(validation._error_rows_isolated, schema, fields)
+    assert isolated == validation._error_rows(schema, fields)
+    assert [path for path, _ in isolated] == [["items", 1], ["n"], ["s"]]
+    # A schema that only fails while validating (saved before the API checked it) still reads as invalid.
+    broken = {"type": "object", "properties": {"a": {"type": "number", "minimum": "x"}}}
+    with pytest.raises(SchemaError):
+        _in_thread(validation._error_rows_isolated, broken, {"a": 1})
+    # Any other failure in the child is an error, not a clean result.
+    with pytest.raises(RuntimeError, match="separate process"):
+        _in_thread(validation._error_rows_isolated, {"properties": {"a": {"pattern": "["}}}, {"a": "x"})
+
+
+def test_no_free_slot_or_no_process_is_unavailable_not_unbounded(monkeypatch) -> None:
+    import threading
+
+    from app import validation
+
+    monkeypatch.setattr(validation, "_SLOT_WAIT_SECONDS", 0.1)
+    busy = threading.BoundedSemaphore(1)
+    busy.acquire()
+    monkeypatch.setattr(validation, "_ISOLATED_SLOTS", busy)
+    with pytest.raises(validation.ValidationUnavailable):
+        _in_thread(validate_fields, SLOW, {"folio": "aaaa"}, {})
+    busy.release()
+
+    class NoProcess:
+        def Pipe(self, *args: Any, **kwargs: Any) -> Any:
+            return validation.multiprocessing.Pipe(*args, **kwargs)
+
+        def Process(self, *args: Any, **kwargs: Any) -> Any:
+            raise OSError("no process for you")
+
+    monkeypatch.setattr(validation, "_isolated_context", lambda: NoProcess())
+    with pytest.raises(validation.ValidationUnavailable):
+        _in_thread(validate_fields, SLOW, {"folio": "aaaa"}, {})
+    assert busy.acquire(blocking=False)  # the slot was given back
+
+
+def _set_value(document_id: str, name: str, value: Any) -> None:
+    """Puts a synthetic value on the document's latest run, standing in for what a model could return."""
+    import uuid as uuid_mod
+
+    from app.models import ExtractionField
+
+    with SessionLocal() as db:
+        run = db.scalars(select(ExtractionRun).where(ExtractionRun.document_id == uuid_mod.UUID(document_id))
+                         .order_by(ExtractionRun.created_at.desc())).first()
+        assert run is not None
+        row = db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id,
+                                                       ExtractionField.name == name)).one()
+        row.original_value = value
+        row.value = value
+        db.commit()
+
+
+def test_the_preview_endpoint_stops_a_slow_pattern_in_time(client, register) -> None:
+    import time
+
+    acct = register()
+    doc = _processed(acct)
+    schema = {"type": "object", "properties": {"invoice_number": {"type": ["string", "null"], "pattern": "^(a|aa)+$"}}}
+    # An ordinary value first: the same answer as before the separate process existed.
+    _set_value(doc, "invoice_number", "aaaa")
+    body = _preview(acct, schema, doc).json()
+    rows = {row["name"]: row for row in body["document"]["fields"]}
+    assert rows["invoice_number"]["issues"] == []
+    assert body["document"]["document_issues"] == []
+    # The attack: a 61-character value on a pattern that backtracks exponentially.
+    _set_value(doc, "invoice_number", SLOW_VALUE)
+    started = time.monotonic()
+    response = _preview(acct, schema, doc)
+    assert time.monotonic() - started < 3
+    assert response.status_code == 200, response.text
+    document = response.json()["document"]
+    assert document["document_issues"] == [TIMEOUT_ISSUE]
+    assert document["requires_review"] is True
+
+
+def test_the_preview_endpoint_answers_503_when_no_validation_can_run(client, register, monkeypatch) -> None:
+    import threading
+
+    from app import validation
+
+    acct = register()
+    doc = _processed(acct)
+    busy = threading.BoundedSemaphore(1)
+    busy.acquire()
+    monkeypatch.setattr(validation, "_ISOLATED_SLOTS", busy)
+    monkeypatch.setattr(validation, "_SLOT_WAIT_SECONDS", 0.1)
+    response = _preview(acct, GOOD, doc)
+    assert response.status_code == 503 and response.json() == {"detail": "VALIDATION_UNAVAILABLE"}
+    assert response.headers["Retry-After"] == "5"
