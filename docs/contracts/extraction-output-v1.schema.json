@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docmind.ai/contracts/extraction-output/v1",
+  "title": "DocuMind extraction output (extraction.v1)",
+  "description": "Salida estable de la etapa extracción + validación + reevaluación. Propuesta: aún no la emite el código (ver docs/contracts/extraction-v1.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "run_id",
+    "document_id",
+    "job_id",
+    "schema_version_id",
+    "status",
+    "decision",
+    "fields",
+    "validation_issues",
+    "reevaluation",
+    "usage",
+    "source",
+    "failure"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "extraction.v1"
+    },
+    "run_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "document_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "job_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "schema_version_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "failed"
+      ]
+    },
+    "decision": {
+      "description": "auto_approved = completed sin ninguna validation_issue; needs_review = completed con issues; rejected = failed.",
+      "enum": [
+        "auto_approved",
+        "needs_review",
+        "rejected"
+      ]
+    },
+    "fields": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "validation_issues": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/issue"
+      }
+    },
+    "reevaluation": {
+      "$ref": "#/$defs/reevaluation"
+    },
+    "usage": {
+      "$ref": "#/$defs/usage"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "text_source",
+        "pages",
+        "ocr_used",
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "text_source": {
+          "enum": [
+            "embedded_text",
+            "ocr",
+            "docx",
+            "other"
+          ]
+        },
+        "pages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ocr_used": {
+          "type": "boolean"
+        },
+        "provider": {
+          "enum": [
+            "openai",
+            "gemini",
+            "vertex",
+            "mock"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "failure": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "retryable",
+            "stage"
+          ],
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/failure_code"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "stage": {
+              "enum": [
+                "text_extraction",
+                "ocr",
+                "llm_extraction",
+                "validation",
+                "reevaluation",
+                "persist"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "confidence",
+        "evidence_status",
+        "needs_review",
+        "rules"
+      ],
+      "properties": {
+        "value": {},
+        "confidence": {
+          "description": "Autodeclarada por el modelo, no calibrada. null = el modelo no la dio.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "evidence_status": {
+          "type": "string"
+        },
+        "page": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        },
+        "reevaluated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "rule",
+        "message"
+      ],
+      "properties": {
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "$ref": "#/$defs/rule"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "rule": {
+      "description": "Lista cerrada. Añadir una regla nueva sube la versión menor del contrato.",
+      "enum": [
+        "schema",
+        "unexpected_field",
+        "cl_rut",
+        "no_confidence",
+        "low_confidence",
+        "mandatory_review",
+        "low_ocr_confidence",
+        "ocr_low_confidence",
+        "value_not_in_document",
+        "ambiguous_date",
+        "weak_evidence"
+      ]
+    },
+    "reevaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempted",
+        "trigger_rules",
+        "target_fields",
+        "accepted",
+        "issues_before",
+        "issues_after",
+        "skipped_reason"
+      ],
+      "properties": {
+        "attempted": {
+          "type": "boolean"
+        },
+        "trigger_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        },
+        "target_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "issues_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "issues_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "skipped_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "no_trigger",
+            "budget_exceeded",
+            "max_attempts",
+            "provider_unavailable",
+            "mock_provider"
+          ]
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "llm_calls",
+        "prompt_tokens",
+        "completion_tokens",
+        "tokens_estimated",
+        "cost_usd",
+        "cost_estimated",
+        "price_source",
+        "budget_usd"
+      ],
+      "properties": {
+        "llm_calls": {
+          "description": "Todas las llamadas pagadas: ventanas, reintentos de sobre inválido, reevaluación y reintentos de job.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completion_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens_estimated": {
+          "type": "boolean"
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cost_estimated": {
+          "type": "boolean"
+        },
+        "price_source": {
+          "enum": [
+            "configured",
+            "unconfigured",
+            "mock"
+          ]
+        },
+        "budget_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "failure_code": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{2,63}$",
+      "description": "Código estable y no sensible. Conocidos: PDF_ENCRYPTED, DOCUMENT_INVALID, PDF_PAGE_LIMIT_EXCEEDED, STORAGE_OBJECT_MISSING, STORAGE_UNAVAILABLE, OCR_FAILED, LLM_UNAVAILABLE, LLM_REQUEST_FAILED, LLM_SCHEMA_INVALID, COST_BUDGET_EXCEEDED, PROCESSING_TIMEOUT, PROCESSING_FAILED; más los códigos de formato inseguro que emiten ingestion/docx.py e ingestion/formats.py.",
+      "examples": [
+        "PDF_ENCRYPTED",
+        "DOCUMENT_INVALID",
+        "PDF_PAGE_LIMIT_EXCEEDED",
+        "STORAGE_OBJECT_MISSING",
+        "STORAGE_UNAVAILABLE",
+        "OCR_FAILED",
+        "LLM_UNAVAILABLE",
+        "LLM_REQUEST_FAILED",
+        "LLM_SCHEMA_INVALID",
+        "COST_BUDGET_EXCEEDED",
+        "PROCESSING_TIMEOUT",
+        "PROCESSING_FAILED"
+      ]
+    }
+  }
+}
