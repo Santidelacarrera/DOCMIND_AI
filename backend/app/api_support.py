@@ -72,10 +72,19 @@ def content_disposition(filename: str, inline: bool = False) -> str:
 _FORMULA_PREFIXES = ("=", "+", "-", "@", chr(9), chr(13), chr(10))
 
 
+# The characters openpyxl refuses (same class as openpyxl.cell.cell.ILLEGAL_CHARACTERS_RE).
+_XML_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
 def neutralize_formula(value: object) -> object:
-    """Prevent CSV/XLSX formula injection by forcing spreadsheet apps to treat text as text."""
-    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
-        return "'" + value
+    """Prevent CSV/XLSX formula injection by forcing spreadsheet apps to treat text as text.
+
+    Control characters that XML (and so XLSX) cannot hold are removed first: an exporter that dropped
+    them after this check would turn "\x01=HYPERLINK(...)" back into a live formula."""
+    if isinstance(value, str):
+        value = _XML_ILLEGAL.sub("", value)
+        if value.startswith(_FORMULA_PREFIXES):
+            return "'" + value
     return value
 
 

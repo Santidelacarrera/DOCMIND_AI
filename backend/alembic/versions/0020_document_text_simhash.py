@@ -4,21 +4,54 @@ Revision ID: 0020_document_text_simhash
 Revises: 0019_extraction_field_corrections
 
 Additive only: one nullable BIGINT column (a catalog-only change on PostgreSQL, no table rewrite). The
-backfill computes the SimHash of each live document from its stored page text (app.duplicates) and leaves
-it null when the text is too short; it reads pages document by document and changes no other column.
+backfill computes the SimHash of each live document from its stored page text and leaves it null when the
+text is too short; it reads pages document by document and changes no other column.
+
+The fingerprint function is a frozen copy of ``app.duplicates.simhash`` as of this revision, so this
+migration keeps computing the same values even if the application code changes later
+(tests/test_duplicates.py checks that both agree today).
 """
 
+import hashlib
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
 
 from alembic import op
-from app.duplicates import simhash
 
 revision = "0020_document_text_simhash"
 down_revision = "0019_extraction_field_corrections"
 branch_labels = None
 depends_on = None
+
+# Frozen copy of app.duplicates (revision 0020): do not import application code from a migration.
+_MIN_WORDS = 20
+_MAX_WORDS = 20_000
+_SHINGLES = (1, 2)
+_WORD = re.compile(r"\w+", re.UNICODE)
+
+
+def simhash(pages_text: Sequence[str]) -> int | None:
+    """Signed 64-bit SimHash of the text (fits a BIGINT), or None when there are too few words."""
+    folded = unicodedata.normalize("NFKD", " ".join(pages_text))
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch)).lower()
+    words = _WORD.findall(folded)[:_MAX_WORDS]
+    if len(words) < _MIN_WORDS:
+        return None
+    features: Counter[str] = Counter()
+    for size in _SHINGLES:
+        features.update(" ".join(words[i : i + size]) for i in range(len(words) - size + 1))
+    weights = [0] * 64
+    for feature, count in features.items():
+        value = int.from_bytes(hashlib.blake2b(feature.encode(), digest_size=8).digest(), "big")
+        for bit in range(64):
+            weights[bit] += count if value >> bit & 1 else -count
+    unsigned = sum(1 << bit for bit in range(64) if weights[bit] > 0)
+    return unsigned - (1 << 64) if unsigned >= 1 << 63 else unsigned
 
 
 def _has_column() -> bool:
