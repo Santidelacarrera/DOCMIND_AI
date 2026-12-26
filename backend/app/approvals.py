@@ -5,8 +5,15 @@ organization role (``member`` or ``admin``; owners count as admins) or a list of
 and how many approvals it needs (1-5). A request (``ApprovalRequest``) walks one document through the
 steps of a copy of its flow:
 
-* a person decides a step at most once (unique request + step + user);
+* a person decides a step at most once (unique request + step + user), and someone who approved an
+  earlier step does not decide a later one (each step is a different pair of eyes);
 * with ``separation_of_duties`` the person who opened the request never decides it;
+* the flow is always the one that applies to the document (:func:`matching_workflows`, first entry);
+  only an admin may open a request on another applicable flow;
+* a request signs off the extraction run that was current when it was opened: if a newer completed run
+  appears (or that run is gone) approvals are refused and the request has to be cancelled and reopened;
+* while a request is pending, or an active flow applies, the one-step approval
+  (``/documents/{id}/review/approve``) is refused for everyone: only the flow signs off;
 * one reject closes the request as ``rejected``;
 * when a step has its approvals the request moves to the next one, and after the last it is
   ``approved`` (the router then signs off the extraction with the one-step approval function);
@@ -26,7 +33,15 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models import ApprovalRequest, ApprovalWorkflow, Document, Role, utcnow
+from app.models import (
+    ApprovalRequest,
+    ApprovalWorkflow,
+    Document,
+    ExtractionRun,
+    Role,
+    RunStatus,
+    utcnow,
+)
 
 MAX_STEPS = 6
 MAX_REQUIRED = 5
@@ -143,6 +158,12 @@ def may_decide(step: dict[str, Any], role: Role | None, user_id: uuid.UUID) -> b
     return _LEVEL[role] >= _STEP_LEVEL.get(str(step.get("min_role")), 99)
 
 
+def already_involved(own: list[tuple[int, str]], step: int) -> bool:
+    """Whether a person with these (step, decision) pairs on a request may not decide ``step``: they
+    already decided it, or approved an earlier step (each step needs a different person)."""
+    return any(s == step or (s < step and decision == "approve") for s, decision in own)
+
+
 def blocked_by_separation(request: ApprovalRequest, user_id: uuid.UUID) -> bool:
     return bool(request.separation_of_duties) and request.created_by == user_id
 
@@ -170,6 +191,39 @@ def applies(workflow: ApprovalWorkflow, document: Document) -> bool:
     return bool(workflow.active) and (
         workflow.project_id is None or workflow.project_id == document.project_id
     ) and workflow.applies_to in (ANY, (document.category or "").lower())
+
+
+def pending_request_id(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> uuid.UUID | None:
+    return db.scalar(
+        select(ApprovalRequest.id).where(
+            ApprovalRequest.organization_id == org_id,
+            ApprovalRequest.document_id == document_id,
+            ApprovalRequest.status == PENDING,
+        )
+    )
+
+
+def workflow_required(db: Session, org_id: uuid.UUID, document: Document) -> bool:
+    """Whether the document must be signed off through an approval flow, not the one-step approval:
+    it has a pending request, or an active flow of the organization applies to it."""
+    return (
+        pending_request_id(db, org_id, document.id) is not None
+        or bool(matching_workflows(db, org_id, document))
+    )
+
+
+def latest_completed_run_id(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> uuid.UUID | None:
+    """The newest completed extraction run of the document (the one a request signs off)."""
+    return db.scalar(
+        select(ExtractionRun.id)
+        .where(
+            ExtractionRun.organization_id == org_id,
+            ExtractionRun.document_id == document_id,
+            ExtractionRun.status == RunStatus.completed,
+        )
+        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
+        .limit(1)
+    )
 
 
 def move(
