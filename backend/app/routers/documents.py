@@ -731,6 +731,8 @@ def upload_document_version(
     replaces the pages and extractions; indexing removes the previous version's vectors before adding the
     new ones (``vector_index._index_document``), so no answer cites text that is no longer in the document.
     Refused with 409 while a processing job is active. The same bytes as the current version: no-op.
+    A category a person chose is let go (``category_released``) while an approval flow for a specific
+    category could apply to the document (M13, :func:`app.approvals.release_category_for_new_content`).
     """
     enforce(request, "upload", settings().rate_limit_upload)
     org_id = api_support.organization_id(organization_id)
@@ -777,6 +779,16 @@ def upload_document_version(
                             attempt=int(prior_attempt or 0) + 1)
         db.add(job)
         db.add(UsageRecord(organization_id=org_id, metric="pages_reserved", quantity=page_count, document_id=item.id))
+        # M13: a category a person chose (a member, or an admin under an audited override) was chosen for
+        # the previous content. While a flow for a specific category could apply, the new content gets its
+        # category from processing, not from that choice (audited); meanwhile no one-step approval.
+        category_released = approvals.release_category_for_new_content(
+            db,
+            org_id,
+            item,
+            actor_id=user.id if isinstance(user, User) else None,
+            api_key_id=user.key.id if isinstance(user, ApiPrincipal) else None,
+        )
         audit(db, "document.version", "document", str(item.id), user, org_id)
         db.commit()
     except IntegrityError:
@@ -788,7 +800,12 @@ def upload_document_version(
         storage.delete(key)
         raise
     _enqueue(job.id)
-    return {"document_id": str(item.id), "job_id": str(job.id), "status": job.status.value}
+    return {
+        "document_id": str(item.id),
+        "job_id": str(job.id),
+        "status": job.status.value,
+        "category_released": category_released,
+    }
 
 
 @router.get("/api/v1/documents/{document_id}/versions")

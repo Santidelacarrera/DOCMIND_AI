@@ -41,6 +41,7 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app import classification
 from app.models import (
     ApprovalRequest,
     ApprovalWorkflow,
@@ -311,6 +312,71 @@ def audit_category_override(
             },
         )
     )
+
+
+def release_category_for_new_content(
+    db: Session,
+    org_id: uuid.UUID,
+    document: Document,
+    *,
+    actor_id: uuid.UUID | None,
+    api_key_id: uuid.UUID | None,
+) -> bool:
+    """When a new version replaces the content of ``document``, let go of a category that automatic
+    classification would keep (a person's choice, or one with no recorded source) if a flow for a specific
+    category could apply to the document. Returns whether it was released.
+
+    Whoever chose it (a member while no flow applied, or an admin under an audited override) decided on the
+    previous content: kept, it would carry a category with no flow (e.g. ``otro``) over to a new content the
+    classifier would put under one (e.g. ``invoice``), and the document would be signed off in one step.
+    Released, the document has no category until processing classifies the new content, so the rules of
+    :func:`category_unsettled` apply meanwhile (no one-step approval, no member picks it). A pending request
+    stays pending and in charge (its run is no longer the latest, so it cannot be approved as it is), and
+    automatic classification does not give a category under it (:func:`automatic_category_blocked`).
+    Without such a flow nothing changes: the person's choice stays, as before. Audited with what it was,
+    who uploaded the version, the pending request and the admin override that set it, if one did."""
+    category = (document.category or "").strip()
+    if not category or classification.may_replace(document.category, document.category_source):
+        return False  # nothing chosen, or automatic classification decides again on the new content
+    if not category_flow_possible(db, org_id, document.project_id):
+        return False
+    override = db.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.organization_id == org_id,
+            AuditLog.action == "document.category_override_under_approval",
+            AuditLog.target_type == "document",
+            AuditLog.target_id == str(document.id),
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    ).first()
+    override_id = (
+        str(override.id)
+        if override is not None and (override.metadata_ or {}).get("new_category") == document.category
+        else None
+    )
+    pending = pending_request_id(db, org_id, document.id)
+    db.add(
+        AuditLog(
+            organization_id=org_id,
+            actor_id=actor_id,
+            action="document.category_released_for_new_version",
+            target_type="document",
+            target_id=str(document.id),
+            metadata_={
+                "previous_category": document.category,
+                "previous_source": document.category_source,
+                "admin_override_audit_id": override_id,
+                "pending_request_id": str(pending) if pending else None,
+                "api_key_id": str(api_key_id) if api_key_id else None,
+            },
+        )
+    )
+    document.category = None
+    document.category_source = None
+    document.category_needs_review = False
+    return True
 
 
 def automatic_category_blocked(
