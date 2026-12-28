@@ -199,6 +199,24 @@ def test_xlsx_export_strips_illegal_characters_before_neutralizing() -> None:
     assert data[header.index("proyecto")] == "'+proyecto"
 
 
+def test_xlsx_export_drops_noncharacters_and_lone_surrogates() -> None:
+    from app.routers import legal_cl as legal_router
+
+    row = {
+        "due_date": None, "days_remaining": None, "status": "sin_fecha_base", "phrase": "plazo\uffff",
+        "days": 6, "day_type": "habiles", "rule": "cpc_art_66", "base_date": None, "base_kind": None,
+        "project_name": "\ufffeproyecto", "filename": "a\ud800.pdf", "page": 1,
+        "context": "\uffff=1+1", "reason": None, "warnings": [],
+    }
+    response = legal_router._export([row], "xlsx")
+    sheet = load_workbook(io.BytesIO(response.body)).active
+    assert sheet is not None
+    values = [[c.value for c in r] for r in sheet.iter_rows()]
+    header, data = values[1], values[2]
+    assert data[header.index("proyecto")] == "proyecto"
+    assert data[header.index("fragmento")] == "'=1+1"
+
+
 def test_deadline_phrases_and_base_dates() -> None:
     pages = [
         _text(

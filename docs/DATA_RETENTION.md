@@ -14,6 +14,7 @@ The application enforces the technical side of a retention policy; **the duratio
 | Webhook delivery log | database | cascades with the webhook |
 | ContextRAG outbox (`contextrag_events`) | database | identifiers and status only, no text. Kept after delivery as the audit of what was sent or retired |
 | Documents in ContextRAG_Engine | ContextRAG (separate service) | retired when the document is deleted, expired or purged, and verified by listing; see `docs/CONTEXTRAG_INTEGRATION.md` |
+| Agent plans (M8): order, steps, step results (sealed with the conversation key when configured) and the confirmations their steps proposed (`agent_pending_actions`) | database | by the purge, `PLAN_RETENTION_DAYS` (default `30`) after the plan was created, whatever its status · on `DELETE /privacy/me/history` (the person's own plans in that organization) |
 | Exports | generated on demand, **not stored** | n/a |
 | Text sent to the LLM provider | provider side | governed by your provider agreement; the request contains only the (size-bounded) document text |
 
