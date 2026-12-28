@@ -12,6 +12,8 @@ import {
   PENDING_REQUEST_CORRECTION_WARNING,
 } from "../../../lib/approvals";
 import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
+import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
+import ExportButton from "../../../components/ExportButton";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -398,12 +400,6 @@ function DocumentViewerInner() {
   }
 
   const downloadUrl = apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/download?organization_id=${encodeURIComponent(orgId)}`);
-  const exportLinks = (["json", "csv", "xlsx"] as const)
-    .map((format) => ({
-      format,
-      href: apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=${format}`),
-    }))
-    .filter((link) => link.href !== DEAD_LINK);
   const isPdf = doc?.mime_type === "application/pdf";
   const isImage = (doc?.mime_type || "").startsWith("image/");
   const matchingPages = docSearch.trim()
@@ -433,11 +429,12 @@ function DocumentViewerInner() {
                     Descargar original
                   </a>
                 )}
-                {exportLinks.map((link) => (
-                  <a key={link.format} className="btn btn-secondary" download href={link.href}>
-                    {link.format.toUpperCase()}
-                  </a>
-                ))}
+                <ExportButton
+                  label="Exportar extracción"
+                  formats={EXTRACTION_EXPORT_FORMATS}
+                  pathFor={(format) => extractionExportPath(docId, orgId, format)}
+                  fallbackName={(format) => `extraccion.${format}`}
+                />
               </>
             )}
           </>

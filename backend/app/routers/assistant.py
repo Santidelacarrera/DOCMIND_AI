@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import api_support, vector_index
-from app.agent import cost, orchestrator, tools
+from app.agent import cost, orchestrator, plan_runner, tools
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -159,6 +159,8 @@ def confirm_sensitive_action(
             AgentPendingAction.id == action_id,
             AgentPendingAction.organization_id == org_id,
             AgentPendingAction.user_id == user.id,
+            # Plans share the table (app.agent.plan_runner) but are never confirmable actions.
+            AgentPendingAction.tool_name != plan_runner.PLAN_TOOL,
         )
     )
     if action is None:
@@ -180,7 +182,11 @@ def confirm_sensitive_action(
         action.resolved_at = utcnow()
         audit(db, "assistant.action.rejected", "agent_pending_action", str(action.id), user, org_id)
         db.commit()
-        return {"id": str(action.id), "status": action.status, "executed": False}
+        rejected: dict[str, Any] = {"id": str(action.id), "status": action.status, "executed": False}
+        plan_info = plan_runner.after_action_resolved(db, org_id, user, action)
+        if plan_info:
+            rejected.update(plan_info)
+        return rejected
 
     executed_detail: dict[str, Any] = {}
     if action.tool_name == "delete_document":
@@ -205,13 +211,18 @@ def confirm_sensitive_action(
     action.resolved_at = utcnow()
     audit(db, "assistant.action.executed", "agent_pending_action", str(action.id), user, org_id)
     db.commit()
-    return {
+    body: dict[str, Any] = {
         "id": str(action.id),
         "status": action.status,
         "tool_name": action.tool_name,
         "executed": True,
         "detail": executed_detail,
     }
+    # A plan step waiting on this action continues (or, when rejected above, stops) here.
+    plan_info = plan_runner.after_action_resolved(db, org_id, user, action)
+    if plan_info:
+        body.update(plan_info)
+    return body
 
 
 @router.get("/api/v1/assistant/usage")

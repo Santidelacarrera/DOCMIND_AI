@@ -76,7 +76,8 @@ app.add_middleware(
     allow_origins=[o.strip() for o in _config.cors_origins.split(",") if o.strip()],
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-Id"],
-    expose_headers=["X-Request-Id"],
+    # Content-Disposition and the X-Export-* headers let the web app name a download and warn of a cut export.
+    expose_headers=["X-Request-Id", "Content-Disposition", "X-Export-Truncated", "X-Export-Rows"],
     allow_credentials=True,
     max_age=600,
 )
@@ -192,6 +193,7 @@ from app.api_support import (  # noqa: F401  (re-exported: tests and scripts use
 )
 from app.routers import (
     admin,
+    agent_plans,
     alerts,
     approvals,
     ask,
@@ -250,6 +252,7 @@ for _router in (
     timeline.router,
     risks.router,
     duplicates.router,
+    agent_plans.router,
     alerts.router,
     classification.router,
     approvals.router,
