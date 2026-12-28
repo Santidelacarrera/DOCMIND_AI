@@ -4,6 +4,7 @@ All documents here are SYNTHETIC test data ("Documento sintético de prueba"), b
 PDF generator. The language model is the offline mock (``LLM_PROVIDER=mock``) or a stub that invents.
 """
 
+import re
 import uuid
 from typing import Any
 
@@ -212,7 +213,12 @@ def test_invented_claims_and_citations_are_dropped(case: dict[str, Any], monkeyp
     body = res.json()
     assert body["answer_mode"] == "generative"
     assert body["dropped_claims"] >= 2
-    text = res.text
+    # Random ids and timestamps in the response could contain "999" by chance: check the text only.
+    text = re.sub(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{4}-\d{2}-\d{2}T[0-9:.+\-Z]+",
+        "",
+        res.text,
+    )
     for invented in ("999", "anexo secreto", "77 UF", "no tiene multas"):
         assert invented not in text, invented
     # The passages went to the model fenced as untrusted data, and the system prompt says so.
