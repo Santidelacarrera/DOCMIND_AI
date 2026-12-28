@@ -871,6 +871,241 @@ def test_without_category_flows_a_member_still_picks_the_category(client: Any, r
     assert _category(foreign) is None
 
 
+# ------------------------------------------- a new version replaces the content (#255 ca167a1, QA)
+
+
+def _upload_as(o: Org, headers: dict[str, str], filename: str) -> tuple[str, str]:
+    """A synthetic document uploaded to the first project by ``headers`` (a member or a key)."""
+    response = o.client.post(
+        f"/api/v1/documents?organization_id={o.org}&project_id={o.project}",
+        files={"file": (filename, make_pdf(1), "application/pdf")}, headers=headers,
+    )
+    assert response.status_code == 202, response.text
+    return str(response.json()["document_id"]), str(response.json()["job_id"])
+
+
+def _new_version(o: Org, doc: str, headers: dict[str, str], filename: str = "factura-sintetica.pdf") -> Any:
+    return o.client.post(
+        f"/api/v1/documents/{doc}/versions?organization_id={o.org}",
+        files={"file": (filename, make_pdf(1), "application/pdf")}, headers=headers,
+    )
+
+
+def _source(doc: str) -> tuple[str | None, str | None, bool]:
+    with SessionLocal() as db:
+        row = db.get(Document, uuid.UUID(doc))
+        assert row is not None
+        return row.category, row.category_source, bool(row.category_needs_review)
+
+
+def _innocuous_rule(o: Org) -> None:
+    """Synthetic organization rule: a file named "nota-sintetica" is classified as "otro" (no flow)."""
+    rule = o.client.post(
+        f"/api/v1/classification/rules?organization_id={o.org}",
+        json={"category": "otro", "label": "Nota (sintética)", "keywords": ["nota-sintetica"], "min_hits": 1},
+        headers=o.owner.headers,
+    )
+    assert rule.status_code == 201, rule.text
+
+
+@pytest.mark.parametrize("caller", ["member", "key"])
+def test_a_new_version_lets_go_of_a_category_chosen_for_the_previous_content(
+    client: Any, register: Any, caller: str
+) -> None:
+    """QA #255 ca167a1: a member (or a key) uploaded an innocuous file the classifier left as "otro", fixed
+    "otro" by hand (free: no flow for it), uploaded an invoice as a new version, and processing kept the
+    manual "otro": review/approve signed the invoice off with one sign-off. Now the new version lets go of
+    the manual category and the classifier puts the invoice under the invoice flow."""
+    o = Org(client, register)
+    headers = o.member("miembro").headers if caller == "member" else _api_key(o, ["documents:read", "documents:write"])
+    strict = o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    _innocuous_rule(o)
+    doc, job = _upload_as(o, headers, "nota-sintetica.pdf")
+    worker.process_document.run(job)  # type: ignore[attr-defined]
+    assert _source(doc) == ("otro", classification.SOURCE_ORG_RULE, False)
+
+    # (2) "otro" is under no flow: the caller may fix it by hand, and it becomes manual.
+    fixed = _patch_category(o, doc, headers, "otro")
+    assert fixed.status_code == 200 and fixed.json()["category_source"] == "manual"
+    # Reprocessing the same content (also with another schema) keeps the person's choice: it was chosen for
+    # this very content, and the classifier still says "otro" for it.
+    reprocess = client.post(f"/api/v1/documents/{doc}/process?organization_id={o.org}", headers=headers)
+    assert reprocess.status_code == 202, reprocess.text
+    worker.process_document.run(reprocess.json()["job_id"])  # type: ignore[attr-defined]
+    assert _source(doc) == ("otro", "manual", False)
+
+    # (3) A new version that is an invoice: the manual category is let go at once.
+    version = _new_version(o, doc, headers)
+    assert version.status_code == 202, version.text
+    assert version.json()["category_released"] is True
+    assert _source(doc) == (None, None, False)
+    # Until processing classifies the new content, nobody signs it off in one step and the caller cannot
+    # pick the category again.
+    pending = _review_approve(o, doc, headers)
+    assert pending.status_code == 409 and pending.json()["detail"] == "APPROVAL_CATEGORY_REQUIRED"
+    again = _patch_category(o, doc, headers, "otro")
+    assert again.status_code == 409 and again.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    category, source, _ = _source(doc)
+    assert category == "invoice" and source in classification.AUTOMATIC_SOURCES
+    # (4) The one-step sign-off is closed: the invoice flow applies, with its two steps.
+    o.confirm(doc)
+    for approver in (headers, o.owner.headers):
+        refused = _review_approve(o, doc, approver)
+        assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    assert _run_latest(doc).reviewed_at is None
+    assert "extraction.approve" not in _actions(o.org)
+    req = o.opened(doc)
+    assert req["workflow_id"] == strict["id"] and len(req["steps"]) == 2
+
+    rows = _audit_rows(o.org, "document.category_released_for_new_version")
+    assert len(rows) == 1 and rows[0].target_id == doc
+    meta = rows[0].metadata_
+    assert meta["previous_category"] == "otro" and meta["previous_source"] == "manual"
+    assert meta["admin_override_audit_id"] is None and meta["pending_request_id"] is None
+    if caller == "member":
+        assert rows[0].actor_id is not None and meta["api_key_id"] is None
+    else:
+        assert rows[0].actor_id is None and meta["api_key_id"]
+
+
+def _run_latest(document_id: str) -> ExtractionRun:
+    with SessionLocal() as db:
+        run = db.scalars(
+            select(ExtractionRun)
+            .where(ExtractionRun.document_id == uuid.UUID(document_id))
+            .order_by(ExtractionRun.created_at.desc())
+        ).first()
+        assert run is not None
+        return run
+
+
+def test_without_category_flows_a_new_version_keeps_the_manual_category(client: Any, register: Any) -> None:
+    """Regression: with no active flow for a specific category in the document's project (none at all, one
+    of another project, a paused one, another organization's), a new version keeps the person's choice."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    elsewhere = o.owner.project("p2")
+    o.made([MEMBER_STEP], name="Facturas p2", applies_to="invoice", project_id=elsewhere)
+    o.made([MEMBER_STEP], name="Facturas pausado", applies_to="invoice", active=False)
+    Org(client, register, "otra-organizacion").made([MEMBER_STEP], name="Facturas ajenas", applies_to="invoice")
+    _innocuous_rule(o)
+    doc, job = _upload_as(o, member.headers, "nota-sintetica.pdf")
+    worker.process_document.run(job)  # type: ignore[attr-defined]
+    assert _patch_category(o, doc, member.headers, "otro").status_code == 200
+
+    version = _new_version(o, doc, member.headers)
+    assert version.status_code == 202 and version.json()["category_released"] is False
+    assert _source(doc) == ("otro", "manual", False)
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    assert _source(doc) == ("otro", "manual", False)
+    o.confirm(doc)
+    assert _review_approve(o, doc, member.headers).status_code == 200
+    assert _audit_rows(o.org, "document.category_released_for_new_version") == []
+    # An automatic category is not "released": the classifier simply decides again on the new content.
+    with SessionLocal() as db:
+        row = db.get(Document, uuid.UUID(doc))
+        assert row is not None
+        row.category, row.category_source = "otro", classification.SOURCE_BUILTIN
+        o.made([MEMBER_STEP], name="Facturas", applies_to="invoice")
+        assert approvals.release_category_for_new_content(
+            db, uuid.UUID(o.org), row, actor_id=None, api_key_id=None
+        ) is False
+        assert row.category == "otro"
+
+
+def test_a_category_an_admin_set_is_also_let_go_and_audited(client: Any, register: Any) -> None:
+    """An admin's override was a decision about the previous content: a new version lets it go too, and the
+    release is audited with the override that set it."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    admin = o.person("administradora", Role.admin)
+    strict = o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    doc = o.document()
+    assert _category(doc) == "invoice"
+    changed = _patch_category(o, doc, admin.headers, "otro")
+    assert changed.status_code == 200 and changed.json()["category_source"] == "manual"
+    override = _audit_rows(o.org, "document.category_override_under_approval")
+    assert len(override) == 1
+
+    version = _new_version(o, doc, member.headers)
+    assert version.status_code == 202 and version.json()["category_released"] is True
+    rows = _audit_rows(o.org, "document.category_released_for_new_version")
+    assert len(rows) == 1 and str(rows[0].actor_id) == member.user and rows[0].target_id == doc
+    assert rows[0].metadata_ == {
+        "previous_category": "otro",
+        "previous_source": "manual",
+        "admin_override_audit_id": str(override[0].id),
+        "pending_request_id": None,
+        "api_key_id": None,
+    }
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    assert _category(doc) == "invoice"
+    o.confirm(doc)
+    assert _review_approve(o, doc, admin.headers).json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    assert o.opened(doc, member)["workflow_id"] == strict["id"]
+
+
+def test_a_new_version_under_a_pending_request(client: Any, register: Any) -> None:
+    """With a request pending, the category is let go too and the request stays pending and in charge: it
+    cannot be approved on the new run (APPROVAL_RUN_CHANGED), and automatic classification gives no category
+    under it. Once it is closed, the document waits for its category (only an admin sets it)."""
+    o = Org(client, register)
+    requester, approver = o.member("solicitante"), o.member("aprobador")
+    admin = o.person("administradora", Role.admin)
+    o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    doc = o.document()
+    req = o.opened(doc, requester)
+    assert _patch_category(o, doc, admin.headers, "otro").status_code == 200
+
+    version = _new_version(o, doc, requester.headers)
+    assert version.status_code == 202 and version.json()["category_released"] is True
+    rows = _audit_rows(o.org, "document.category_released_for_new_version")
+    assert len(rows) == 1 and rows[0].metadata_["pending_request_id"] == req["id"]
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    assert _source(doc) == (None, None, True)
+    assert o.get(req["id"]).json()["status"] == "pending"
+    stale = o.decide(req["id"], approver, 0)
+    assert stale.status_code == 409 and stale.json()["detail"] == "APPROVAL_RUN_CHANGED"
+    assert _review_approve(o, doc, approver.headers).json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+
+    cancelled = client.post(
+        f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}", headers=requester.headers
+    )
+    assert cancelled.json()["status"] == "cancelled"
+    for headers in (requester.headers, o.owner.headers):
+        response = _review_approve(o, doc, headers)
+        assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_CATEGORY_REQUIRED"
+    assert _patch_category(o, doc, requester.headers, "otro").json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    assert _run_latest(doc).reviewed_at is None
+
+
+def test_a_new_version_of_another_organizations_document_is_refused(client: Any, register: Any) -> None:
+    """Isolation: a member of another organization cannot upload a version (and release a category) of a
+    document of this one, neither with its own organization id nor with this one's."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    o.made([MEMBER_STEP], name="Facturas", applies_to="invoice")
+    _innocuous_rule(o)
+    doc, job = _upload_as(o, member.headers, "nota-sintetica.pdf")
+    worker.process_document.run(job)  # type: ignore[attr-defined]
+    assert _patch_category(o, doc, member.headers, "otro").status_code == 200
+    stranger = Org(client, register, "otra-organizacion")
+    own = client.post(
+        f"/api/v1/documents/{doc}/versions?organization_id={stranger.org}",
+        files={"file": ("factura-sintetica.pdf", make_pdf(1), "application/pdf")}, headers=stranger.owner.headers,
+    )
+    assert own.status_code == 404
+    theirs = client.post(
+        f"/api/v1/documents/{doc}/versions?organization_id={o.org}",
+        files={"file": ("factura-sintetica.pdf", make_pdf(1), "application/pdf")}, headers=stranger.owner.headers,
+    )
+    assert theirs.status_code in (403, 404)
+    assert _source(doc) == ("otro", "manual", False)
+    assert _audit_rows(o.org, "document.category_released_for_new_version") == []
+
+
 def test_a_correction_under_a_pending_request_is_recorded_on_it(client: Any, register: Any) -> None:
     """A new value for a field while a request is pending is recorded on the request (who, which field) and
     returned to the caller; confirming the same value is not."""
