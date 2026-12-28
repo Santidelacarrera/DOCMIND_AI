@@ -880,7 +880,8 @@ def update_document_metadata(
     category_verdict = approvals.CATEGORY_FREE
     if payload.category is not None:
         # M13: the category decides which approval flow signs the document off. Under a flow (one applies,
-        # or a request is pending) only an admin signed in as a person changes it, audited apart.
+        # or a request is pending), or with no category yet while a flow for a specific category could
+        # apply, only an admin signed in as a person changes it, audited apart.
         category_verdict = approvals.category_change(db, org_id, item, admin_person=is_admin_person)
         if category_verdict == approvals.CATEGORY_REFUSED:
             raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
@@ -1249,6 +1250,19 @@ def edit_field(
     )
     field_index.update_field(db, row[1], field)
     audit(db, "extraction.edit", "extraction_field", str(field.id), user, org_id)
+    # M13: a new value (not a confirmation) leaves a pending approval request unable to be approved
+    # (APPROVAL_FIELDS_CHANGED); record on the request who corrected which field, and tell the caller.
+    blocked_request = None
+    if previous != value:
+        blocked_request = approvals.audit_correction_under_request(
+            db,
+            org_id,
+            row[1].document_id,
+            field_id=field.id,
+            field_name=field.name,
+            actor_id=user.id if isinstance(user, User) else None,
+            api_key_id=user.key.id if isinstance(user, ApiPrincipal) else None,
+        )
     db.commit()
     return {
         "id": str(field.id),
@@ -1256,6 +1270,7 @@ def edit_field(
         "manually_verified": True,
         "changed": changed,
         "correction_reason": field.correction_reason,
+        "approval_request_blocked": str(blocked_request) if blocked_request else None,
     }
 
 
@@ -1344,12 +1359,16 @@ def approve_review(
 
     Refused (409 ``APPROVAL_WORKFLOW_REQUIRED``) for everyone, people and API keys, admins included, while
     the document has a pending approval request or an active approval flow (M13) applies to it: then
-    only the flow's final approval signs the extraction off."""
+    only the flow's final approval signs the extraction off. Refused too (409 ``APPROVAL_CATEGORY_REQUIRED``)
+    while the document has no category and a flow for a specific category could apply to it: which flow
+    signs it off is not decided yet (an admin sets the category, audited)."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member, scope="documents:write")
     document = require_document(db, org_id, user, document_id, write=True)
     if approvals.workflow_required(db, org_id, document):
         raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
+    if approvals.category_unsettled(db, org_id, document):
+        raise HTTPException(409, "APPROVAL_CATEGORY_REQUIRED")
     run = _latest_run(db, org_id, document_id)
     pending = sign_off_extraction(db, org_id, run, user)
     if pending:

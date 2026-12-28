@@ -432,7 +432,8 @@ def resolve_review(
     except classification.RuleError as exc:
         raise _invalid(exc) from None
     # M13: the category decides which approval flow signs the document off. Under a flow (one applies, or
-    # a request is pending) only an admin signed in as a person confirms or changes it, audited apart.
+    # a request is pending), or with no category yet while a flow for a specific category could apply, only
+    # an admin signed in as a person confirms or changes it, audited apart.
     is_admin_person = isinstance(user, User) and member is not None and member.role in (Role.owner, Role.admin)
     verdict = approvals.category_change(db, org_id, doc, admin_person=is_admin_person)
     if verdict == approvals.CATEGORY_REFUSED:

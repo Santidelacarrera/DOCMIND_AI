@@ -4,9 +4,11 @@ import { describe, it } from "node:test";
 
 import {
   EMPTY_STEP,
+  PENDING_REQUEST_CORRECTION_WARNING,
   approvalErrorMessage,
   buildSteps,
   describeStep,
+  fieldSavedNotice,
   progressLabel,
   requestsPath,
 } from "../../lib/approvals.ts";
@@ -84,7 +86,14 @@ describe("labels", () => {
     assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a procesar/);
     assert.match(approvalErrorMessage("APPROVAL_SAME_PERSON", "x"), /otra persona/);
     assert.match(approvalErrorMessage("APPROVAL_FIELDS_CHANGED", "x"), /Se corrigió un campo/);
+    assert.match(approvalErrorMessage("APPROVAL_CATEGORY_REQUIRED", "x"), /aún no tiene categoría/);
     assert.equal(approvalErrorMessage("UNKNOWN", "respaldo"), "respaldo");
     assert.equal(approvalErrorMessage(null, "respaldo"), "respaldo");
+  });
+
+  it("explains that a changed field blocks the pending request", () => {
+    assert.match(PENDING_REQUEST_CORRECTION_WARNING, /ya no se podrá aprobar/);
+    assert.equal(fieldSavedNotice("total_amount", null), 'Campo "total_amount" actualizado conservando el valor original.');
+    assert.match(fieldSavedNotice("total_amount", "r1"), /ya no se puede aprobar/);
   });
 });

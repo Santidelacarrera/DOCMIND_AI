@@ -5,6 +5,7 @@ marcada para revisión hasta que alguien confirma ese campo; el OCR falso clasif
 "invoice". Las personas son cuentas sintéticas agregadas a la organización con el rol de cada prueba.
 """
 
+import dataclasses
 import json
 import uuid
 from datetime import timedelta
@@ -17,7 +18,7 @@ from sqlalchemy import create_engine, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 
 from alembic import command
-from app import approvals, retention, worker
+from app import approvals, classification, retention, worker
 from app.db import Base, SessionLocal
 from app.models import (
     ApprovalDecision,
@@ -697,6 +698,210 @@ def test_an_admin_may_change_the_category_and_it_is_audited(client: Any, registe
     rows = _audit_rows(o.org, "document.category_override_under_approval")
     assert len(rows) == 2 and rows[1].metadata_["new_category"] == "invoice"
     assert _category(doc) == "invoice"
+
+
+# ------------------------------------- a document with no category yet (#255 f136d07, seguridad)
+
+
+def _uploaded(o: Org, project: str | None = None) -> tuple[str, str]:
+    """A synthetic document uploaded and not processed yet: no category, no extraction."""
+    upload = o.owner.upload(project or o.project, make_pdf(1), "factura-sintetica.pdf").json()
+    return str(upload["document_id"]), str(upload["job_id"])
+
+
+def _open_detail(o: Org, doc: str, acct: Any) -> Any:
+    return o.open(doc, acct).json().get("detail")
+
+
+def test_an_unprocessed_document_gets_its_first_category_from_the_classifier(client: Any, register: Any) -> None:
+    """(a) Seguridad #255 f136d07: a member or a key set "otro" on a document not processed yet; with the
+    category manual, processing never put it under the invoice flow and review/approve gave 200 with one
+    sign-off. Now its first category is the classifier's (or an admin's)."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    key = _api_key(o, ["documents:read", "documents:write"])
+    strict = o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    doc, job = _uploaded(o)
+    assert _category(doc) is None
+
+    for headers in (member.headers, key):
+        for change in (_patch_category, _review_category):
+            for target in ("otro", "invoice", ""):
+                if change is _review_category and not target:
+                    continue
+                response = change(o, doc, headers, target)
+                assert response.status_code == 409, response.text
+                assert response.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+        refused = _review_approve(o, doc, headers)
+        assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CATEGORY_REQUIRED"
+    assert _open_detail(o, doc, member) == "APPROVAL_CATEGORY_REQUIRED"
+    with SessionLocal() as db:
+        row = db.get(Document, uuid.UUID(doc))
+        assert row is not None and row.category is None and row.category_source is None
+    # Tags are still the member's to change.
+    tags = client.patch(f"/api/v1/documents/{doc}/metadata?organization_id={o.org}", json={"tags": ["sintetico"]},
+                        headers=member.headers)
+    assert tags.status_code == 200 and tags.json()["category"] is None
+
+    worker.process_document.run(job)  # type: ignore[attr-defined]
+    with SessionLocal() as db:
+        row = db.get(Document, uuid.UUID(doc))
+        assert row is not None and row.category == "invoice" and row.category_source != "manual"
+    o.confirm(doc)
+    for headers in (member.headers, key, o.owner.headers):
+        response = _review_approve(o, doc, headers)
+        assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    assert _run(doc).reviewed_at is None
+    req = o.opened(doc, member)
+    assert req["workflow_id"] == strict["id"] and len(req["steps"]) == 2
+    assert "document.category_override_under_approval" not in _actions(o.org)
+
+
+def test_a_document_the_classifier_left_without_a_category(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(b) The same with a processed document the classifier left with no category (synthetic classifier
+    stub): no member or key picks it, no one-step sign-off, no ``any`` flow in place of the invoice flow.
+    The automatic reclassification may still give it its first category."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    key = _api_key(o, ["documents:read", "documents:write"])
+    strict = o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    real = classification.classify
+
+    def no_category(*args: Any, **kwargs: Any) -> classification.Classification:
+        result = real(*args, **kwargs)
+        return dataclasses.replace(result, category=None, needs_review=True)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(classification, "classify", no_category)
+        doc = o.document()
+    assert _category(doc) is None and _run(doc).status == RunStatus.completed
+
+    for headers in (member.headers, key):
+        for change in (_patch_category, _review_category):
+            response = change(o, doc, headers, "otro")
+            assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    # Nobody signs it off in one step while the flow it falls in is undecided, not even the owner.
+    for headers in (member.headers, key, o.owner.headers):
+        response = _review_approve(o, doc, headers)
+        assert response.status_code == 409 and response.json()["detail"] == "APPROVAL_CATEGORY_REQUIRED"
+    assert _open_detail(o, doc, member) == "APPROVAL_CATEGORY_REQUIRED"
+    # A 1-step "any" flow does not stand in for the 2-step invoice flow: no request on it, for anyone.
+    o.made([MEMBER_STEP], name="General")
+    assert _open_detail(o, doc, member) == "APPROVAL_CATEGORY_REQUIRED"
+    assert _open_detail(o, doc, o.owner) == "APPROVAL_CATEGORY_REQUIRED"
+    assert _review_approve(o, doc, member.headers).json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    with SessionLocal() as db:
+        assert db.scalars(select(ApprovalRequest)).all() == []
+    assert _category(doc) is None and _run(doc).reviewed_at is None
+
+    # Automatic classification gives it its first category, and the invoice flow applies.
+    bulk = client.post(f"/api/v1/classification/reclassify?organization_id={o.org}", json={}, headers=o.owner.headers)
+    assert bulk.status_code == 200 and bulk.json()["skipped_approval_flow"] == 0
+    assert _category(doc) == "invoice"
+    req = o.opened(doc, member)
+    assert req["workflow_id"] == strict["id"] and len(req["steps"]) == 2
+
+
+def test_an_admin_may_give_an_uncategorized_document_its_category(client: Any, register: Any) -> None:
+    """(c) An admin signed in as a person may set the first category (metadata or classification review);
+    it is audited with no previous category. The admin's API key may not."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    admin = o.person("administradora", Role.admin)
+    admin_key = _api_key(o, ["documents:read", "documents:write"])
+    o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    doc, _ = _uploaded(o)
+    other, _ = _uploaded(o)
+
+    refused = _patch_category(o, doc, admin_key, "otro")
+    assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    changed = _patch_category(o, doc, admin.headers, "otro")
+    assert changed.status_code == 200 and changed.json()["category"] == "otro"
+    assert changed.json()["category_source"] == "manual"
+    reviewed = _review_category(o, other, o.owner.headers, "invoice")
+    assert reviewed.status_code == 200 and reviewed.json()["previous_category"] is None
+    rows = _audit_rows(o.org, "document.category_override_under_approval")
+    assert len(rows) == 2
+    by_doc = {r.target_id: r for r in rows}
+    assert str(by_doc[doc].actor_id) == admin.user and str(by_doc[other].actor_id) == o.owner.user
+    assert by_doc[doc].metadata_ == {"previous_category": None, "new_category": "otro", "pending_request_id": None}
+    assert by_doc[other].metadata_["new_category"] == "invoice"
+    # The admin decided: "otro" is under no flow, so a member changes it freely again; "invoice" is under the
+    # invoice flow, so a member may not.
+    assert _patch_category(o, doc, member.headers, "nota").status_code == 200
+    assert _patch_category(o, other, member.headers, "nota").json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+
+
+def test_without_category_flows_a_member_still_picks_the_category(client: Any, register: Any) -> None:
+    """(d) Without an active flow for a specific category in the document's project, a member still sets the
+    category of an uncategorized document, and the one-step approval is unchanged. Flows of another
+    project, paused flows and other organizations' flows do not count."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    key = _api_key(o, ["documents:read", "documents:write"])
+    doc, _ = _uploaded(o)
+    assert _patch_category(o, doc, member.headers, "otro").status_code == 200
+
+    elsewhere = o.owner.project("p2")
+    o.made([MEMBER_STEP], name="Facturas p2", applies_to="invoice", project_id=elsewhere)
+    o.made([MEMBER_STEP], name="Facturas pausado", applies_to="invoice", active=False)
+    stranger = Org(client, register, "otra-organizacion")
+    stranger.made([MEMBER_STEP], name="Facturas ajenas", applies_to="invoice")
+    second, _ = _uploaded(o)
+    assert _review_category(o, second, key, "nota").status_code == 200
+    third, _ = _uploaded(o)
+    assert _patch_category(o, third, member.headers, "").status_code == 200
+
+    # A processed document with no category and no category flow: one-step approval as before.
+    with SessionLocal() as db:
+        assert approvals.category_unsettled(db, uuid.UUID(o.org), db.get(Document, uuid.UUID(second))) is False  # type: ignore[arg-type]
+    plain = o.document()
+    with SessionLocal.begin() as db:
+        db.execute(update(Document).where(Document.id == uuid.UUID(plain)).values(category=None, category_source=None))
+    assert _review_approve(o, plain, member.headers).status_code == 200
+    # The other organization's documents are not reachable by passing their ids.
+    foreign, _ = _uploaded(stranger)
+    assert _patch_category(o, foreign, member.headers, "otro").status_code == 404
+    assert client.patch(
+        f"/api/v1/documents/{foreign}/metadata?organization_id={stranger.org}", json={"category": "otro"},
+        headers=member.headers,
+    ).status_code in (403, 404)
+    assert _category(foreign) is None
+
+
+def test_a_correction_under_a_pending_request_is_recorded_on_it(client: Any, register: Any) -> None:
+    """A new value for a field while a request is pending is recorded on the request (who, which field) and
+    returned to the caller; confirming the same value is not."""
+    o = Org(client, register)
+    o.made([MEMBER_STEP, MEMBER_STEP])
+    key = _api_key(o, ["documents:read", "documents:write"])
+    doc = o.document()
+    req = o.opened(doc)
+    field = next(
+        f for f in client.get(f"/api/v1/documents/{doc}/extraction?organization_id={o.org}",
+                              headers=o.owner.headers).json()["fields"]
+        if f["name"] == "total_amount"
+    )
+
+    def patch(value: Any, headers: dict[str, str]) -> Any:
+        return client.patch(
+            f"/api/v1/extraction-fields/{field['id']}?organization_id={o.org}&reason=sintetico",
+            content=json.dumps(value), headers={**headers, "Content-Type": "application/json"},
+        )
+
+    assert patch(15000, o.owner.headers).json()["approval_request_blocked"] is None  # same value: a confirmation
+    assert _audit_rows(o.org, "approval_request.fields_changed") == []
+    assert patch(16000, o.owner.headers).json()["approval_request_blocked"] == req["id"]
+    assert patch(17000, key).json()["approval_request_blocked"] == req["id"]
+    rows = sorted(_audit_rows(o.org, "approval_request.fields_changed"), key=lambda r: r.created_at)
+    assert [r.target_id for r in rows] == [req["id"], req["id"]]
+    assert str(rows[0].actor_id) == o.owner.user and rows[0].metadata_["api_key_id"] is None
+    assert rows[0].metadata_["field_name"] == "total_amount" and rows[0].metadata_["document_id"] == doc
+    assert rows[1].actor_id is None and rows[1].metadata_["api_key_id"]
+    client.post(f"/api/v1/approvals/requests/{req['id']}/cancel?organization_id={o.org}", headers=o.owner.headers)
+    assert patch(18000, o.owner.headers).json()["approval_request_blocked"] is None
 
 
 def test_automatic_classification_never_moves_a_document_out_of_its_flow(client: Any, register: Any) -> None:
