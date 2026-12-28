@@ -554,7 +554,8 @@ def decide(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Approve or reject the current step. Refused (409) if the request moved on from ``step``."""
+    """Approve or reject the current step. Refused (409) if the request moved on from ``step``, or with
+    ``APPROVAL_CONTENT_CHANGED`` if the document got a new version after the request was opened."""
     enforce(request, "approvals-decide", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member)
@@ -587,6 +588,11 @@ def decide(
     if approvals.already_involved(own, step_index):
         # Each step is a different person: whoever approved an earlier step does not decide this one.
         raise HTTPException(403, "APPROVAL_SAME_PERSON")
+    # A new version replaced the content after the request was opened: nobody decides on content the
+    # approvers did not see (approve or reject). Uploading a version already cancels the pending request;
+    # this is the second guard, independent of whether the new version processed.
+    if approvals.content_changed_since(db, item):
+        raise HTTPException(409, "APPROVAL_CONTENT_CHANGED")
 
     # The request signs off the run that was current when it was opened. A newer completed run (the
     # document was reprocessed) or a run that is gone means the approvers would sign something they did
