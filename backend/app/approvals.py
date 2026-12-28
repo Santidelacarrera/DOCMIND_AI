@@ -41,7 +41,6 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from app import classification
 from app.models import (
     ApprovalRequest,
     ApprovalWorkflow,
@@ -322,9 +321,13 @@ def release_category_for_new_content(
     actor_id: uuid.UUID | None,
     api_key_id: uuid.UUID | None,
 ) -> bool:
-    """When a new version replaces the content of ``document``, let go of a category that automatic
-    classification would keep (a person's choice, or one with no recorded source) if a flow for a specific
-    category could apply to the document. Returns whether it was released.
+    """When a new version replaces the content of ``document``, let go of its category, whoever set it,
+    if a flow for a specific category could apply to the document. Returns whether it was released.
+
+    An automatic category is let go too: kept, the reprocess would treat the new content's category as a
+    change of flow (:func:`automatic_category_blocked`) and keep the old one, so a contract's one-step flow
+    would sign off an invoice uploaded as its new version (QA #255 3067b0b). Released, the reprocess gives
+    the new content its first category.
 
     Whoever chose it (a member while no flow applied, or an admin under an audited override) decided on the
     previous content: kept, it would carry a category with no flow (e.g. ``otro``) over to a new content the
@@ -336,8 +339,8 @@ def release_category_for_new_content(
     Without such a flow nothing changes: the person's choice stays, as before. Audited with what it was,
     who uploaded the version, the pending request and the admin override that set it, if one did."""
     category = (document.category or "").strip()
-    if not category or classification.may_replace(document.category, document.category_source):
-        return False  # nothing chosen, or automatic classification decides again on the new content
+    if not category:
+        return False  # nothing set: processing classifies the new content as a first classification
     if not category_flow_possible(db, org_id, document.project_id):
         return False
     override = db.scalars(

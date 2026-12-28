@@ -1003,7 +1003,7 @@ def test_without_category_flows_a_new_version_keeps_the_manual_category(client: 
     o.confirm(doc)
     assert _review_approve(o, doc, member.headers).status_code == 200
     assert _audit_rows(o.org, "document.category_released_for_new_version") == []
-    # An automatic category is not "released": the classifier simply decides again on the new content.
+    # Once a flow for a specific category exists, an automatic category is let go too (QA #255 3067b0b).
     with SessionLocal() as db:
         row = db.get(Document, uuid.UUID(doc))
         assert row is not None
@@ -1011,8 +1011,9 @@ def test_without_category_flows_a_new_version_keeps_the_manual_category(client: 
         o.made([MEMBER_STEP], name="Facturas", applies_to="invoice")
         assert approvals.release_category_for_new_content(
             db, uuid.UUID(o.org), row, actor_id=None, api_key_id=None
-        ) is False
-        assert row.category == "otro"
+        ) is True
+        assert row.category is None
+        db.rollback()
 
 
 def test_a_category_an_admin_set_is_also_let_go_and_audited(client: Any, register: Any) -> None:
@@ -1587,3 +1588,41 @@ def test_alembic_0023_creates_and_drops_the_approval_tables(tmp_path: Path, monk
     finally:
         monkeypatch.undo()
         settings.cache_clear()
+
+
+@pytest.mark.parametrize("caller", ["member", "key"])
+def test_a_new_version_lets_go_of_an_automatic_category_too(client: Any, register: Any, caller: str) -> None:
+    """QA #255 3067b0b: flows for "contract" (one step) and "invoice" (two). A member uploads a contract the
+    classifier puts under "contract", then an invoice as its new version: the reprocess kept "contract"
+    (moving to "invoice" changes flow) and the one-step contract flow signed the invoice off. Now the new
+    version lets go of the automatic category too, and the reprocess classifies the invoice afresh."""
+    o = Org(client, register)
+    headers = o.member("miembro").headers if caller == "member" else _api_key(o, ["documents:read", "documents:write"])
+    o.made([MEMBER_STEP], name="Contratos", applies_to="contract")
+    strict = o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    rule = o.client.post(
+        f"/api/v1/classification/rules?organization_id={o.org}",
+        json={"category": "contract", "label": "Contrato (sintético)", "keywords": ["contrato-sintetico"],
+              "min_hits": 1},
+        headers=o.owner.headers,
+    )
+    assert rule.status_code == 201, rule.text
+    doc, job = _upload_as(o, headers, "contrato-sintetico.pdf")
+    worker.process_document.run(job)  # type: ignore[attr-defined]
+    category, source, _ = _source(doc)
+    assert category == "contract" and source in classification.AUTOMATIC_SOURCES
+
+    version = _new_version(o, doc, headers)
+    assert version.status_code == 202, version.text
+    assert version.json()["category_released"] is True
+    assert _source(doc)[0] is None
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    category, source, _ = _source(doc)
+    assert category == "invoice" and source in classification.AUTOMATIC_SOURCES
+    o.confirm(doc)
+    refused = _review_approve(o, doc, headers)
+    assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_WORKFLOW_REQUIRED"
+    req = o.opened(doc)
+    assert req["workflow_id"] == strict["id"] and len(req["steps"]) == 2
+    rows = _audit_rows(o.org, "document.category_released_for_new_version")
+    assert len(rows) == 1 and rows[0].metadata_["previous_category"] == "contract"
