@@ -2,6 +2,14 @@
 
 ## [Sin publicar]
 
+### Automatizaciones por eventos (M18)
+- Reglas "evento → condición → acción" por organización (solo administradores las crean, cambian, prueban o borran; queda en auditoría). Eventos: documento procesado, procesamiento fallido, campo corregido por una persona, categoría cambiada por una persona y aprobación cerrada. Se disparan donde ya ocurren, después del commit y en su propia transacción: una automatización que falla nunca rompe el procesamiento, la corrección ni la decisión.
+- Condiciones deterministas (todas deben cumplirse): categoría, proyecto, campo indexado comparado con número, fecha o texto exacto, confianza baja en la extracción y resultado de la aprobación. Sin expresiones regulares ni expresiones de usuario.
+- Acciones de una lista cerrada: agregar etiqueta, asignar categoría (queda como automática, `org_rule`, y nunca reemplaza una elegida por una persona), abrir una solicitud de aprobación (M13) y enviar el evento a un webhook ya registrado de la organización por el despachador firmado y con protección SSRF existente (la regla nunca guarda una URL).
+- Sin bucles: lo que causa una automatización no dispara otras (profundidad máxima 1). Cada ocurrencia corre cada regla una sola vez. Topes: 20 reglas activas, 100 reglas y 10 acciones y 10 condiciones por regla.
+- Prueba en seco contra un documento visible e historial paginado de ejecuciones (ok, omitida, con error) en la nueva página /automations.
+- Migración 0024 (`automation_rules`, `automation_runs`, con políticas RLS por organización). La reclasificación masiva no emite `classification.changed`. No hay acción de aviso interno: `alert_notifications.rule_id` exige una regla de alertas y no se fuerza.
+
 ### Flujos de aprobación (M13)
 - Flujos de aprobación multietapa por organización (solo administradores los crean, cambian o borran; queda en auditoría): de 1 a 6 etapas, cada una decidida por un rol mínimo (miembro o administrador) o por personas nombradas, con 1 a 5 aprobaciones requeridas. Cada flujo aplica a una categoría de documento o a todas, en un proyecto o en toda la organización. Máximo 50 flujos.
 - Solicitudes de aprobación sobre un documento (`/api/v1/approvals/requests`): se elige el flujo más específico, la solicitud copia sus etapas (editar el flujo no cambia una solicitud en curso) y queda ligada a la última extracción. Una persona decide una etapa una sola vez, con separación de funciones quien abre la solicitud no la aprueba, un rechazo la cierra y la última aprobación la deja aprobada y aprueba la extracción con la misma función de la aprobación de un paso (no se puede mientras haya campos marcados sin verificar).

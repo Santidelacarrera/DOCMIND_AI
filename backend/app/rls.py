@@ -73,6 +73,7 @@ TENANT_TABLES_0019 = ("extraction_field_corrections",)
 TENANT_TABLES_0021 = ("classification_rules",)
 TENANT_TABLES_0022 = ("alert_rules", "alert_notifications")
 TENANT_TABLES_0023 = ("approval_workflows", "approval_requests", "approval_decisions")
+TENANT_TABLES_0024 = ("automation_rules", "automation_runs")
 
 
 def policy_statements(
@@ -112,6 +113,7 @@ def all_policy_statements() -> list[str]:
         *policy_statements(TENANT_TABLES_0021, {}),
         *policy_statements(TENANT_TABLES_0022, {}),
         *policy_statements(TENANT_TABLES_0023, {}),
+        *policy_statements(TENANT_TABLES_0024, {}),
     ]
 
 

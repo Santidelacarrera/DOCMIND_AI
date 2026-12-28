@@ -941,3 +941,54 @@ class ApprovalDecision(Base):
     decision: Mapped[str] = mapped_column(String(8), nullable=False)
     comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AutomationRule(Base):
+    """An organization's event automation (DocuMind 2.0, M18): event -> conditions -> actions.
+
+    ``event`` is one of ``app.automations.EVENTS``; ``conditions`` and ``actions`` are lists from a closed
+    vocabulary validated by ``app.automations`` on every write (no regular expression, no user expression,
+    no URL: a webhook action names a webhook already registered in the organization). ``project_id`` null
+    means every project. Only admins write rules; at most 20 are active per organization."""
+
+    __tablename__ = "automation_rules"
+    __table_args__ = (Index("ix_automation_rules_org_event_active", "organization_id", "event", "active"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    conditions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    actions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AutomationRun(Base):
+    """One rule meeting one occurrence of its event (DocuMind 2.0, M18): ok, skipped or failed.
+
+    ``detail`` is a short, fixed-vocabulary summary (action codes), never text from a document.
+    ``dedupe_key`` names rule + document + event + occurrence, so a redelivered event runs a rule once."""
+
+    __tablename__ = "automation_runs"
+    __table_args__ = (
+        UniqueConstraint("rule_id", "dedupe_key", name="uq_automation_run_dedupe"),
+        CheckConstraint("status IN ('ok', 'skipped', 'failed')", name="ck_automation_run_status"),
+        Index("ix_automation_runs_org_created", "organization_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    rule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("automation_rules.id", ondelete="CASCADE"), index=True)
+    # The history goes with its document (purge removes it too).
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(8), nullable=False)
+    detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
