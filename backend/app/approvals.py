@@ -14,9 +14,11 @@ steps of a copy of its flow:
   appears (or that run is gone) approvals are refused and the request has to be cancelled and reopened;
 * while a request is pending, or an active flow applies, the one-step approval
   (``/documents/{id}/review/approve``) is refused for everyone: only the flow signs off;
-* the category of a document a flow applies to (or with a pending request) is not changed by members or
-  API keys: only an admin, signed in as a person, may change it, and that is audited
-  (:func:`category_change`); automatic classification (processing, reclassification) leaves it alone when
+* the category of a document a flow applies to (or with a pending request), or of a document with no
+  category yet while a flow for a specific category could apply to it (:func:`category_unsettled`), is not
+  set by members or API keys: only an admin, signed in as a person, may set it, and that is audited
+  (:func:`category_change`); such an uncategorized document is not signed off in one step nor sent to an
+  ``any`` flow until it has a category; automatic classification (processing, reclassification) leaves it alone when
   the change would take the document to another flow or out of one (:func:`automatic_category_blocked`);
 * a request is not approved once a field of the document was corrected after it was opened
   (:func:`fields_changed_since`): the approvers would sign values they did not see;
@@ -240,6 +242,34 @@ def workflow_required(db: Session, org_id: uuid.UUID, document: Document) -> boo
     )
 
 
+def category_flow_possible(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+    """Whether an active flow for a specific category (not ``any``) of the organization could apply to a
+    document of ``project_id``: one of that project or an organization-wide one."""
+    return (
+        db.scalar(
+            select(ApprovalWorkflow.id)
+            .where(
+                ApprovalWorkflow.organization_id == org_id,
+                ApprovalWorkflow.active.is_(True),
+                or_(ApprovalWorkflow.project_id.is_(None), ApprovalWorkflow.project_id == project_id),
+                ApprovalWorkflow.applies_to != ANY,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def category_unsettled(db: Session, org_id: uuid.UUID, document: Document) -> bool:
+    """Whether the flow of ``document`` is still undecided: it has no category yet (not processed, or left
+    without one) and a flow for a specific category could apply to it once it has one.
+
+    Until then nobody signs it off in one step or through an ``any`` flow, and only an admin signed in as a
+    person may give it its first category by hand: otherwise a member could pick a category no flow
+    applies to before the classifier puts it under one (e.g. ``invoice``) and approve it alone."""
+    return not (document.category or "").strip() and category_flow_possible(db, org_id, document.project_id)
+
+
 _MAX_CORRECTIONS_COMPARED = 500
 # Verdicts of category_change.
 CATEGORY_FREE, CATEGORY_ADMIN_OVERRIDE, CATEGORY_REFUSED = "free", "admin_override", "refused"
@@ -251,9 +281,11 @@ def category_change(db: Session, org_id: uuid.UUID, document: Document, *, admin
     The flow that applies to a document depends on its category, so changing the category of a document
     under a flow (one applies, or a request is pending) could take it to a lighter flow or out of every
     flow. Only an admin signed in as a person (``admin_person``) may do it, and the caller audits it with
-    :func:`audit_category_override`; members and API keys are refused. A document no flow applies to is
-    free to change."""
-    if not workflow_required(db, org_id, document):
+    :func:`audit_category_override`; members and API keys are refused. The same holds for a document with
+    no category yet while a flow for a specific category could apply to it (:func:`category_unsettled`):
+    its first category decides whether that flow applies, so it is set by automatic classification or by
+    an admin. A document no flow applies to (and none could) is free to change."""
+    if not workflow_required(db, org_id, document) and not category_unsettled(db, org_id, document):
         return CATEGORY_FREE
     return CATEGORY_ADMIN_OVERRIDE if admin_person else CATEGORY_REFUSED
 
@@ -261,7 +293,8 @@ def category_change(db: Session, org_id: uuid.UUID, document: Document, *, admin
 def audit_category_override(
     db: Session, org_id: uuid.UUID, document: Document, previous: str | None, user: User
 ) -> None:
-    """Audit an admin's change of the category of a document under a flow: from what, to what, and the
+    """Audit an admin's change of the category of a document under a flow (or of its first category while
+    a flow for a specific category could apply; ``previous`` is then ``None``): from what, to what, and the
     request that was pending at that moment (it stays pending and in charge)."""
     pending = pending_request_id(db, org_id, document.id)
     db.add(
@@ -300,6 +333,40 @@ def automatic_category_blocked(
         return False
     after = workflows_for(db, org_id, document.project_id, new_category)
     return not after or after[0].id != current[0].id
+
+
+def audit_correction_under_request(
+    db: Session,
+    org_id: uuid.UUID,
+    document_id: uuid.UUID,
+    *,
+    field_id: uuid.UUID,
+    field_name: str,
+    actor_id: uuid.UUID | None,
+    api_key_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """When a field gets a new value while the document has a pending request, record on that request who
+    corrected which field (the request can no longer be approved, :func:`fields_changed_since`). Returns
+    the request id, or ``None`` when nothing is pending."""
+    pending = pending_request_id(db, org_id, document_id)
+    if pending is None:
+        return None
+    db.add(
+        AuditLog(
+            organization_id=org_id,
+            actor_id=actor_id,
+            action="approval_request.fields_changed",
+            target_type="approval_request",
+            target_id=str(pending),
+            metadata_={
+                "document_id": str(document_id),
+                "field_id": str(field_id),
+                "field_name": field_name[:128],
+                "api_key_id": str(api_key_id) if api_key_id else None,
+            },
+        )
+    )
+    return pending
 
 
 def fields_changed_since(db: Session, org_id: uuid.UUID, request: ApprovalRequest) -> bool:

@@ -6,8 +6,14 @@ import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
-import { approvalErrorMessage } from "../../../lib/approvals";
+import {
+  approvalErrorMessage,
+  fieldSavedNotice,
+  PENDING_REQUEST_CORRECTION_WARNING,
+} from "../../../lib/approvals";
 import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
+import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
+import ExportButton from "../../../components/ExportButton";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -185,6 +191,8 @@ function DocumentViewerInner() {
   }
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [metaCategory, setMetaCategory] = useState("");
+  // M13: a pending approval request on this document (a changed field value blocks its approval).
+  const [pendingRequest, setPendingRequest] = useState(false);
   const [metaTags, setMetaTags] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -201,13 +209,16 @@ function DocumentViewerInner() {
   const loadAll = useCallback(async () => {
     if (!orgId || !docId) return;
     setError(null);
-    const [dRes, stRes, pRes, eRes, entRes, vRes] = await Promise.all([
+    const [dRes, stRes, pRes, eRes, entRes, vRes, aRes] = await Promise.all([
       api(`/api/v1/documents/${docId}?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/status?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/preview?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/extraction?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/entities?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/versions?organization_id=${orgId}`),
+      api(
+        `/api/v1/approvals/requests?organization_id=${encodeURIComponent(orgId)}&document_id=${encodeURIComponent(docId)}&status=pending&limit=1`,
+      ),
     ]);
 
     if (!dRes.ok) {
@@ -244,6 +255,12 @@ function DocumentViewerInner() {
     }
     if (vRes.ok) {
       setVersions((await vRes.json()) as VersionItem[]);
+    }
+    if (aRes.ok) {
+      const aData = (await aRes.json()) as { total?: number };
+      setPendingRequest((aData.total ?? 0) > 0);
+    } else {
+      setPendingRequest(false);
     }
   }, [orgId, docId]);
 
@@ -309,7 +326,8 @@ function DocumentViewerInner() {
       setError(`No se pudo guardar el campo "${field.name}".`);
       return;
     }
-    setNotice(`Campo "${field.name}" actualizado conservando el valor original.`);
+    const saved = (await res.json().catch(() => ({}))) as { approval_request_blocked?: string | null };
+    setNotice(fieldSavedNotice(field.name, saved.approval_request_blocked));
     await loadAll();
   }
 
@@ -351,9 +369,13 @@ function DocumentViewerInner() {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    // Send the category only when it changed: under an approval flow a member may still edit the tags.
+    const category = metaCategory.trim().toLowerCase();
+    const body: { tags: string[]; category?: string } = { tags };
+    if (category !== (doc?.category ?? "")) body.category = category;
     const res = await api(`/api/v1/documents/${docId}/metadata?organization_id=${orgId}`, {
       method: "PATCH",
-      body: JSON.stringify({ category: metaCategory || null, tags }),
+      body: JSON.stringify(body),
     });
     if (res.ok) {
       setNotice("Metadatos actualizados.");
@@ -378,12 +400,6 @@ function DocumentViewerInner() {
   }
 
   const downloadUrl = apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/download?organization_id=${encodeURIComponent(orgId)}`);
-  const exportLinks = (["json", "csv", "xlsx"] as const)
-    .map((format) => ({
-      format,
-      href: apiHref(`/api/v1/documents/${encodeURIComponent(docId)}/export?organization_id=${encodeURIComponent(orgId)}&format=${format}`),
-    }))
-    .filter((link) => link.href !== DEAD_LINK);
   const isPdf = doc?.mime_type === "application/pdf";
   const isImage = (doc?.mime_type || "").startsWith("image/");
   const matchingPages = docSearch.trim()
@@ -413,11 +429,12 @@ function DocumentViewerInner() {
                     Descargar original
                   </a>
                 )}
-                {exportLinks.map((link) => (
-                  <a key={link.format} className="btn btn-secondary" download href={link.href}>
-                    {link.format.toUpperCase()}
-                  </a>
-                ))}
+                <ExportButton
+                  label="Exportar extracción"
+                  formats={EXTRACTION_EXPORT_FORMATS}
+                  pathFor={(format) => extractionExportPath(docId, orgId, format)}
+                  fallbackName={(format) => `extraccion.${format}`}
+                />
               </>
             )}
           </>
@@ -608,6 +625,12 @@ function DocumentViewerInner() {
                       Aprobar revisión
                     </button>
                   )}
+                </div>
+              )}
+
+              {pendingRequest && extraction && extraction.fields.length > 0 && (
+                <div style={{ padding: "8px 16px 0" }}>
+                  <AlertBanner tone="warn">{PENDING_REQUEST_CORRECTION_WARNING}</AlertBanner>
                 </div>
               )}
 

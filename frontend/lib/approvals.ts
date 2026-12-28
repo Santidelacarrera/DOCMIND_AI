@@ -141,6 +141,17 @@ export function requestsPath(
   return `/api/v1/approvals/requests?${query.toString()}`;
 }
 
+/** Aviso junto a los campos cuando el documento tiene una solicitud de aprobación en curso. */
+export const PENDING_REQUEST_CORRECTION_WARNING =
+  "Este documento tiene una solicitud de aprobación en curso. Si cambias el valor de un campo, la solicitud ya no se podrá aprobar: habrá que rechazarla o cancelarla y abrir una nueva. Confirmar un campo con el mismo valor no la afecta.";
+
+/** Mensaje tras guardar un campo; `blockedRequestId` es `approval_request_blocked` de la respuesta. */
+export function fieldSavedNotice(fieldName: string, blockedRequestId: string | null | undefined): string {
+  const base = `Campo "${fieldName}" actualizado conservando el valor original.`;
+  if (!blockedRequestId) return base;
+  return `${base} La solicitud de aprobación en curso ya no se puede aprobar porque cambió un valor: recházala o cancélala y abre una nueva en Aprobaciones.`;
+}
+
 /** Mensaje de error de la API en español (detail puede ser texto u objeto con code). */
 export function approvalErrorMessage(detail: unknown, fallback: string): string {
   const code =
@@ -160,6 +171,8 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
       "Solo un administrador puede elegir otro flujo: este documento usa el flujo que le corresponde.",
     APPROVAL_WORKFLOW_REQUIRED:
       "Este documento se aprueba con su flujo de aprobación (en Aprobaciones), no con la aprobación directa.",
+    APPROVAL_CATEGORY_REQUIRED:
+      "Este documento aún no tiene categoría y en su proyecto hay flujos de aprobación por categoría: espera a que termine el procesamiento o pide a un administrador que le asigne la categoría.",
     APPROVAL_RUN_CHANGED:
       "El documento se volvió a procesar después de abrir la solicitud: cancélala y abre una nueva.",
     APPROVAL_FIELDS_CHANGED:

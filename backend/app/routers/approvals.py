@@ -422,12 +422,17 @@ def create_request(
     same flow (any other is 422 ``APPROVAL_WORKFLOW_OVERRIDE_DENIED``, so nobody picks a lighter flow);
     an admin may name another flow that applies to the document, and that choice is audited as
     ``approval_request.workflow_override``. The request signs off the newest completed extraction run,
-    so a document without one cannot be sent for approval (409 ``EXTRACTION_NOT_FOUND``)."""
+    so a document without one cannot be sent for approval (409 ``EXTRACTION_NOT_FOUND``). A document
+    with no category while a flow for a specific category could apply to it is 409
+    ``APPROVAL_CATEGORY_REQUIRED`` for everyone: an ``any`` flow must not stand in for the flow its
+    category would select (an admin sets the category first, audited)."""
     enforce(request, "approvals-write", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member)
     role = member.role if member else None
     document = require_document(db, org_id, user, payload.document_id, write=True)
+    if approvals.category_unsettled(db, org_id, document):
+        raise HTTPException(409, "APPROVAL_CATEGORY_REQUIRED")
     candidates = approvals.matching_workflows(db, org_id, document)
     override = False
     if payload.workflow_id is not None:

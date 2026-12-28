@@ -9,6 +9,7 @@ from sqlalchemy import CursorResult, delete, select
 from sqlalchemy.orm import Session
 
 from app import api_support, conversations
+from app.agent import plan_runner
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -70,6 +71,7 @@ def privacy_policy_summary(
             "deleted_documents_days": cfg.retention_deleted_days,
             "live_documents_days": cfg.retention_document_days,
             "conversations_days": cfg.conversation_retention_days,
+            "agent_plans_days": cfg.plan_retention_days,
         },
         "third_party_ai_transfer_warning": cfg.llm_provider == "gemini",
         "third_party_ai_transfer_note": (
@@ -173,6 +175,8 @@ def export_my_data(
         .limit(500)
     ).all()
 
+    agent_plans = plan_runner.export_for_user(db, org_id, user)
+
     audit(db, "privacy.data_export", "user", str(user.id), user, org_id)
     db.commit()
 
@@ -208,6 +212,7 @@ def export_my_data(
         ],
         "conversations": exported_convs,
         "semantic_memories": open_semantic_memories(db, org_id, user.id),
+        "agent_plans": agent_plans,
         "audit_events": [
             {
                 "id": str(a.id),
@@ -228,7 +233,7 @@ def erase_my_history(
     principal: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
-    """Right of Erasure for query history and private conversations (Ley N° 21.719, Art. 7)."""
+    """Right of Erasure for query history, private conversations and agent plans (Ley N° 21.719, Art. 7)."""
     enforce(request, "privacy_erase", settings().rate_limit_api)
     user = _require_session_user(principal)
     org_id = api_support.organization_id(organization_id)
@@ -284,6 +289,8 @@ def erase_my_history(
         or 0
     )
 
+    plans_deleted = plan_runner.erase_for_user(db, org_id, user.id)
+
     audit(
         db,
         "privacy.history_erased",
@@ -298,4 +305,5 @@ def erase_my_history(
         "conversations_deleted": len(conv_ids),
         "memories_deleted": int(mem_deleted),
         "feedback_deleted": int(fb_deleted),
+        "agent_plans_deleted": int(plans_deleted),
     }

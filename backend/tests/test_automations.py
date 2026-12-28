@@ -722,3 +722,30 @@ def test_set_category_never_moves_a_document_out_of_its_approval_flow(client: An
     [run] = _runs_of(setter["id"])
     assert run.status == "skipped" and run.detail == "set_category:APPROVAL_FLOW_KEPT"
     assert o.document(document).category == before
+
+
+def test_request_approval_waits_for_a_category_when_a_category_flow_exists(client: Any, register: Any) -> None:
+    o = Org(client, register)
+    response = o.client.post(
+        f"/api/v1/approvals/workflows?organization_id={o.org}",
+        json={"name": "Facturas", "applies_to": "invoice",
+              "steps": [{"name": "Revisión", "min_role": "member", "required_approvals": 1},
+                        {"name": "Visto bueno", "min_role": "admin", "required_approvals": 1}]},
+        headers=o.owner.headers,
+    )
+    assert response.status_code == 201, response.text
+    o.workflow()  # a one-step "any" flow, which must not be picked while the category is unknown
+    document = o.process()
+    with SessionLocal() as db:
+        row = db.get(Document, uuid.UUID(document))
+        assert row is not None
+        row.category = None
+        db.commit()
+    rule = o.made("document.processed", [{"type": "request_approval"}])
+    automations.emit(automations.DOCUMENT_PROCESSED, uuid.UUID(o.org), uuid.UUID(document), "sin-categoria")
+    [run] = _runs_of(rule["id"])
+    assert run.status == "skipped" and run.detail == "request_approval:APPROVAL_CATEGORY_REQUIRED"
+    with SessionLocal() as db:
+        assert not db.scalars(
+            select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document))
+        ).all()

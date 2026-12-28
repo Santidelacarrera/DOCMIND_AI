@@ -465,6 +465,9 @@ def _set_category(db: Session, action: dict[str, Any], document: Document, ctx: 
 
 def _request_approval(db: Session, action: dict[str, Any], document: Document, ctx: _Context) -> Outcome:
     org_id = document.organization_id
+    # Without a category nobody knows yet which flow signs the document off (M13): open nothing.
+    if approvals.category_unsettled(db, org_id, document):
+        return Outcome("request_approval", SKIPPED, "APPROVAL_CATEGORY_REQUIRED")
     workflow: ApprovalWorkflow | None
     if action.get("workflow_id"):
         workflow = db.scalar(

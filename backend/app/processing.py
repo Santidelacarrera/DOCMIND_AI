@@ -5,6 +5,7 @@ from typing import Any, Protocol
 
 from pypdf import PdfReader
 
+from app import schema_keywords
 from app.core import settings
 
 logger = logging.getLogger("docmind.llm")
@@ -374,7 +375,8 @@ def extraction_envelope(fields_schema: dict[str, Any] | None) -> dict[str, Any]:
     so that form is only used as a fallback when the field names aren't known
     upfront (no tenant schema, or one that isn't itself strict).
     """
-    fields_node = fields_schema or {"type": "object"}
+    # Per-field keywords (x-min-confidence, x-normalize) stay on our side; see app.schema_keywords.
+    fields_node = schema_keywords.for_model(fields_schema) or {"type": "object"}
     description = "Per-field confidence score between 0 and 1, keyed the same as `fields`."
     if is_strict_compatible(fields_node):
         names = list(fields_node.get("properties", {}))

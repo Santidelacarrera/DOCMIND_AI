@@ -220,7 +220,7 @@ const ERROR_LABELS: Record<string, string> = {
   PROJECT_WRITE_DENIED: "No tienes permiso de escritura en ese proyecto.",
   FORBIDDEN: "Tu rol no permite esta acción (requiere administrador).",
   APPROVAL_WORKFLOW_REQUIRED:
-    "Este documento está en un flujo de aprobación: solo un administrador puede cambiar o confirmar su categoría.",
+    "Este documento está en un flujo de aprobación (o aún no tiene categoría y en su proyecto hay flujos por categoría): solo un administrador puede asignar, cambiar o confirmar su categoría.",
 };
 
 /** A readable message for an API error body ({detail: "CODE"} or a validation list). */

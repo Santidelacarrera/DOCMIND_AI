@@ -35,6 +35,7 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/invitations"): {"email": "new@example.com", "role": "MEMBER"},
     ("POST", "/api/v1/schemas"): {"type": "object", "properties": {}},
     ("POST", "/api/v1/schemas/{schema_id}/versions"): {"type": "object", "properties": {}},
+    ("POST", "/api/v1/schemas/preview"): {"type": "object", "properties": {}},
     ("POST", "/api/v1/api-keys"): ["documents:read"],
     ("POST", "/api/v1/webhooks"): {"url": "https://example.com/hook", "events": ["document.completed"]},
     ("PATCH", "/api/v1/extraction-fields/{field_id}"): "hacked",
@@ -52,6 +53,7 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/assistant/chat/stream"): {"question": "vacaciones del personal"},
     ("POST", "/api/v1/assistant/confirm/{action_id}"): {"approved": True},
     ("POST", "/api/v1/assistant/voice/synthesize"): {"text": "Prueba de voz"},
+    ("POST", "/api/v1/assistant/plans"): {"order": "resume los contratos"},
     ("POST", "/api/v1/conversations"): {"project_id": None},
     ("POST", "/api/v1/conversations/{conversation_id}/ask"): {"question": "outsider attempt to read"},
     ("PATCH", "/api/v1/billing/subscription"): {"plan": "STARTER"},
@@ -143,6 +145,8 @@ class World:
             "conversation_id": str(uuid.uuid4()),
             "memory_id": str(uuid.uuid4()),
             "action_id": str(uuid.uuid4()),
+            # Agent plans (M8): membership, then ownership, before the plan is looked up.
+            "plan_id": str(uuid.uuid4()),
             "rule_id": self.rule,
         }
         self.secrets = [
