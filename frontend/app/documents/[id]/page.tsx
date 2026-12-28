@@ -6,9 +6,14 @@ import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from
 import AppShell from "../../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
+import {
+  approvalErrorMessage,
+  fieldSavedNotice,
+  PENDING_REQUEST_CORRECTION_WARNING,
+} from "../../../lib/approvals";
+import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
-import { sourceLabel } from "../../../lib/classification";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { useWorkspace } from "../../../lib/workspace";
 
@@ -186,6 +191,8 @@ function DocumentViewerInner() {
   }
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [metaCategory, setMetaCategory] = useState("");
+  // M13: a pending approval request on this document (a changed field value blocks its approval).
+  const [pendingRequest, setPendingRequest] = useState(false);
   const [metaTags, setMetaTags] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -202,13 +209,16 @@ function DocumentViewerInner() {
   const loadAll = useCallback(async () => {
     if (!orgId || !docId) return;
     setError(null);
-    const [dRes, stRes, pRes, eRes, entRes, vRes] = await Promise.all([
+    const [dRes, stRes, pRes, eRes, entRes, vRes, aRes] = await Promise.all([
       api(`/api/v1/documents/${docId}?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/status?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/preview?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/extraction?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/entities?organization_id=${orgId}`),
       api(`/api/v1/documents/${docId}/versions?organization_id=${orgId}`),
+      api(
+        `/api/v1/approvals/requests?organization_id=${encodeURIComponent(orgId)}&document_id=${encodeURIComponent(docId)}&status=pending&limit=1`,
+      ),
     ]);
 
     if (!dRes.ok) {
@@ -245,6 +255,12 @@ function DocumentViewerInner() {
     }
     if (vRes.ok) {
       setVersions((await vRes.json()) as VersionItem[]);
+    }
+    if (aRes.ok) {
+      const aData = (await aRes.json()) as { total?: number };
+      setPendingRequest((aData.total ?? 0) > 0);
+    } else {
+      setPendingRequest(false);
     }
   }, [orgId, docId]);
 
@@ -310,7 +326,8 @@ function DocumentViewerInner() {
       setError(`No se pudo guardar el campo "${field.name}".`);
       return;
     }
-    setNotice(`Campo "${field.name}" actualizado conservando el valor original.`);
+    const saved = (await res.json().catch(() => ({}))) as { approval_request_blocked?: string | null };
+    setNotice(fieldSavedNotice(field.name, saved.approval_request_blocked));
     await loadAll();
   }
 
@@ -325,7 +342,7 @@ function DocumentViewerInner() {
       setError(
         body.pending_fields?.length
           ? `Aún faltan campos por revisar: ${body.pending_fields.join(", ")}`
-          : body.detail || "No se pudo aprobar la revisión.",
+          : approvalErrorMessage(body.detail, body.detail || "No se pudo aprobar la revisión."),
       );
       return;
     }
@@ -352,15 +369,20 @@ function DocumentViewerInner() {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    // Send the category only when it changed: under an approval flow a member may still edit the tags.
+    const category = metaCategory.trim().toLowerCase();
+    const body: { tags: string[]; category?: string } = { tags };
+    if (category !== (doc?.category ?? "")) body.category = category;
     const res = await api(`/api/v1/documents/${docId}/metadata?organization_id=${orgId}`, {
       method: "PATCH",
-      body: JSON.stringify({ category: metaCategory || null, tags }),
+      body: JSON.stringify(body),
     });
     if (res.ok) {
       setNotice("Metadatos actualizados.");
       await loadAll();
     } else {
-      setError("No se pudieron actualizar los metadatos.");
+      const body = await res.json().catch(() => null);
+      setError(classificationErrorMessage(res.status, body, "No se pudieron actualizar los metadatos."));
     }
   }
 
@@ -603,6 +625,12 @@ function DocumentViewerInner() {
                       Aprobar revisión
                     </button>
                   )}
+                </div>
+              )}
+
+              {pendingRequest && extraction && extraction.fields.length > 0 && (
+                <div style={{ padding: "8px 16px 0" }}>
+                  <AlertBanner tone="warn">{PENDING_REQUEST_CORRECTION_WARNING}</AlertBanner>
                 </div>
               )}
 

@@ -99,6 +99,7 @@ export type ReclassifyResponse = {
   needs_review: number;
   skipped_unprocessed: number;
   skipped_unknown_source: number;
+  skipped_approval_flow: number;
   has_more: boolean;
   next_offset: number | null;
   limit: number;
@@ -218,6 +219,8 @@ const ERROR_LABELS: Record<string, string> = {
   PROJECT_NOT_FOUND: "El proyecto no existe o no tienes acceso.",
   PROJECT_WRITE_DENIED: "No tienes permiso de escritura en ese proyecto.",
   FORBIDDEN: "Tu rol no permite esta acción (requiere administrador).",
+  APPROVAL_WORKFLOW_REQUIRED:
+    "Este documento está en un flujo de aprobación (o aún no tiene categoría y en su proyecto hay flujos por categoría): solo un administrador puede asignar, cambiar o confirmar su categoría.",
 };
 
 /** A readable message for an API error body ({detail: "CODE"} or a validation list). */

@@ -850,3 +850,94 @@ class AlertNotification(Base):
     dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApprovalWorkflow(Base):
+    """An organization's multi-step approval flow (DocuMind 2.0, M13).
+
+    ``steps`` is a list of 1-6 steps validated by ``app.approvals.validate_steps``: each has a ``name``,
+    who may decide it (``min_role`` "member"/"admin", or a list of member ``user_ids``) and
+    ``required_approvals`` (1-5). ``applies_to`` is a document category or "any"; ``project_id`` null
+    means every project of the organization. Only admins write flows."""
+
+    __tablename__ = "approval_workflows"
+    __table_args__ = (Index("ix_approval_workflows_org_active", "organization_id", "active"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    applies_to: Mapped[str] = mapped_column(String(64), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    separation_of_duties: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ApprovalRequest(Base):
+    """One document going through an approval flow (DocuMind 2.0, M13).
+
+    ``steps`` and ``separation_of_duties`` are copied from the flow when the request is opened, so a
+    later edit of the flow never changes what this request needs. ``current_step`` (0-based) only moves
+    forward through a conditional UPDATE, so two simultaneous approvals cannot skip a step. At most one
+    pending request per document."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'cancelled')", name="ck_approval_request_status"
+        ),
+        CheckConstraint("current_step >= 0", name="ck_approval_request_step"),
+        Index("ix_approval_requests_org_status_created", "organization_id", "status", "created_at"),
+        Index(
+            "uq_approval_requests_open_document",
+            "document_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    # A deleted flow leaves its closed requests (they carry their own copy of the steps).
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("approval_workflows.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # A request goes with its document (purge removes it too).
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    extraction_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("extraction_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    current_step: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    separation_of_duties: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApprovalDecision(Base):
+    """One person's approve or reject on one step of a request (DocuMind 2.0, M13). Never edited."""
+
+    __tablename__ = "approval_decisions"
+    __table_args__ = (
+        UniqueConstraint("request_id", "step", "user_id", name="uq_approval_decision_once"),
+        CheckConstraint("decision IN ('approve', 'reject')", name="ck_approval_decision_value"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("approval_requests.id", ondelete="CASCADE"), index=True
+    )
+    step: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    decision: Mapped[str] = mapped_column(String(8), nullable=False)
+    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

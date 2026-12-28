@@ -61,6 +61,7 @@ describe("classification helpers", () => {
     assert.match(errorMessage(409, { detail: "CLASSIFICATION_RULE_EXISTS" }, "x"), /Ya existe/);
     assert.equal(errorMessage(500, { detail: "OTRO" }, "Falló"), "Falló (OTRO)");
     assert.match(errorMessage(403, null, "x"), /administrador/);
+    assert.match(errorMessage(409, { detail: "APPROVAL_WORKFLOW_REQUIRED" }, "x"), /solo un administrador/);
     assert.equal(errorMessage(422, { detail: [{}] }, "x"), "Los datos enviados no son válidos.");
   });
 });

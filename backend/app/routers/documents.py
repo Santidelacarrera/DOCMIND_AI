@@ -28,7 +28,7 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, clause_compare, exporting, field_index, plans, vector_index
+from app import api_support, approvals, clause_compare, exporting, field_index, plans, vector_index
 from app.antivirus import antivirus
 from app.api_support import (
     MAX_FIELD_VALUE_BYTES,
@@ -722,6 +722,8 @@ def upload_document_version(
     replaces the pages and extractions; indexing removes the previous version's vectors before adding the
     new ones (``vector_index._index_document``), so no answer cites text that is no longer in the document.
     Refused with 409 while a processing job is active. The same bytes as the current version: no-op.
+    A category a person chose is let go (``category_released``) while an approval flow for a specific
+    category could apply to the document (M13, :func:`app.approvals.release_category_for_new_content`).
     """
     enforce(request, "upload", settings().rate_limit_upload)
     org_id = api_support.organization_id(organization_id)
@@ -768,6 +770,16 @@ def upload_document_version(
                             attempt=int(prior_attempt or 0) + 1)
         db.add(job)
         db.add(UsageRecord(organization_id=org_id, metric="pages_reserved", quantity=page_count, document_id=item.id))
+        # M13: a category a person chose (a member, or an admin under an audited override) was chosen for
+        # the previous content. While a flow for a specific category could apply, the new content gets its
+        # category from processing, not from that choice (audited); meanwhile no one-step approval.
+        category_released = approvals.release_category_for_new_content(
+            db,
+            org_id,
+            item,
+            actor_id=user.id if isinstance(user, User) else None,
+            api_key_id=user.key.id if isinstance(user, ApiPrincipal) else None,
+        )
         audit(db, "document.version", "document", str(item.id), user, org_id)
         db.commit()
     except IntegrityError:
@@ -779,7 +791,12 @@ def upload_document_version(
         storage.delete(key)
         raise
     _enqueue(job.id)
-    return {"document_id": str(item.id), "job_id": str(job.id), "status": job.status.value}
+    return {
+        "document_id": str(item.id),
+        "job_id": str(job.id),
+        "status": job.status.value,
+        "category_released": category_released,
+    }
 
 
 @router.get("/api/v1/documents/{document_id}/versions")
@@ -1025,16 +1042,29 @@ def update_document_metadata(
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member, scope="documents:write")
     item = require_document(db, org_id, user, document_id, write=True)
+    is_admin_person = isinstance(user, User) and member is not None and member.role in (Role.owner, Role.admin)
+    category_verdict = approvals.CATEGORY_FREE
+    if payload.category is not None:
+        # M13: the category decides which approval flow signs the document off. Under a flow (one applies,
+        # or a request is pending), or with no category yet while a flow for a specific category could
+        # apply, only an admin signed in as a person changes it, audited apart.
+        category_verdict = approvals.category_change(db, org_id, item, admin_person=is_admin_person)
+        if category_verdict == approvals.CATEGORY_REFUSED:
+            raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
     if payload.protected is not None:
-        if isinstance(user, ApiPrincipal) or member is None or member.role not in (Role.owner, Role.admin):
+        if not is_admin_person:
             raise HTTPException(403, "FORBIDDEN")
         item.protected = bool(payload.protected)
     if payload.category is not None:
+        previous_category = item.category
         item.category = payload.category.strip().lower()[:64] or None
         # A person's choice (M3): processing and reclassification never replace it, and it leaves the
         # classification review queue. Clearing it hands the document back to automatic classification.
         item.category_source = "manual" if item.category else None
         item.category_needs_review = False
+        if category_verdict == approvals.CATEGORY_ADMIN_OVERRIDE:
+            assert isinstance(user, User)
+            approvals.audit_category_override(db, org_id, item, previous_category, user)
     if payload.tags is not None:
         cleaned = sorted({t.strip().lower()[:40] for t in payload.tags if t.strip()})[:20]
         item.tags = cleaned
@@ -1386,6 +1416,19 @@ def edit_field(
     )
     field_index.update_field(db, row[1], field)
     audit(db, "extraction.edit", "extraction_field", str(field.id), user, org_id)
+    # M13: a new value (not a confirmation) leaves a pending approval request unable to be approved
+    # (APPROVAL_FIELDS_CHANGED); record on the request who corrected which field, and tell the caller.
+    blocked_request = None
+    if previous != value:
+        blocked_request = approvals.audit_correction_under_request(
+            db,
+            org_id,
+            row[1].document_id,
+            field_id=field.id,
+            field_name=field.name,
+            actor_id=user.id if isinstance(user, User) else None,
+            api_key_id=user.key.id if isinstance(user, ApiPrincipal) else None,
+        )
     db.commit()
     return {
         "id": str(field.id),
@@ -1393,6 +1436,7 @@ def edit_field(
         "manually_verified": True,
         "changed": changed,
         "correction_reason": field.correction_reason,
+        "approval_request_blocked": str(blocked_request) if blocked_request else None,
     }
 
 
@@ -1451,6 +1495,25 @@ def field_history(
     }
 
 
+def sign_off_extraction(
+    db: Session, org_id: uuid.UUID, run: ExtractionRun, user: User | ApiPrincipal
+) -> list[str]:
+    """Sign off one extraction run: the one-step approval, also used by approval workflows (M13).
+
+    Returns the flagged fields still awaiting a human and changes nothing while there are any; otherwise
+    marks the run approved by ``user`` and audits it. The caller checks access and commits."""
+    fields = list(
+        db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
+    )
+    pending = _review_state(run, fields)["pending_fields"]
+    if isinstance(pending, list) and pending:
+        return [str(name) for name in pending]
+    run.reviewed_at = utcnow()
+    run.reviewed_by = user.id if isinstance(user, User) else None
+    audit(db, "extraction.approve", "extraction_run", str(run.id), user, org_id)
+    return []
+
+
 @router.post("/api/v1/documents/{document_id}/review/approve", response_model=None)
 def approve_review(
     document_id: uuid.UUID,
@@ -1458,23 +1521,27 @@ def approve_review(
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, object] | JSONResponse:
-    """Human sign-off. Refused while any flagged field is still unverified."""
+    """Human sign-off. Refused while any flagged field is still unverified.
+
+    Refused (409 ``APPROVAL_WORKFLOW_REQUIRED``) for everyone, people and API keys, admins included, while
+    the document has a pending approval request or an active approval flow (M13) applies to it: then
+    only the flow's final approval signs the extraction off. Refused too (409 ``APPROVAL_CATEGORY_REQUIRED``)
+    while the document has no category and a flow for a specific category could apply to it: which flow
+    signs it off is not decided yet (an admin sets the category, audited)."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member, scope="documents:write")
-    require_document(db, org_id, user, document_id, write=True)
+    document = require_document(db, org_id, user, document_id, write=True)
+    if approvals.workflow_required(db, org_id, document):
+        raise HTTPException(409, "APPROVAL_WORKFLOW_REQUIRED")
+    if approvals.category_unsettled(db, org_id, document):
+        raise HTTPException(409, "APPROVAL_CATEGORY_REQUIRED")
     run = _latest_run(db, org_id, document_id)
-    fields = list(
-        db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
-    )
-    state = _review_state(run, fields)
-    if state["pending_fields"]:
+    pending = sign_off_extraction(db, org_id, run, user)
+    if pending:
         return JSONResponse(
             status_code=409,
-            content={"detail": "REVIEW_INCOMPLETE", "pending_fields": state["pending_fields"]},
+            content={"detail": "REVIEW_INCOMPLETE", "pending_fields": pending},
         )
-    run.reviewed_at = utcnow()
-    run.reviewed_by = user.id if isinstance(user, User) else None
-    audit(db, "extraction.approve", "extraction_run", str(run.id), user, org_id)
     db.commit()
     return {"run_id": str(run.id), "status": "approved", "approved_at": run.reviewed_at}
 
