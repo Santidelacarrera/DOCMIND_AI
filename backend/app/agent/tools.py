@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import intelligence, vector_index
+from app import intelligence, timeline, vector_index
 from app.api_support import audit
 from app.ingestion.answering import retrieve
 from app.models import (
@@ -282,12 +282,13 @@ def get_extracted_fields(
     project_id: uuid.UUID | None = None,
     document_ids: Sequence[uuid.UUID] | None = None,
     limit: int = 30,
+    max_documents: int = 15,
 ) -> dict[str, Any]:
     docs = list(
         db.scalars(
             _base_doc_stmt(org_id, visible_projects, project_id=project_id, document_ids=document_ids)
             .order_by(Document.created_at.desc())
-            .limit(15)
+            .limit(max(1, min(max_documents, 200)))
         ).all()
     )
     rows_out: list[dict[str, Any]] = []
@@ -560,6 +561,64 @@ def extract_dates_and_deadlines(
     return {"dates": items, "citations": citations[:10]}
 
 
+def dated_entries(
+    db: Session,
+    org_id: uuid.UUID,
+    visible_projects: Sequence[uuid.UUID],
+    *,
+    project_id: uuid.UUID | None = None,
+    document_ids: Sequence[uuid.UUID] | None = None,
+    limit: int = 20,
+    max_documents: int = 20,
+    per_document: int = 10,
+) -> list[dict[str, Any]]:
+    """Dates written in the documents, each with its type, page and the literal text around it.
+
+    The type (vencimiento, pago, firma, ...) comes only from words next to the date in that same
+    text (``app.timeline.type_from_context``); nothing is inferred beyond the fragment. ``iso_date``
+    is the calendar date when the written date is complete (``app.timeline.parse_date``), else None.
+    Sorted by date, the dates that could not be read as a calendar date last."""
+    docs = list(
+        db.scalars(
+            _base_doc_stmt(org_id, visible_projects, project_id=project_id, document_ids=document_ids)
+            .order_by(Document.created_at.desc())
+            .limit(max_documents)
+        ).all()
+    )
+    items: list[dict[str, Any]] = []
+    for doc in docs:
+        pages = _doc_pages(db, doc.id, limit=20)
+        ents = intelligence.extract_entities([p.text or "" for p in pages], limit_per_kind=per_document)
+        for d_item in ents.get("dates", []):
+            value = str(d_item.get("value", ""))
+            snippet = str(d_item.get("snippet") or value)
+            when = timeline.parse_date(value)
+            kind = "otro"
+            # The snippet is centred on the date: take the occurrence nearest its middle.
+            starts = [m.start() for m in re.finditer(re.escape(value), snippet)]
+            if starts:
+                at = min(starts, key=lambda st: abs(st + len(value) // 2 - len(snippet) // 2))
+                kind = timeline.type_from_context(snippet, at, at + len(value))
+            items.append(
+                {
+                    "document_id": str(doc.id),
+                    "document": doc.filename,
+                    "date": value,
+                    "iso_date": when.isoformat() if when else None,
+                    "type": kind,
+                    "type_label": timeline.EVENT_TYPES.get(kind, timeline.EVENT_TYPES["otro"]),
+                    "page": int(d_item.get("page") or 1),
+                    "excerpt": snippet[:280],
+                }
+            )
+            if len(items) >= limit:
+                break
+        if len(items) >= limit:
+            break
+    items.sort(key=lambda i: (i["iso_date"] is None, i["iso_date"] or "", i["document"], i["page"]))
+    return items
+
+
 def identify_entities_tool(
     db: Session,
     org_id: uuid.UUID,
@@ -583,7 +642,7 @@ def identify_entities_tool(
         for tid in ents.get("tax_ids", []):
             val = str(tid.get("value", ""))
             pno = int(tid.get("page") or 1)
-            tax_ids.append({"document": doc.filename, "value": val, "page": pno})
+            tax_ids.append({"document_id": str(doc.id), "document": doc.filename, "value": val, "page": pno})
             citations.append(
                 {
                     "document_id": str(doc.id),

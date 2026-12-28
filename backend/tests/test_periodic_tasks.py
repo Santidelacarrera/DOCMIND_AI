@@ -22,6 +22,8 @@ EXPECTED = {
     "purge-expired-data": ("app.worker.purge_expired_data", 3600),
     "process-vector-deletions": ("app.worker.process_vector_deletions", 60),
     "reconcile-storage": ("app.worker.reconcile_storage", 86400),
+    # Agent plans (M8): resume plans whose worker died or whose broker message was lost.
+    "recover-stuck-agent-plans": ("app.worker.recover_stuck_plans", 60),
     "evaluate-due-alerts": ("app.worker.evaluate_due_alerts", 3600),
 }
 # ContextRAG sync retirement phase 2: these tasks no longer exist.

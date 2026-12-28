@@ -239,6 +239,10 @@ class Settings(BaseSettings):
     voice_realtime_max_concurrent_sessions: int = Field(default=3, ge=1, le=50)
     agent_max_steps: int = Field(default=4, ge=1, le=10)
     agent_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    # Agent plans (M8): plans one person may have in progress at once (queued, running or waiting
+    # for a confirmation), and how long a plan (its order, steps and results) is kept.
+    agent_max_active_plans: int = Field(default=3, ge=1, le=50)
+    plan_retention_days: int = Field(default=30, ge=1, le=3650)
     audio_provider: Literal["mock", "openai"] = "mock"
     audio_max_upload_bytes: int = Field(default=10_485_760, ge=1024, le=52_428_800)
     audio_max_duration_seconds: int = Field(default=120, ge=10, le=600)

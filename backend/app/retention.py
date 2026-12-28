@@ -153,7 +153,16 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
         summary["conversations"] = len(stale)
         db.execute(delete(QueryHistory).where(QueryHistory.created_at < conversation_cutoff))
 
+    # Agent plans (M8) older than PLAN_RETENTION_DAYS: order, steps, sealed results and the
+    # confirmations their steps proposed, hard-deleted whatever the plan's status.
+    from app.agent import plan_runner
+
+    plan_cutoff = now - timedelta(days=cfg.plan_retention_days)
+    with SystemSessionLocal.begin() as db:
+        summary["agent_plans"] = plan_runner.purge_older_than(db, plan_cutoff)
+
     RETENTION_PURGED_TOTAL.labels("documents").inc(summary["purged"])
     RETENTION_PURGED_TOTAL.labels("conversations").inc(summary["conversations"])
     RETENTION_PURGED_TOTAL.labels("expired").inc(summary["expired"])
+    RETENTION_PURGED_TOTAL.labels("agent_plans").inc(summary["agent_plans"])
     return summary

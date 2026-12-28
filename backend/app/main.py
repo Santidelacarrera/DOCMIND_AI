@@ -193,6 +193,7 @@ from app.api_support import (  # noqa: F401  (re-exported: tests and scripts use
 )
 from app.routers import (
     admin,
+    agent_plans,
     alerts,
     ask,
     assistant,
@@ -250,6 +251,7 @@ for _router in (
     timeline.router,
     risks.router,
     duplicates.router,
+    agent_plans.router,
     alerts.router,
     classification.router,
     legal_cl.router,

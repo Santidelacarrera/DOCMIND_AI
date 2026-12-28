@@ -91,7 +91,7 @@ def neutralize_formula(value: object) -> object:
     Characters that XML (and so XLSX) cannot hold are removed first: an exporter that dropped
     them after this check would turn "\x01=HYPERLINK(...)" back into a live formula."""
     if isinstance(value, str):
-        value = _XML_ILLEGAL.sub("", value)
+        value = strip_xml_illegal(value)
         if value.startswith(_FORMULA_PREFIXES):
             return "'" + value
     return value
