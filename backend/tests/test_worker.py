@@ -111,7 +111,8 @@ def test_schema_selection_prefers_project_schema_and_is_tenant_scoped(client, re
         _run_job(body["job_id"])
     finally:
         worker.llm = original
-    assert seen[0]["properties"]["fields"]["properties"] == {"proj": {"type": "string"}}
+    # The project's schema, as sent to the model: each field may be null (app.schema_keywords.for_model).
+    assert seen[0]["properties"]["fields"]["properties"] == {"proj": {"type": ["string", "null"]}}
     with SessionLocal() as db:
         run = db.scalar(select(ExtractionRun))
         assert run is not None and run.schema_version_id is not None
