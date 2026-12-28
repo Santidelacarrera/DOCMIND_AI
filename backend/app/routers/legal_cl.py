@@ -225,7 +225,6 @@ def _export(rows: list[dict[str, Any]], fmt: str) -> Response:
         return Response(out.getvalue().encode("utf-8"), media_type="text/csv",
                         headers={"Content-Disposition": api_support.content_disposition("plazos.csv")})
     from openpyxl import Workbook
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
     workbook = Workbook()
     sheet = workbook.active
@@ -235,7 +234,7 @@ def _export(rows: list[dict[str, Any]], fmt: str) -> Response:
     sheet.append(note)
     sheet.append(list(_EXPORT_COLUMNS))
     for r in rows:
-        sheet.append(_export_row(r, clean=lambda v: ILLEGAL_CHARACTERS_RE.sub("", v)))
+        sheet.append(_export_row(r, clean=api_support.strip_xml_illegal))
     buffer = io.BytesIO()
     workbook.save(buffer)
     return Response(
