@@ -229,6 +229,11 @@ class ProcessingJob(Base):
     )
     failure_code: Mapped[str | None] = mapped_column(String(80))
     failure_message: Mapped[str | None] = mapped_column(Text)
+    # The document version (``document_versions.version``) this job processes, set by the API when it
+    # queues the job (migration 0025). Approvals compare it with the newest version, so whether a run read
+    # the current content never depends on a clock (app.approvals.run_superseded). Null only for a job
+    # written outside the API's upload, version and reprocess paths.
+    document_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Durable execution state, so a restart (worker crash, lost broker message) can be
     # diagnosed and recovered from the database alone:

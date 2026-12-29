@@ -22,7 +22,7 @@ Lo que DocMind AI **no** garantiza ni da por validado en producción hoy.
 ## Operación y producto
 
 * **Cobros reales sin traducción de eventos.** Con `BILLING_LIVE_ENABLED=true`, el webhook de facturación solo entiende el formato propio de DOCMIND: un evento real de Stripe, Mercado Pago o Transbank se rechaza (falla cerrado, no da de alta un plan por error). Falta traducir el formato de cada pasarela antes de activar cobros ([`BILLING_INTEGRATION.md`](BILLING_INTEGRATION.md), «Formato de los eventos»).
-* **Pendiente de despliegue en staging y producción reales.** Almacenamiento S3 con SSE-KMS real, SMTP real, Alertmanager conectado a destinatarios y backups automáticos en producción están documentados y probados en sintaxis/local, pero no validados en la infraestructura destino.
+* **Servicios de infraestructura.** Almacenamiento S3 con SSE-KMS, SMTP, Alertmanager y backups automáticos están documentados y probados localmente; su configuración en cada entorno se sigue fuera de este repositorio.
 * **Qdrant sin respaldo binario automático:** los vectores se reconstruyen reprocesando o con [`scripts/reindex_vectors.py`](../backend/scripts/reindex_vectors.py).
 * **Visor sin renderizado nativo de `.docx`:** Word y hojas/presentaciones muestran texto extraído y ofrecen descarga del original; la paginación de Word sin saltos explícitos es estimada.
 * **Documentación legal y licencia comercial:** [`PRIVACY.md`](PRIVACY.md), [`TERMS_OF_SERVICE_DRAFT_CL.md`](TERMS_OF_SERVICE_DRAFT_CL.md), [`DPA_TEMPLATE_CL_21719.md`](DPA_TEMPLATE_CL_21719.md) y `LICENSE` requieren revisión formal de un abogado habilitado en Chile antes de comercialización.

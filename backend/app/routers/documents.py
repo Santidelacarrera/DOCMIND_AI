@@ -238,11 +238,16 @@ def upload_document(
         )
         db.add(document)
         db.flush()
-        db.add(DocumentVersion(document_id=document.id, storage_key=key, checksum=checksum))
+        # The version and its processing job share one timestamp (API clock): approvals compare a run's job
+        # with the document's newest version (app.approvals.run_superseded).
+        queued_at = utcnow()
+        db.add(DocumentVersion(document_id=document.id, storage_key=key, checksum=checksum, created_at=queued_at))
         job = ProcessingJob(
             organization_id=org_id,
             document_id=document.id,
             status=JobStatus.queued,
+            document_version=1,
+            created_at=queued_at,
             requested_schema_version_id=requested_schema_version.id
             if requested_schema_version
             else None,
@@ -694,11 +699,15 @@ def process_existing_document(
             ProcessingJob.document_id == item.id, ProcessingJob.organization_id == org_id
         )
     )
+    current_version = db.scalar(
+        select(func.max(DocumentVersion.version)).where(DocumentVersion.document_id == item.id)
+    )
     job = ProcessingJob(
         organization_id=org_id,
         document_id=item.id,
         status=JobStatus.queued,
         attempt=int(prior_attempt or 0) + 1,
+        document_version=int(current_version) if current_version is not None else None,
         requested_schema_version_id=requested_schema_version.id
         if requested_schema_version
         else None,
@@ -776,9 +785,12 @@ def upload_document_version(
             select(func.coalesce(func.max(DocumentVersion.version), 0)).where(DocumentVersion.document_id == item.id)
         )
         version_number = int(last_version or 0) + 1
-        db.add(DocumentVersion(document_id=item.id, version=version_number, storage_key=key, checksum=checksum))
+        queued_at = utcnow()  # shared by the version and its job (see the upload above)
+        db.add(DocumentVersion(document_id=item.id, version=version_number, storage_key=key, checksum=checksum,
+                               created_at=queued_at))
         job = ProcessingJob(organization_id=org_id, document_id=item.id, status=JobStatus.queued,
-                            attempt=int(prior_attempt or 0) + 1)
+                            attempt=int(prior_attempt or 0) + 1, document_version=version_number,
+                            created_at=queued_at)
         db.add(job)
         db.add(UsageRecord(organization_id=org_id, metric="pages_reserved", quantity=page_count, document_id=item.id))
         # M13: a category a person chose (a member, or an admin under an audited override) was chosen for
@@ -1556,7 +1568,10 @@ def approve_review(
     the document has a pending approval request or an active approval flow (M13) applies to it: then
     only the flow's final approval signs the extraction off. Refused too (409 ``APPROVAL_CATEGORY_REQUIRED``)
     while the document has no category and a flow for a specific category could apply to it: which flow
-    signs it off is not decided yet (an admin sets the category, audited)."""
+    signs it off is not decided yet (an admin sets the category, audited). Refused (409
+    ``APPROVAL_CONTENT_CHANGED``) when the newest completed run predates the document's newest version
+    (the version failed to process or is still processing): its data are the previous content's, which the
+    document no longer shows."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member, scope="documents:write")
     document = require_document(db, org_id, user, document_id, write=True)
@@ -1565,6 +1580,8 @@ def approve_review(
     if approvals.category_unsettled(db, org_id, document):
         raise HTTPException(409, "APPROVAL_CATEGORY_REQUIRED")
     run = _latest_run(db, org_id, document_id)
+    if approvals.run_superseded(db, org_id, document_id, run.id):
+        raise HTTPException(409, "APPROVAL_CONTENT_CHANGED")
     pending = sign_off_extraction(db, org_id, run, user)
     if pending:
         return JSONResponse(

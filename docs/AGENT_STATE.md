@@ -5,7 +5,7 @@ la lee al empezar y la actualiza al cerrar cada bloque. Etiquetas permitidas: `I
 punta a punta y con pruebas que pasan), `Parcial`, `Defectuoso`, `No implementado`, `Bloqueado` (dependencia
 externa real).
 
-**Última actualización: 28 dic 2026, `main` en `69c7c9c` (merge de #257).** La matriz de estado y el cierre del
+**Última actualización: 29 dic 2026, `main` en `8a8ae80` (#262 y #263); #264 agrega la migración 0025.** La matriz de estado y el cierre del
 programa están verificados contra el código y las pruebas de ese commit.
 
 Regla de trabajo: un bloque lógico por PR en una rama propia, que se fusiona a `main` solo con todos los
@@ -93,7 +93,7 @@ en el cierre del programa.
 | M8 Agente autónomo | Implementado | `app/agent/` (orquestador, herramientas reales, acciones sensibles con confirmación) y planes de 1 a 8 pasos: `/assistant/plans` (crear, listar, ver, correr, cancelar, Excel), trabajos largos en Celery con progreso, cancelación y reanudación sin repetir pasos; `app/routers/agent_plans.py`, `tests/test_agent_plans.py`, `components/AgentPlanPanel.tsx` (PR #258) | Tablas propias para planes y pasos (hoy usan `agent_pending_actions`); probar el planificador con un modelo real |
 | M11 Calendario | Implementado | `GET /calendar` (eventos por día) y `GET /calendar.ics` (RFC 5545, descarga autenticada y auditada); `app/doc_calendar.py`, `tests/test_calendar.py`, página `calendar` (PR #253) | Suscripción o sincronización con calendarios externos |
 | M12 Alertas automáticas | Implementado | Reglas por organización (`/alerts/rules`, migración 0022), evaluación al guardar una extracción, al fallar un job y cada hora para vencimientos, bandeja por persona y contador en el menú; `app/alerts.py`, `tests/test_alerts.py`, página `alerts` (PR #247) | Solo avisos internos; sin envío por correo |
-| M13 Flujos de aprobación | Implementado | #255: flujos multietapa por organización (1 a 6 etapas, rol mínimo o personas nombradas, separación de funciones) con solicitudes y decisiones por documento que no se pueden esquivar cambiando de flujo ni de categoría (migración 0023); `tests/test_approvals.py` | Ajustes de aprobaciones con versiones nuevas del documento (PR #262, en revisión) |
+| M13 Flujos de aprobación | Implementado | #255: flujos multietapa por organización (1 a 6 etapas, rol mínimo o personas nombradas, separación de funciones) con solicitudes y decisiones por documento que no se pueden esquivar cambiando de flujo ni de categoría (migración 0023); ajustes con versiones nuevas del documento en #262 y #264; `tests/test_approvals.py` | — |
 | M15 Bandeja de correo | Bloqueado | Nada | Requiere cuentas de correo autorizadas |
 | M18 Automatizaciones por eventos | Implementado | #257: reglas "evento → condición → acción" de vocabulario cerrado (etiquetar, asignar categoría, abrir una aprobación, enviar a un webhook ya registrado), sin bucles y con prueba en seco (migración 0024); `tests/test_automations.py` | Aviso interno como acción, retención propia del historial, auditar el flujo elegido por una regla |
 
@@ -181,7 +181,7 @@ crean migraciones.
 - Análisis tributario (M19): el libro de compras no filtra que el receptor sea el RUT propio, y el resumen de
   proveedores suma montos en USD con montos en CLP.
 - Alertas (M12): la deduplicación agrupa montos casi iguales; la revisión de vencimientos lee hasta 5.000 filas antes
-  de excluir las ya avisadas y comparte su presupuesto entre organizaciones.
+  de excluir las ya avisadas y tiene un tope de filas por corrida.
 - Jurídico (M20): la evidencia del tribunal se corta en dobles espacios, y una fecha base anterior a la resolución no
   da aviso.
 - Voz (M10): si la síntesis de voz falla se pierde la respuesta escrita.
@@ -193,7 +193,7 @@ crean migraciones.
 
 ## Cierre del programa 2.0 (28 dic 2026)
 
-Referencia: `main` en `69c7c9c`. Todos los módulos del programa que no dependen de un tercero están en `main`; queda en revisión el arreglo #262 de aprobaciones.
+Referencia: `main` en `69c7c9c`. Todos los módulos del programa que no dependen de un tercero están en `main`; los ajustes de aprobaciones con versiones nuevas entraron después (#262, #264).
 
 ### Módulos y estado final
 
@@ -237,6 +237,7 @@ Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su pol�
 | `0022_alert_rules` | Tablas `alert_rules` y `alert_notifications` | #247 |
 | `0023_approval_workflows` | Tablas `approval_workflows`, `approval_requests` y `approval_decisions` | #255 |
 | `0024_automation_rules` | Tablas `automation_rules` y `automation_runs` | #257 |
+| `0025_processing_job_document_version` | Columna nula `processing_jobs.document_version` (número de versión que procesa cada trabajo), con relleno | #264 |
 
 ### Funciones agregadas más allá del prompt
 
@@ -279,9 +280,7 @@ y sobre PostgreSQL con RLS activa (job `backend-postgres-rls`: la app se conecta
 
 ### Siguiente tarea exacta
 
-1. Fusionar #262 (ajustes de aprobaciones con versiones nuevas del documento) cuando tenga el OK de QA y de
-   seguridad al commit exacto y los checks en verde.
-2. Luego, las mejoras abiertas más urgentes:
+1. Las mejoras abiertas más urgentes:
    - Recalcular los valores buscables ya indexados con la lectura actual de montos (las filas escritas antes de
      los ajustes de #237 conservan la lectura anterior).
    - Un solo lector de montos y fechas para búsqueda, comparador, informes y línea de tiempo (hoy hay reglas
