@@ -16,7 +16,7 @@
 
 ## 3. Retención y Eliminación
 
-- Plazos configurables en plataforma: `RETENTION_DELETED_DAYS` (eliminación diferida tras papelera), `RETENTION_DOCUMENT_DAYS`, `CONVERSATION_RETENTION_DAYS` y `PLAN_RETENTION_DAYS` (planes del agente: orden, pasos y resultados, 30 días por defecto).
+- Plazos configurables en plataforma: `RETENTION_DELETED_DAYS` (eliminación diferida tras papelera), `RETENTION_DOCUMENT_DAYS`, `CONVERSATION_RETENTION_DAYS`, `PLAN_RETENTION_DAYS` (planes del agente: orden, pasos y resultados, 30 días por defecto) y `AUTOMATION_RUN_RETENTION_DAYS` (historial de automatizaciones, 90 días por defecto).
 - La eliminación de un documento revoca su visibilidad inmediata y agenda la eliminación de vectores en Qdrant (`vector_deletions`), fragmentos, archivos derivados y referencias conversacionales.
 
 ## 4. Derechos de los Titulares (ARCOP)

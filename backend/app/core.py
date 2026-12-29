@@ -198,6 +198,10 @@ class Settings(BaseSettings):
     # Automatically expire live documents this many days after upload. 0 = keep until
     # a user deletes them (the default; retention is an operator decision).
     retention_document_days: int = 0
+    # Automation history (automation_runs) older than this many days is deleted by the retention run. At
+    # least 7: a run is also the dedupe record of its occurrence (runs of a document whose processing job
+    # has not finished are kept whatever their age).
+    automation_run_retention_days: int = Field(default=90, ge=7, le=3650)
     # Storage reconciliation (docs/DATA_RETENTION.md): objects with no database row are reported;
     # deleting them is opt-in. Younger objects are skipped (an upload writes the object first).
     storage_reconcile_grace_hours: int = 24

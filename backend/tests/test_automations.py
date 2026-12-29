@@ -7,6 +7,7 @@ personas son cuentas sintéticas agregadas a la organización con el rol de cada
 
 import json
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,13 +24,16 @@ from app.models import (
     AutomationRule,
     AutomationRun,
     Document,
+    DocumentVersion,
     ExtractionRun,
     JobStatus,
     OrganizationMember,
     ProcessingJob,
     Role,
+    RunStatus,
     Webhook,
     WebhookDelivery,
+    utcnow,
 )
 from app.processing import ProcessingError
 from tests.conftest import make_pdf
@@ -839,3 +843,154 @@ def test_request_approval_waits_for_a_category_when_a_category_flow_exists(clien
         assert not db.scalars(
             select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document))
         ).all()
+
+
+# ------------------------------------------------- nota 146: a rule that skips keeps the pending request
+
+
+def _requests_of(document: str) -> dict[str, list[ApprovalRequest]]:
+    by_status: dict[str, list[ApprovalRequest]] = {}
+    with SessionLocal() as db:
+        for row in db.scalars(select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document))):
+            by_status.setdefault(row.status, []).append(row)
+    return by_status
+
+
+def _stale_audits(org: str) -> list[AuditLog]:
+    with SessionLocal() as db:
+        return list(db.scalars(select(AuditLog).where(
+            AuditLog.organization_id == uuid.UUID(org), AuditLog.action == "approval_request.cancelled_as_stale"
+        )).all())
+
+
+def _open_by_hand(o: Org, document: str) -> Any:
+    return o.client.post(
+        f"/api/v1/approvals/requests?organization_id={o.org}", json={"document_id": document},
+        headers=o.owner.headers,
+    )
+
+
+def test_request_approval_that_skips_without_extraction_keeps_the_pending_request(
+    client: Any, register: Any
+) -> None:
+    """Seguridad, nota 146: the rule cancelled the stale request before knowing it would open a new one. With
+    no completed run left (here the only one is marked failed by hand), it ended NO_EXTRACTION and the
+    document was left with no request at all. Now it skips and the pending request stays as it was."""
+    o = Org(client, register)
+    o.workflow()
+    rule = o.made("document.processed", [{"type": "request_approval"}])
+    document = o.process()
+    [old] = _requests_of(document)["pending"]
+    with SessionLocal.begin() as db:
+        run = db.get(ExtractionRun, old.extraction_run_id)
+        assert run is not None
+        run.status = RunStatus.failed
+    automations.emit(automations.DOCUMENT_PROCESSED, uuid.UUID(o.org), uuid.UUID(document), "otra-ocurrencia")
+    assert sorted(r.detail or "" for r in _runs_of(rule["id"])) == [
+        "request_approval:APPROVAL_REQUESTED", "request_approval:NO_EXTRACTION"]
+    requests = _requests_of(document)
+    assert set(requests) == {"pending"} and requests["pending"][0].id == old.id
+    assert not _stale_audits(o.org)
+
+
+def test_request_approval_that_skips_an_outdated_extraction_keeps_the_pending_request(
+    client: Any, register: Any
+) -> None:
+    """Nota 146: a stale request (the document was reprocessed) and a newer version whose processing has not
+    finished (recorded here by hand), so the newest completed run is superseded. The rule ends
+    EXTRACTION_OUTDATED without cancelling the stale request; the same holds when a person opens one (409
+    APPROVAL_CONTENT_CHANGED, nothing cancelled)."""
+    o = Org(client, register)
+    o.workflow()
+    document = o.process()
+    opened = _open_by_hand(o, document)
+    assert opened.status_code == 201, opened.text
+    reprocess = o.client.post(f"/api/v1/documents/{document}/process?organization_id={o.org}", headers=o.owner.headers)
+    assert reprocess.status_code == 202, reprocess.text
+    worker.process_document.run(reprocess.json()["job_id"])  # type: ignore[attr-defined]
+    with SessionLocal.begin() as db:
+        db.add(DocumentVersion(document_id=uuid.UUID(document), version=2, storage_key="sintetico/v2.pdf",
+                               checksum="0" * 64))
+    rule = o.made("document.failed", [{"type": "request_approval"}])
+    automations.emit(automations.DOCUMENT_FAILED, uuid.UUID(o.org), uuid.UUID(document), "version-pendiente")
+    [run] = _runs_of(rule["id"])
+    assert run.status == "skipped" and run.detail == "request_approval:EXTRACTION_OUTDATED"
+    refused = _open_by_hand(o, document)
+    assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CONTENT_CHANGED"
+    requests = _requests_of(document)
+    assert set(requests) == {"pending"} and str(requests["pending"][0].id) == opened.json()["id"]
+    assert not _stale_audits(o.org)
+
+
+# --------------------------------------------------------- nota 147: retention of automation_runs
+
+
+def _age_runs(rule_id: str, days: int) -> None:
+    with SessionLocal.begin() as db:
+        for run in db.scalars(select(AutomationRun).where(AutomationRun.rule_id == uuid.UUID(rule_id))):
+            run.created_at = utcnow() - timedelta(days=days)
+
+
+def test_purge_runs_removes_old_runs_of_one_organization_only(client: Any, register: Any) -> None:
+    """QA, nota 147: automation_runs only went with its document. The purge deletes the runs older than the
+    cutoff of the organization it is given; recent runs, another organization's and those of a document
+    whose processing job has not finished (the dedupe may still need them) stay."""
+    a = Org(client, register, "retencion-a")
+    b = Org(client, register, "retencion-b")
+    old_rule = a.made("document.processed", [TAG])
+    old_document = a.process()
+    recent_rule = a.made("document.failed", [TAG])
+    automations.emit(automations.DOCUMENT_FAILED, uuid.UUID(a.org), uuid.UUID(old_document), "reciente")
+    pending_upload = a.upload()  # its job is still queued: it can still raise document.processed
+    automations.emit(automations.DOCUMENT_FAILED, uuid.UUID(a.org), uuid.UUID(pending_upload["document_id"]), "x")
+    other_rule = b.made("document.processed", [TAG])
+    b.process()
+    _age_runs(old_rule["id"], 120)
+    _age_runs(other_rule["id"], 120)
+    with SessionLocal.begin() as db:
+        for run in db.scalars(select(AutomationRun).where(
+            AutomationRun.document_id == uuid.UUID(pending_upload["document_id"])
+        )):
+            run.created_at = utcnow() - timedelta(days=120)
+    cutoff = utcnow() - timedelta(days=90)
+    with SessionLocal.begin() as db:
+        assert automations.purge_runs(db, uuid.UUID(a.org), cutoff, batch=1) == 1
+    assert not _runs_of(old_rule["id"])
+    assert len(_runs_of(recent_rule["id"])) == 2  # one recent, one old but its document's job is queued
+    assert len(_runs_of(other_rule["id"])) == 1  # another organization: untouched
+    with SessionLocal.begin() as db:
+        assert automations.purge_runs(db, uuid.UUID(a.org), cutoff) == 0
+
+
+def test_retention_job_purges_automation_runs_of_every_organization(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core import settings
+
+    a = Org(client, register, "retencion-c")
+    b = Org(client, register, "retencion-d")
+    rule_a = a.made("document.processed", [TAG])
+    rule_b = b.made("document.processed", [TAG])
+    a.process()
+    b.process()
+    _age_runs(rule_a["id"], 40)
+    _age_runs(rule_b["id"], 10)
+    monkeypatch.setenv("AUTOMATION_RUN_RETENTION_DAYS", "30")
+    settings.cache_clear()
+    try:
+        summary = retention.purge_expired()
+    finally:
+        monkeypatch.undo()
+        settings.cache_clear()
+    assert summary["automation_runs"] >= 1
+    assert not _runs_of(rule_a["id"]) and len(_runs_of(rule_b["id"])) == 1
+
+
+def test_automation_run_retention_has_a_floor() -> None:
+    from pydantic import ValidationError
+
+    from app.core import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(automation_run_retention_days=6)
+    assert Settings(automation_run_retention_days=7).automation_run_retention_days == 7

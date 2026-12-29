@@ -453,11 +453,6 @@ def create_request(
         if not candidates:
             raise HTTPException(409, "NO_APPROVAL_WORKFLOW")
         workflow = candidates[0]
-    # A pending request whose run is no longer the newest (the document was reprocessed) can never be
-    # approved: it is cancelled (audited as approval_request.cancelled_as_stale) and this one replaces it.
-    approvals.cancel_if_stale(db, org_id, document.id, actor_id=user.id)
-    if approvals.pending_request_id(db, org_id, document.id) is not None:
-        raise HTTPException(409, "APPROVAL_ALREADY_PENDING")
     run_id = approvals.latest_completed_run_id(db, org_id, document.id)
     if run_id is None:
         raise HTTPException(409, "EXTRACTION_NOT_FOUND")
@@ -465,6 +460,12 @@ def create_request(
     # is still processing): its data are the previous content's, which the document no longer shows.
     if approvals.run_superseded(db, org_id, document.id, run_id):
         raise HTTPException(409, "APPROVAL_CONTENT_CHANGED")
+    # Only once the new request will be opened: a pending request whose run is no longer the newest (the
+    # document was reprocessed) can never be approved, so it is cancelled (audited as
+    # approval_request.cancelled_as_stale) in this same transaction and this one replaces it (nota 146).
+    approvals.cancel_if_stale(db, org_id, document.id, actor_id=user.id)
+    if approvals.pending_request_id(db, org_id, document.id) is not None:
+        raise HTTPException(409, "APPROVAL_ALREADY_PENDING")
     now = utcnow()
     item = ApprovalRequest(
         organization_id=org_id, workflow_id=workflow.id, document_id=document.id, extraction_run_id=run_id,
