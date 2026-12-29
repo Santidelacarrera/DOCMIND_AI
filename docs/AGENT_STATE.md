@@ -93,7 +93,7 @@ en el cierre del programa.
 | M8 Agente autónomo | Implementado | `app/agent/` (orquestador, herramientas reales, acciones sensibles con confirmación) y planes de 1 a 8 pasos: `/assistant/plans` (crear, listar, ver, correr, cancelar, Excel), trabajos largos en Celery con progreso, cancelación y reanudación sin repetir pasos; `app/routers/agent_plans.py`, `tests/test_agent_plans.py`, `components/AgentPlanPanel.tsx` (PR #258) | Tablas propias para planes y pasos (hoy usan `agent_pending_actions`); probar el planificador con un modelo real |
 | M11 Calendario | Implementado | `GET /calendar` (eventos por día) y `GET /calendar.ics` (RFC 5545, descarga autenticada y auditada); `app/doc_calendar.py`, `tests/test_calendar.py`, página `calendar` (PR #253) | Suscripción o sincronización con calendarios externos |
 | M12 Alertas automáticas | Implementado | Reglas por organización (`/alerts/rules`, migración 0022), evaluación al guardar una extracción, al fallar un job y cada hora para vencimientos, bandeja por persona y contador en el menú; `app/alerts.py`, `tests/test_alerts.py`, página `alerts` (PR #247) | Solo avisos internos; sin envío por correo |
-| M13 Flujos de aprobación | Implementado | #255: flujos multietapa por organización (1 a 6 etapas, rol mínimo o personas nombradas, separación de funciones) con solicitudes y decisiones por documento que no se pueden esquivar cambiando de flujo ni de categoría (migración 0023); ajustes con versiones nuevas del documento en #262; `tests/test_approvals.py` | Aprobación en un paso con versiones nuevas (PR en revisión) |
+| M13 Flujos de aprobación | Implementado | #255: flujos multietapa por organización (1 a 6 etapas, rol mínimo o personas nombradas, separación de funciones) con solicitudes y decisiones por documento que no se pueden esquivar cambiando de flujo ni de categoría (migración 0023); ajustes con versiones nuevas del documento en #262 y #264; `tests/test_approvals.py` | — |
 | M15 Bandeja de correo | Bloqueado | Nada | Requiere cuentas de correo autorizadas |
 | M18 Automatizaciones por eventos | Implementado | #257: reglas "evento → condición → acción" de vocabulario cerrado (etiquetar, asignar categoría, abrir una aprobación, enviar a un webhook ya registrado), sin bucles y con prueba en seco (migración 0024); `tests/test_automations.py` | Aviso interno como acción, retención propia del historial, auditar el flujo elegido por una regla |
 
@@ -193,7 +193,7 @@ crean migraciones.
 
 ## Cierre del programa 2.0 (28 dic 2026)
 
-Referencia: `main` en `69c7c9c`. Todos los módulos del programa que no dependen de un tercero están en `main`; #262 (aprobaciones con versiones nuevas) entró el 29 dic.
+Referencia: `main` en `69c7c9c`. Todos los módulos del programa que no dependen de un tercero están en `main`; los ajustes de aprobaciones con versiones nuevas entraron después (#262, #264).
 
 ### Módulos y estado final
 
@@ -279,9 +279,7 @@ y sobre PostgreSQL con RLS activa (job `backend-postgres-rls`: la app se conecta
 
 ### Siguiente tarea exacta
 
-1. Fusionar el ajuste de la aprobación en un paso con versiones nuevas del documento cuando tenga el OK de QA y
-   de seguridad al commit exacto y los checks en verde.
-2. Luego, las mejoras abiertas más urgentes:
+1. Las mejoras abiertas más urgentes:
    - Recalcular los valores buscables ya indexados con la lectura actual de montos (las filas escritas antes de
      los ajustes de #237 conservan la lectura anterior).
    - Un solo lector de montos y fechas para búsqueda, comparador, informes y línea de tiempo (hoy hay reglas

@@ -595,6 +595,53 @@ def test_review_approve_refuses_the_previous_contents_run_after_a_version_that_f
     assert approved.json()["run_id"] == str(_run_latest(doc).id)
 
 
+def test_a_worker_clock_behind_the_api_does_not_block_approvals(client: Any, register: Any) -> None:
+    """QA #264: versions are written by the API and runs by the worker. If the worker's clock is behind, a
+    first run looks older than version 1. The check compares the run's processing job (API clock) with the
+    versions, so a normal document is still signed off in one step and a request still opens and is approved
+    (here the run is dated an hour before its version, as a worker an hour behind would date it)."""
+    o = Org(client, register)
+    member = o.member("revisora")
+    one_step = o.document()
+    flowed = o.document()
+    with SessionLocal.begin() as db:
+        for doc in (one_step, flowed):
+            run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == uuid.UUID(doc)))
+            assert run is not None and run.job_id is not None
+            run.created_at = run.created_at - timedelta(hours=1)
+    with SessionLocal() as db:
+        version = db.scalar(select(DocumentVersion).where(DocumentVersion.document_id == uuid.UUID(one_step)))
+        job = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == uuid.UUID(one_step)))
+        assert version is not None and job is not None and version.created_at == job.created_at
+        assert approvals.run_superseded(db, uuid.UUID(o.org), uuid.UUID(one_step), _run(one_step).id) is False
+    approved = _review_approve(o, one_step, member.headers)
+    assert approved.status_code == 200 and approved.json()["status"] == "approved"
+
+    o.made([MEMBER_STEP])
+    req = o.opened(flowed, member)
+    done = o.decide(req["id"], o.member("aprobador"), 0)
+    assert done.status_code == 200 and done.json()["status"] == "approved"
+
+
+def test_review_approve_waits_while_a_new_version_is_processing(client: Any, register: Any) -> None:
+    """QA #264: a version uploaded and not processed yet (its job still queued) also leaves the previous
+    content's run as the newest: the one-step approval is 409 APPROVAL_CONTENT_CHANGED; once the job runs,
+    it signs off the new run."""
+    o = Org(client, register)
+    member = o.member("revisora")
+    doc = o.document()
+    version = _new_version(o, doc, o.owner.headers, "factura-nueva.pdf")
+    assert version.status_code == 202, version.text
+    assert _job_status(version.json()["job_id"]) == JobStatus.queued
+    refused = _review_approve(o, doc, member.headers)
+    assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CONTENT_CHANGED"
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    assert _job_status(version.json()["job_id"]) == JobStatus.completed
+    o.confirm(doc)
+    approved = _review_approve(o, doc, member.headers)
+    assert approved.status_code == 200 and approved.json()["run_id"] == str(_run_latest(doc).id)
+
+
 def test_review_approve_without_an_active_flow_is_unchanged(client: Any, register: Any) -> None:
     """Regression: no active flow and no pending request, the one-step approval works as before."""
     o = Org(client, register)

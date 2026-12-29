@@ -57,6 +57,7 @@ from app.models import (
     DocumentVersion,
     ExtractionFieldCorrection,
     ExtractionRun,
+    ProcessingJob,
     Role,
     RunStatus,
     User,
@@ -531,38 +532,46 @@ def _version_after(db: Session, document_id: uuid.UUID, moment: datetime) -> boo
     )
 
 
+def _run_moment(db: Session, org_id: uuid.UUID, run_id: uuid.UUID) -> datetime | None:
+    """When the content an extraction run read was queued, on the API's clock: the ``created_at`` of the
+    processing job that made the run. Versions (``document_versions``) and jobs are both written by the API,
+    in the same request and with the same timestamp, so comparing them never depends on the worker's clock
+    (QA #264: a worker clock behind the API's would otherwise make every first run look older than version 1).
+    Falls back to the run's own ``created_at`` only for a run with no job. ``None`` when the run is gone."""
+    row = db.execute(
+        select(ExtractionRun.created_at, ProcessingJob.created_at)
+        .outerjoin(ProcessingJob, ProcessingJob.id == ExtractionRun.job_id)
+        .where(ExtractionRun.id == run_id, ExtractionRun.organization_id == org_id)
+    ).first()
+    if row is None:
+        return None
+    run_created, job_created = row
+    return job_created if job_created is not None else run_created
+
+
 def run_superseded(db: Session, org_id: uuid.UUID, document_id: uuid.UUID, run_id: uuid.UUID) -> bool:
-    """Whether the document got a new version after the extraction run was made, so the run's data come
-    from content the document no longer shows. This happens when the new version failed to process (no
-    newer completed run appears): the newest completed run is still the old content's. A request must not
-    be opened on such a run (QA #262: a flow that applies to any category, a version that fails, then a
-    new request that would sign the old content's data); a run that is gone counts as superseded."""
-    created = db.scalar(
-        select(ExtractionRun.created_at).where(
-            ExtractionRun.id == run_id, ExtractionRun.organization_id == org_id
-        )
-    )
-    if created is None:
+    """Whether the document got a new version after the content the extraction run read was queued, so the
+    run's data come from content the document no longer shows. This happens when the new version failed to
+    process, or is still processing (no newer completed run yet): the newest completed run is still the old
+    content's. A request is not opened on such a run, nor is it signed off in one step (QA #262, seguridad
+    #262); a run that is gone counts as superseded. The comparison uses the API's clock (:func:`_run_moment`)."""
+    moment = _run_moment(db, org_id, run_id)
+    if moment is None:
         return True
-    return _version_after(db, document_id, created)
+    return _version_after(db, document_id, moment)
 
 
 def content_changed_since(db: Session, request: ApprovalRequest) -> bool:
     """Whether the request's document got a new version (``document_versions``) after the request was
-    opened, or after the extraction run it signs off was made (a request opened on an old run, after a
+    opened, or after the content its extraction run read was queued (a request opened on an old run, after a
     version that failed to process). :func:`cancel_for_new_version` already cancels a request when a version
     is uploaded and opening refuses a superseded run (:func:`run_superseded`); this is the guard at decision
     time for a request that is still pending anyway (e.g. a version recorded by another path)."""
     moment = request.created_at
     if request.extraction_run_id is not None:
-        run_created = db.scalar(
-            select(ExtractionRun.created_at).where(
-                ExtractionRun.id == request.extraction_run_id,
-                ExtractionRun.organization_id == request.organization_id,
-            )
-        )
-        if run_created is not None and run_created < moment:
-            moment = run_created
+        run_moment = _run_moment(db, request.organization_id, request.extraction_run_id)
+        if run_moment is not None and run_moment < moment:
+            moment = run_moment
     return _version_after(db, request.document_id, moment)
 
 

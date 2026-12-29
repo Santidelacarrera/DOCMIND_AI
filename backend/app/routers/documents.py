@@ -238,11 +238,15 @@ def upload_document(
         )
         db.add(document)
         db.flush()
-        db.add(DocumentVersion(document_id=document.id, storage_key=key, checksum=checksum))
+        # The version and its processing job share one timestamp (API clock): approvals compare a run's job
+        # with the document's newest version (app.approvals.run_superseded).
+        queued_at = utcnow()
+        db.add(DocumentVersion(document_id=document.id, storage_key=key, checksum=checksum, created_at=queued_at))
         job = ProcessingJob(
             organization_id=org_id,
             document_id=document.id,
             status=JobStatus.queued,
+            created_at=queued_at,
             requested_schema_version_id=requested_schema_version.id
             if requested_schema_version
             else None,
@@ -776,9 +780,11 @@ def upload_document_version(
             select(func.coalesce(func.max(DocumentVersion.version), 0)).where(DocumentVersion.document_id == item.id)
         )
         version_number = int(last_version or 0) + 1
-        db.add(DocumentVersion(document_id=item.id, version=version_number, storage_key=key, checksum=checksum))
+        queued_at = utcnow()  # shared by the version and its job (see the upload above)
+        db.add(DocumentVersion(document_id=item.id, version=version_number, storage_key=key, checksum=checksum,
+                               created_at=queued_at))
         job = ProcessingJob(organization_id=org_id, document_id=item.id, status=JobStatus.queued,
-                            attempt=int(prior_attempt or 0) + 1)
+                            attempt=int(prior_attempt or 0) + 1, created_at=queued_at)
         db.add(job)
         db.add(UsageRecord(organization_id=org_id, metric="pages_reserved", quantity=page_count, document_id=item.id))
         # M13: a category a person chose (a member, or an admin under an audited override) was chosen for
