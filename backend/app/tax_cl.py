@@ -87,6 +87,8 @@ IVA_RATE = Decimal("0.19")
 EXEMPT_TYPES = frozenset({"34", "41"})
 # Notas de crédito: they subtract in the supplier totals.
 CREDIT_NOTE_TYPES = frozenset({"61", "112"})
+# Factura de compra: the buyer issues it, so it belongs to the purchases of its issuer.
+PURCHASE_INVOICE_TYPES = frozenset({"46"})
 MAX_DOCUMENTS = 5000
 _CHUNK = 500
 
@@ -797,7 +799,11 @@ def purchase_book_scope(docs: Sequence[TaxDocument], own_rut: str | None) -> tup
     With one, a document enters only when its receiver RUT, compared canonical (``app.rut``), is that RUT: a
     purchase is a document the organization received. The others are counted apart, never guessed:
     ``receptor_mismatch`` (a valid receiver RUT that is another one), ``receptor_missing`` (no receiver RUT
-    extracted) and ``receptor_invalid`` (a receiver value that is not a valid RUT)."""
+    extracted) and ``receptor_invalid`` (a receiver value that is not a valid RUT).
+
+    A factura de compra (type 46) is issued by the buyer, so it enters when its issuer RUT is the organization's
+    own, whatever its receiver. Credit and debit notes over a factura de compra are not told apart from other
+    notes: they enter only by their receiver, like any other document."""
     canonical = rut_module.normalize(own_rut) if own_rut else None
     excluded = {"receptor_mismatch": 0, "receptor_missing": 0, "receptor_invalid": 0}
     if canonical is None:
@@ -805,6 +811,11 @@ def purchase_book_scope(docs: Sequence[TaxDocument], own_rut: str | None) -> tup
     else:
         kept = []
         for doc in docs:
+            if doc.tipo in PURCHASE_INVOICE_TYPES:
+                issuer = doc.get("emisor_rut")
+                if issuer is not None and issuer.rut == canonical:
+                    kept.append(doc)
+                    continue
             receiver = doc.get("receptor_rut")
             if receiver is None:
                 excluded["receptor_missing"] += 1

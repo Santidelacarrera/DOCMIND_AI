@@ -146,7 +146,7 @@ def test_k_check_digit_is_stored_upper_case(client: Any, register: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "raw", [invalid_rut("76123456"), "76123456", "no es un rut", "1-9", "123456789-0"]
+    "raw", [invalid_rut("76123456"), "76123456", "no es un rut", "1-9", "123456789-0", "00000000-0"]
 )
 def test_invalid_rut_is_rejected_and_changes_nothing(client: Any, register: Any, raw: str) -> None:
     acct = register("rutmalo")
@@ -308,6 +308,31 @@ def test_scope_with_own_rut_counts_each_reason_apart() -> None:
         "receptor_missing": 1,
         "receptor_invalid": 1,
     }
+
+
+def test_scope_keeps_a_purchase_invoice_the_organization_issued() -> None:
+    """A factura de compra (46) is issued by the buyer: it belongs to the purchases of its issuer."""
+
+    def doc(doc_id: str, tipo: str, issuer: str | None, receiver: str | None) -> tax_cl.TaxDocument:
+        d = tax_cl.TaxDocument(doc_id, f"{doc_id}.pdf", "p")
+        d.values = {"tipo": value("tipo", tipo)}
+        if issuer is not None:
+            d.values["emisor_rut"] = value("emisor_rut", issuer)
+        if receiver is not None:
+            d.values["receptor_rut"] = value("receptor_rut", receiver)
+        return d
+
+    docs = [
+        doc("compra-propia", "46", OWN_DOTTED, OTHER),
+        doc("compra-sin-receptor", "Factura de compra electrónica", OWN, None),
+        doc("compra-ajena", "46", OTHER, OTHER),
+        doc("factura-emitida", "33", OWN, OTHER),
+        doc("factura-recibida", "33", OTHER, OWN),
+    ]
+    kept, scope = tax_cl.purchase_book_scope(docs, OWN)
+    assert [d.document_id for d in kept] == ["compra-propia", "compra-sin-receptor", "factura-recibida"]
+    assert scope["documents_included"] == 3
+    assert scope["excluded"] == {"receptor_mismatch": 2, "receptor_missing": 0, "receptor_invalid": 0}
 
 
 def _book_ids(client: Any, acct: Account) -> tuple[list[str], Any]:

@@ -129,7 +129,8 @@ def update_organization_profile(
     new_rut = None
     if raw:
         new_rut = rut_module.normalize(raw)
-        if new_rut is None:
+        # "0-0" passes the modulo 11 check but is no RUT anyone holds.
+        if new_rut is None or new_rut.split("-")[0] == "0":
             raise HTTPException(422, "ORGANIZATION_RUT_INVALID")
     org = _organization(db, org_id)
     previous = org.rut
