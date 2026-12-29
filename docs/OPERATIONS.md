@@ -32,7 +32,12 @@ Estos objetivos aplican cuando se despliega con PostgreSQL gestionado con PITR (
 2. Las eliminaciones quedan registradas en la tabla `vector_deletions` (outbox) y se reintentan automáticamente con backoff exponencial hasta vaciar la cola.
 3. Si una colección Qdrant se reconstruye desde cero: ejecutar `python backend/scripts/reindex_vectors.py`.
 
-### C. Prueba de aceptación y perfiles de carga (10 / 50 / 100 usuarios)
+### C. Valores buscables con una lectura anterior
+1. `document_field_index` guarda los valores de cada documento como se leyeron al escribirlos. Después de un cambio en cómo se leen montos o fechas, las filas anteriores conservan la lectura vieja y los filtros de búsqueda, el panel financiero o las alertas pueden no coincidir con los documentos nuevos.
+2. Contar primero, sin escribir: `python backend/scripts/reindex_field_values.py --dry-run [--organization-id <ORG_ID>]`.
+3. Recalcular: el mismo comando sin `--dry-run` (`--batch-size`, 200 por defecto, fija cuántos documentos se confirman juntos). Es idempotente: una segunda pasada informa 0 cambiados. No toca extracciones, revisiones ni vectores, ni los documentos eliminados. No espera a la API ni al worker: un documento que en ese momento se está borrando, procesando o corrigiendo se cuenta en `skipped_busy` y queda para la pasada siguiente.
+
+### D. Prueba de aceptación y perfiles de carga (10 / 50 / 100 usuarios)
 - **Aceptación 2 organizaciones (registro, carga, revisión, asistente, citas, borrado y aislamiento):**
   `python backend/scripts/staging_smoke.py --base-url https://<staging> --acceptance`
 - **Cargas de prueba de ingesta y consultas** (perfiles de medición, no promesas de capacidad):
