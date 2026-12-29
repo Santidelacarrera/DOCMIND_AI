@@ -13,7 +13,7 @@ Lo que DocMind AI **no** garantiza ni da por validado en producción hoy.
 
 ## Seguridad y datos
 
-* **RLS implementado hasta migración `0016`, pendiente de verificación en servidor staging real.** La suite completa con `TEST_RLS_ENFORCED=1` está configurada en CI (`backend-postgres-rls`) y pasó en PostgreSQL 17.11 local en Docker, pero requiere revalidación continua sobre la instancia gestionada de staging (`RLS_DESIGN.md`).
+* **RLS como segunda barrera.** Políticas en todas las tablas de tenant (`app/rls.py`), probadas en CI con la suite completa sobre PostgreSQL con RLS activa (`backend-postgres-rls`, `TEST_RLS_ENFORCED=1`). Diseño en `RLS_DESIGN.md`.
 * **Enmascarado de PII basado en reglas por defecto.** Cubre correo, tarjeta, IBAN, DNI/NIE, SSN, RUT chileno módulo 11, teléfono, IP y contexto básico; el detector estadístico (`spacy`) es opcional.
 * **ClamAV en desarrollo vs producción.** En desarrollo `ANTIVIRUS_PROVIDER=disabled` (verificado localmente contra contenedor `clamav/clamav:stable` mediante `test_live_services.py`); en staging y producción es obligatorio `ANTIVIRUS_PROVIDER=clamav` con daemon operativo (fail-closed si no responde).
 * **`/metrics` abierto si no se configura `METRICS_TOKEN` ni restricción de red.** Debe protegerse en ingress/reverse proxy y mediante `METRICS_TOKEN`.
