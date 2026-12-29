@@ -425,7 +425,9 @@ def create_request(
     so a document without one cannot be sent for approval (409 ``EXTRACTION_NOT_FOUND``). A document
     with no category while a flow for a specific category could apply to it is 409
     ``APPROVAL_CATEGORY_REQUIRED`` for everyone: an ``any`` flow must not stand in for the flow its
-    category would select (an admin sets the category first, audited)."""
+    category would select (an admin sets the category first, audited). A document whose newest version
+    has no completed run yet (it failed to process or is still processing) is 409
+    ``APPROVAL_CONTENT_CHANGED``: the newest run holds the previous content's data."""
     enforce(request, "approvals-write", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member)
@@ -456,6 +458,10 @@ def create_request(
     run_id = approvals.latest_completed_run_id(db, org_id, document.id)
     if run_id is None:
         raise HTTPException(409, "EXTRACTION_NOT_FOUND")
+    # The newest completed run predates the document's newest version (that version failed to process or
+    # is still processing): its data are the previous content's, which the document no longer shows.
+    if approvals.run_superseded(db, org_id, document.id, run_id):
+        raise HTTPException(409, "APPROVAL_CONTENT_CHANGED")
     now = utcnow()
     item = ApprovalRequest(
         organization_id=org_id, workflow_id=workflow.id, document_id=document.id, extraction_run_id=run_id,
@@ -555,7 +561,8 @@ def decide(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Approve or reject the current step. Refused (409) if the request moved on from ``step``, or with
-    ``APPROVAL_CONTENT_CHANGED`` if the document got a new version after the request was opened."""
+    ``APPROVAL_CONTENT_CHANGED`` if the document got a new version after the request was opened or after
+    the extraction run it signs off was made."""
     enforce(request, "approvals-decide", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     member = membership(org_id, user, db, Role.member)

@@ -498,6 +498,10 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
     run_id = approvals.latest_completed_run_id(db, org_id, document.id)
     if run_id is None:
         return Outcome("request_approval", SKIPPED, "NO_EXTRACTION")
+    # The newest version has no completed run (it failed, as on document.failed): the newest run is the
+    # previous content's, which the document no longer shows, so no request is opened on it.
+    if approvals.run_superseded(db, org_id, document.id, run_id):
+        return Outcome("request_approval", SKIPPED, "EXTRACTION_OUTDATED")
     now = utcnow()
     # created_by stays empty: an automation is nobody, so separation of duties excludes no person.
     db.add(ApprovalRequest(

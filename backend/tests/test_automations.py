@@ -710,6 +710,35 @@ def test_request_approval_needs_a_completed_extraction(
         ).all()
 
 
+def test_request_approval_skips_the_previous_contents_run_after_a_failed_version(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA #262: an "any" flow and a rule on document.failed that opens a request. The document processed
+    once; its new version fails, so the newest completed run is the previous content's. The rule skips with
+    EXTRACTION_OUTDATED and no request signs data the document no longer shows."""
+    o = Org(client, register)
+    o.workflow()
+    document = o.process()
+    rule = o.made("document.failed", [{"type": "request_approval"}])
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise ProcessingError("DOCUMENT_INVALID")
+
+    monkeypatch.setattr(worker, "_compute", broken)
+    version = o.client.post(
+        f"/api/v1/documents/{document}/versions?organization_id={o.org}",
+        files={"file": ("factura-nueva.pdf", make_pdf(1), "application/pdf")}, headers=o.owner.headers,
+    )
+    assert version.status_code == 202, version.text
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    [run] = _runs_of(rule["id"])
+    assert run.status == "skipped" and run.detail == "request_approval:EXTRACTION_OUTDATED"
+    with SessionLocal() as db:
+        assert not db.scalars(
+            select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document))
+        ).all()
+
+
 def test_set_category_never_moves_a_document_out_of_its_approval_flow(client: Any, register: Any) -> None:
     o = Org(client, register)
     o.workflow()

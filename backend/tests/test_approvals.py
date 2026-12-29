@@ -1801,6 +1801,80 @@ def test_decide_refuses_a_pending_request_with_a_later_version(client: Any, regi
     assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
 
 
+@pytest.mark.parametrize("caller", ["member", "key"])
+def test_no_request_is_opened_on_the_previous_content_after_a_version_that_fails(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch, caller: str
+) -> None:
+    """QA #262: an organization with only an "any" flow (no category flow, so nothing about the category
+    changes), a version that fails to process, then a new request. The newest completed run is still the
+    previous content's, so the request would sign data the document no longer shows. Opening it is 409
+    APPROVAL_CONTENT_CHANGED for a member and for an admin, nothing is stored; once a version processes, a
+    request opens again on the new run and is approved."""
+    o = Org(client, register)
+    requester, approver = o.member("solicitante"), o.member("aprobador")
+    uploader = requester.headers if caller == "member" else _api_key(o, ["documents:read", "documents:write"])
+    flow = o.made([MEMBER_STEP])
+    doc = o.document()
+    old_run = _run_latest(doc).id
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise ProcessingError("DOCUMENT_INVALID")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_compute", broken)
+        version = _new_version(o, doc, uploader, "factura-nueva.pdf")
+        assert version.status_code == 202, version.text
+        worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+        assert _job_status(version.json()["job_id"]) == JobStatus.failed
+    assert _run_latest(doc).id == old_run
+    with SessionLocal() as db:
+        assert approvals.run_superseded(db, uuid.UUID(o.org), uuid.UUID(doc), old_run) is True
+
+    for acct in (requester, o.owner):
+        refused = o.open(doc, acct)
+        assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CONTENT_CHANGED"
+    with SessionLocal() as db:
+        assert not db.scalars(
+            select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(doc))
+        ).all()
+    assert "approval_request.create" not in _actions(o.org)
+
+    fixed = _new_version(o, doc, uploader, "factura-corregida.pdf")
+    assert fixed.status_code == 202, fixed.text
+    worker.process_document.run(fixed.json()["job_id"])  # type: ignore[attr-defined]
+    assert _job_status(fixed.json()["job_id"]) == JobStatus.completed
+    new_run = _run_latest(doc).id
+    assert new_run != old_run
+    o.confirm(doc)
+    req = o.opened(doc, requester)
+    assert req["workflow_id"] == flow["id"] and req["extraction_run_id"] == str(new_run)
+    done = o.decide(req["id"], approver, 0)
+    assert done.status_code == 200 and done.json()["status"] == "approved"
+
+
+def test_decide_refuses_a_request_whose_run_predates_a_version(client: Any, register: Any) -> None:
+    """The guard at decision time also looks at the run: a request opened after a version, on a run made
+    before it (put in place by hand, as a path that skipped the check would), is 409 APPROVAL_CONTENT_CHANGED
+    for approve and reject, records nothing and signs nothing off."""
+    o = Org(client, register)
+    requester, approver = o.member("solicitante"), o.member("aprobador")
+    o.made([MEMBER_STEP])
+    doc = o.document()
+    req = o.opened(doc, requester)
+    with SessionLocal.begin() as db:
+        item = db.get(ApprovalRequest, uuid.UUID(req["id"]))
+        run = db.get(ExtractionRun, uuid.UUID(req["extraction_run_id"]))
+        assert item is not None and run is not None
+        between = run.created_at + timedelta(seconds=1)
+        db.add(DocumentVersion(document_id=uuid.UUID(doc), version=2, storage_key="sintetico/version-2.pdf",
+                               checksum="1" * 64, created_at=between))
+        item.created_at = between + timedelta(seconds=1)
+    for decision in ("approve", "reject"):
+        refused = o.decide(req["id"], approver, 0, decision)
+        assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CONTENT_CHANGED"
+    assert _decisions(req["id"]) == [] and _run(doc).reviewed_at is None
+
+
 def test_without_a_new_version_the_flow_is_unchanged(client: Any, register: Any) -> None:
     """Regression: the same file uploaded again (unchanged), a version of another document and another
     organization's attempt leave the request pending; it is approved as before."""

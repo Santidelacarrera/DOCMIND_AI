@@ -15,8 +15,10 @@ steps of a copy of its flow:
 * a new version of the document (``POST /documents/{id}/versions``) cancels its pending request at once
   (:func:`cancel_for_new_version`, audited as ``approval_request.cancelled_by_new_version``): the approvers
   saw the previous content, and if the new file fails to process no newer run ever appears, so the old run
-  would still look current. As a second guard, a decision on a request whose document got a version after it
-  was opened is refused (:func:`content_changed_since`, ``409 APPROVAL_CONTENT_CHANGED``);
+  would still look current. A request is not opened on a run made before the document's newest version
+  (:func:`run_superseded`, ``409 APPROVAL_CONTENT_CHANGED``; an automation skips with ``EXTRACTION_OUTDATED``),
+  and a decision on a request whose document got a version after it was opened, or after its run was made, is
+  refused (:func:`content_changed_since`, ``409 APPROVAL_CONTENT_CHANGED``);
 * while a request is pending, or an active flow applies, the one-step approval
   (``/documents/{id}/review/approve``) is refused for everyone: only the flow signs off;
 * the category of a document a flow applies to (or with a pending request), or of a document with no
@@ -41,6 +43,7 @@ Nothing here reads the text of a document: the category a flow applies to is the
 import re
 import unicodedata
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import or_, select, update
@@ -517,21 +520,50 @@ def cancel_for_new_version(
     return request.id
 
 
-def content_changed_since(db: Session, request: ApprovalRequest) -> bool:
-    """Whether the request's document got a new version (``document_versions``) after the request was
-    opened. :func:`cancel_for_new_version` already cancels such a request; this is the second guard for a
-    request that is still pending anyway (e.g. a version recorded by another path)."""
+def _version_after(db: Session, document_id: uuid.UUID, moment: datetime) -> bool:
     return (
         db.scalar(
             select(DocumentVersion.id)
-            .where(
-                DocumentVersion.document_id == request.document_id,
-                DocumentVersion.created_at > request.created_at,
-            )
+            .where(DocumentVersion.document_id == document_id, DocumentVersion.created_at > moment)
             .limit(1)
         )
         is not None
     )
+
+
+def run_superseded(db: Session, org_id: uuid.UUID, document_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    """Whether the document got a new version after the extraction run was made, so the run's data come
+    from content the document no longer shows. This happens when the new version failed to process (no
+    newer completed run appears): the newest completed run is still the old content's. A request must not
+    be opened on such a run (QA #262: a flow that applies to any category, a version that fails, then a
+    new request that would sign the old content's data); a run that is gone counts as superseded."""
+    created = db.scalar(
+        select(ExtractionRun.created_at).where(
+            ExtractionRun.id == run_id, ExtractionRun.organization_id == org_id
+        )
+    )
+    if created is None:
+        return True
+    return _version_after(db, document_id, created)
+
+
+def content_changed_since(db: Session, request: ApprovalRequest) -> bool:
+    """Whether the request's document got a new version (``document_versions``) after the request was
+    opened, or after the extraction run it signs off was made (a request opened on an old run, after a
+    version that failed to process). :func:`cancel_for_new_version` already cancels a request when a version
+    is uploaded and opening refuses a superseded run (:func:`run_superseded`); this is the guard at decision
+    time for a request that is still pending anyway (e.g. a version recorded by another path)."""
+    moment = request.created_at
+    if request.extraction_run_id is not None:
+        run_created = db.scalar(
+            select(ExtractionRun.created_at).where(
+                ExtractionRun.id == request.extraction_run_id,
+                ExtractionRun.organization_id == request.organization_id,
+            )
+        )
+        if run_created is not None and run_created < moment:
+            moment = run_created
+    return _version_after(db, request.document_id, moment)
 
 
 def latest_completed_run_id(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> uuid.UUID | None:
