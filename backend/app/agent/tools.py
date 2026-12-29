@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import intelligence, timeline, vector_index
+from app import intelligence, timeline, values, vector_index
 from app.api_support import audit
 from app.ingestion.answering import retrieve
 from app.models import (
@@ -101,36 +101,13 @@ TOOL_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
-_AMOUNT_RE = re.compile(r"(?:CLP|\$|USD|UF)?\s*([-+]?\d[\d\.,]*)", re.IGNORECASE)
-
-
 def _parse_amount(raw: object) -> float | None:
-    if isinstance(raw, (int, float)):
-        return float(raw)
-    if not isinstance(raw, str):
-        return None
-    m = _AMOUNT_RE.search(raw)
-    if not m:
-        return None
-    token = m.group(1).strip()
-    if not token:
-        return None
-    # Heuristic: Chilean thousand separator "1.250.000" vs decimal "1250.50"
-    if "." in token and "," in token:
-        if token.rfind(",") > token.rfind("."):
-            token = token.replace(".", "").replace(",", ".")
-        else:
-            token = token.replace(",", "")
-    elif "." in token and re.fullmatch(r"\d{1,3}(?:\.\d{3})+", token):
-        token = token.replace(".", "")
-    elif "," in token and re.fullmatch(r"\d+(?:,\d{1,2})?", token):
-        token = token.replace(",", ".")
-    else:
-        token = token.replace(",", "")
-    try:
-        return float(token)
-    except ValueError:
-        return None
+    """The amount of a field value or detected entity, read by the shared reader (``app.values``).
+
+    Chilean first ("$ 1.250.000", "1.250,75", "(1.234)" is negative); the currency is not checked
+    here. A value with words around the number ("Total: 1.250.000") is not an amount."""
+    amount = values.read_amount(raw)
+    return None if amount is None else float(amount.number)
 
 
 def _base_doc_stmt(

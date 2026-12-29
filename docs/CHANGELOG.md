@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Un solo lector de montos y fechas
+- Nuevo `app/values.py`: un lector de montos y uno de fechas, primero a la chilena, que usan el índice de búsqueda y el panel financiero (`field_index`), los informes, la línea de tiempo, la comparación de cláusulas y las herramientas del asistente. Antes cada uno tenía el suyo y no coincidían: «12,500» era 12,5 para la búsqueda y 12.500 para informes, asistente y comparación; «0.234» era 234 en informes y comparación.
+- Montos: el punto agrupa miles y la coma es decimal; con ambos, el último es el decimal; una coma sola es decimal, salvo en montos en dólares, euros o libras con la coma agrupando miles (`USD 12,500` = 12.500; `USD 12,5` = 12,5); acepta moneda antes o después (`$`, `US$`, `CLP`, `USD`, `UF`, `pesos`...), negativos con `-` o paréntesis y el cierre chileno `.-` (`$ 15.000.-`). Un número mal agrupado (`1.2,3`), dos monedas o palabras alrededor del número no son monto. El asistente ya no toma el primer número que encuentra dentro de un texto.
+- Fechas: el valor completo debe ser una fecha (ISO con o sin hora, día primero `03-03-2025`, `3/3/2025`, `03.03.2025`, `3 de marzo de 2025`, `March 3, 2025`), años 1900-2199. La búsqueda ahora entiende meses escritos; los informes ya no leen una fecha dentro de otro texto («Vence el 03/03/2025» queda como no interpretable).
+- Las filas ya guardadas en `document_field_index` no cambian; las nuevas extracciones y correcciones usan el lector nuevo.
+
 ### Aprobación en un paso: no firma el contenido anterior (seguridad #262)
 - `POST /documents/{id}/review/approve` responde 409 `APPROVAL_CONTENT_CHANGED` y no firma nada cuando la corrida completada más nueva es anterior a la versión más nueva del documento (esa versión falló al procesar o sigue procesándose). Antes, sin ningún flujo de aprobación, firmaba los datos del contenido anterior mientras la ficha ya mostraba el archivo nuevo. Cuando una versión procesa bien, la aprobación en un paso vuelve a funcionar sobre la corrida nueva.
 - Para saber si una corrida leyó la versión más nueva, cada trabajo de proceso guarda el número de versión que procesa (`processing_jobs.document_version`: 1 al subir, el número nuevo en cada versión, el actual al reprocesar) y se compara con la versión más nueva del documento. No depende de ningún reloj (ni del worker ni de una réplica de la API contra otra). Un trabajo sin número cae a comparar marcas de tiempo del reloj de la API; la subida y cada versión nueva guardan la misma marca en la versión y en su trabajo.
