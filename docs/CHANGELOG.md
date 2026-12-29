@@ -2,6 +2,9 @@
 
 ## [Sin publicar]
 
+### Chat multidocumento: un solo caché de embeddings por consulta (seguridad, nota 145)
+- Los modos `compare`, `contradictions` y `obligations` creaban un segundo caché de embeddings, vacío, encima del que ya había abierto la consulta, y lo calculado antes se perdía. Ahora reutilizan el caché de la consulta (`IngestionPipeline.ensure_embedding_cache`) y solo crean uno cuando no hay; cada consulta sigue empezando con un caché propio y vacío, que no se comparte entre consultas ni entre organizaciones.
+
 ### Recalcular los valores buscables con el lector actual
 - Nuevo `backend/scripts/reindex_field_values.py [--organization-id <uuid>] [--batch-size 200] [--dry-run]`: reescribe las filas de `document_field_index` que guardan una lectura anterior de montos o fechas (de antes del lector único o de #237), para que los filtros de búsqueda, el panel financiero y las alertas coincidan con los documentos nuevos. Sin migración y sin llamar al LLM.
 - Toma la última extracción completada de cada documento vivo (con las correcciones de las personas) y reescribe sus filas por el mismo camino que una extracción nueva (`field_index.refresh_document`), solo cuando difieren: correrlo dos veces no cambia nada la segunda. Salta los documentos eliminados, los que no tienen extracción completada y los que en ese momento se están borrando, procesando o corrigiendo (sin esperarlos; quedan para la pasada siguiente); `--dry-run` solo cuenta los documentos que cambiarían. Confirma por lotes e imprime una línea JSON con documentos vistos, cambiados, sin cambios y saltados.

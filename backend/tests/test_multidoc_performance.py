@@ -152,6 +152,41 @@ def test_request_embedding_cache_returns_the_inner_vectors_once_per_text() -> No
     assert RequestEmbeddingCache(cache).inner is inner  # wrapping twice keeps one cache level
 
 
+def _run_in_request(corpus: Corpus, request: IngestionPipeline, mode: str, question: str) -> multidoc.ModeResult:
+    payload = multidoc_router.MultiDocInput(
+        question=question, mode=mode, document_ids=[uuid.UUID(d.id) for d in corpus.docs],
+    )
+    return multidoc_router._run_mode(payload, corpus.docs, request, {**corpus.common, "question": question})
+
+
+@pytest.mark.parametrize("mode", list(QUESTIONS))
+def test_run_mode_reuses_the_cache_the_request_already_has(corpus: Corpus, mode: str) -> None:
+    """Security note 145: ``_run_mode`` wrapped the request's pipeline again and started from an empty cache, so
+    what the request had already embedded was embedded a second time."""
+    question = QUESTIONS[mode]
+    request = corpus.pipeline.with_embedding_cache()  # what ask_multidoc does once per request
+    corpus.embedder.texts.clear()
+    request.query_vector(tenant_id=corpus.tenant, question=question)  # the request already embedded it
+    assert corpus.question_embeddings(question) == 1
+    result = _run_in_request(corpus, request, mode, question)
+    assert result.abstained is False
+    assert corpus.question_embeddings(question) == 1  # it was 2: the mode's own, empty cache missed it
+    assert request.ensure_embedding_cache() is request
+
+
+def test_two_requests_never_share_a_cache(corpus: Corpus) -> None:
+    first, second = corpus.pipeline.with_embedding_cache(), corpus.pipeline.with_embedding_cache()
+    assert first.embedder is not second.embedder
+    corpus.embedder.texts.clear()
+    _run_in_request(corpus, first, "obligations", OBLIGATIONS_Q)
+    _run_in_request(corpus, second, "obligations", OBLIGATIONS_Q)
+    assert corpus.question_embeddings(OBLIGATIONS_Q) == 2  # once per request, nothing carried over
+    # A pipeline without a request cache gets a new, empty one each time; the shared one never holds a cache.
+    fresh = [corpus.pipeline.ensure_embedding_cache() for _ in range(2)]
+    assert fresh[0].embedder is not fresh[1].embedder
+    assert not isinstance(corpus.pipeline.embedder, RequestEmbeddingCache)
+
+
 # ------------------------------------------------------------------------------------------- verification
 def test_obligations_verify_only_the_items_a_column_shows(corpus: Corpus, verify_calls: list[str]) -> None:
     result = corpus.run("obligations", OBLIGATIONS_Q)

@@ -257,7 +257,7 @@ def _run_mode(
     from app.rag import generation
 
     cfg = settings()
-    pipeline = pipeline.with_embedding_cache()  # idempotent: one cache level for the whole request
+    pipeline = pipeline.ensure_embedding_cache()  # the request's cache when it has one, never a second, empty one
     if payload.mode == "compare":
         return multidoc.compare(documents, lambda d: _answer(pipeline, document_ids=[d.id], **common))
     keys = ("tenant_id", "question", "top_k", "is_live", "project_id", "project_ids")
