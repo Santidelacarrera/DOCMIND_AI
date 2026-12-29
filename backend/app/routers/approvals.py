@@ -453,6 +453,9 @@ def create_request(
         if not candidates:
             raise HTTPException(409, "NO_APPROVAL_WORKFLOW")
         workflow = candidates[0]
+    # A pending request whose run is no longer the newest (the document was reprocessed) can never be
+    # approved: it is cancelled (audited as approval_request.cancelled_as_stale) and this one replaces it.
+    approvals.cancel_if_stale(db, org_id, document.id, actor_id=user.id)
     if approvals.pending_request_id(db, org_id, document.id) is not None:
         raise HTTPException(409, "APPROVAL_ALREADY_PENDING")
     run_id = approvals.latest_completed_run_id(db, org_id, document.id)

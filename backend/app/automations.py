@@ -46,6 +46,7 @@ from app.core import settings
 from app.models import (
     ApprovalRequest,
     ApprovalWorkflow,
+    AuditLog,
     AutomationRule,
     AutomationRun,
     Document,
@@ -479,11 +480,18 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
             return Outcome("request_approval", FAILED, "APPROVAL_WORKFLOW_NOT_FOUND")
         if not approvals.applies(workflow, document):
             return Outcome("request_approval", FAILED, "APPROVAL_WORKFLOW_NOT_APPLICABLE")
+        candidates = approvals.matching_workflows(db, org_id, document)
+        override = not candidates or candidates[0].id != workflow.id
     else:
         candidates = approvals.matching_workflows(db, org_id, document)
         if not candidates:
             return Outcome("request_approval", FAILED, "NO_APPROVAL_WORKFLOW")
         workflow = candidates[0]
+        override = False
+    rule_id = ctx.rule.id if ctx.rule is not None else None
+    # A request left behind by a reprocess (its run is no longer the newest) can never be approved: it is
+    # cancelled (audited) so that this rule opens one on the current extraction instead of ALREADY_PENDING.
+    approvals.cancel_if_stale(db, org_id, document.id, actor_id=None, automation_rule_id=rule_id)
     pending = db.scalar(
         select(ApprovalRequest.id).where(
             ApprovalRequest.organization_id == org_id,
@@ -504,13 +512,27 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
         return Outcome("request_approval", SKIPPED, "EXTRACTION_OUTDATED")
     now = utcnow()
     # created_by stays empty: an automation is nobody, so separation of duties excludes no person.
-    db.add(ApprovalRequest(
+    item = ApprovalRequest(
         organization_id=org_id, workflow_id=workflow.id, document_id=document.id,
         extraction_run_id=run_id, status=approvals.PENDING, current_step=0,
         steps=list(workflow.steps), separation_of_duties=workflow.separation_of_duties, created_by=None,
         created_at=now, updated_at=now,
-    ))
+    )
+    db.add(item)
     db.flush()
+    if override:
+        # The rule names a flow other than the one that applies to the document (an admin wrote the rule):
+        # audited as for an admin's override when opening by hand (seguridad y QA #257).
+        db.add(AuditLog(
+            organization_id=org_id, actor_id=None, action="approval_request.workflow_override",
+            target_type="approval_request", target_id=str(item.id),
+            metadata_={
+                "document_id": str(document.id),
+                "workflow_id": str(workflow.id),
+                "expected_workflow_id": str(candidates[0].id) if candidates else None,
+                "automation_rule_id": str(rule_id) if rule_id else None,
+            },
+        ))
     return Outcome("request_approval", OK, "APPROVAL_REQUESTED")
 
 
