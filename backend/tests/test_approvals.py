@@ -624,12 +624,12 @@ def test_a_worker_clock_behind_the_api_does_not_block_approvals(client: Any, reg
     assert done.status_code == 200 and done.json()["status"] == "approved"
 
 
-def test_alembic_0025_aligns_jobs_queued_just_before_their_version(
+def test_alembic_0025_numbers_the_version_each_job_processes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """QA #264: rows written before #264 gave the version and its job separate timestamps; a job a few
-    microseconds older than its version made the newest run look superseded. 0025 gives such a job its
-    version's timestamp; a job of an earlier upload (more than a second before) keeps its own."""
+    """0025 adds processing_jobs.document_version and fills it for jobs already there: the newest version of
+    the document created no later than a second after the job (a job a few microseconds older than the version
+    of its own upload still gets that version); a job with no version keeps it null; the downgrade drops it."""
     from app.core import settings
 
     db_url = f"sqlite:///{(tmp_path / 'mig0025.db').as_posix()}"
@@ -640,32 +640,71 @@ def test_alembic_0025_aligns_jobs_queued_just_before_their_version(
         Base.metadata.create_all(eng)
         cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         cfg.set_main_option("sqlalchemy.url", db_url)
-        command.stamp(cfg, "0024_automation_rules")
+        command.stamp(cfg, "0025_processing_job_document_version")
+        command.downgrade(cfg, "0024_automation_rules")
+        assert "document_version" not in {c["name"] for c in inspect(create_engine(db_url)).get_columns(
+            "processing_jobs")}
         base = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
-        org, doc = uuid.uuid4(), uuid.uuid4()
-        same, earlier = uuid.uuid4(), uuid.uuid4()
+        org, doc, lone = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        first, reprocess, second, orphan = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
         with eng.begin() as conn:
-            conn.execute(sa.text(
-                "INSERT INTO document_versions (id, document_id, version, storage_key, checksum, created_at) "
-                "VALUES (:id, :doc, 2, 'sintetico/v2.pdf', :sum, :at)"
-            ), {"id": uuid.uuid4().hex, "doc": doc.hex, "sum": "2" * 64, "at": base})
-            for attempt, (job_id, at) in enumerate(
-                ((earlier, base - timedelta(minutes=5)), (same, base - timedelta(microseconds=5))), start=1
-            ):
+            for number, at in ((1, base), (2, base + timedelta(hours=1))):
+                conn.execute(sa.text(
+                    "INSERT INTO document_versions (id, document_id, version, storage_key, checksum, created_at) "
+                    "VALUES (:id, :doc, :n, 'sintetico/v.pdf', :sum, :at)"
+                ), {"id": uuid.uuid4().hex, "doc": doc.hex, "n": number, "sum": str(number) * 64, "at": at})
+            jobs = (
+                (first, doc, 1, base - timedelta(microseconds=5)),
+                (reprocess, doc, 2, base + timedelta(minutes=30)),
+                (second, doc, 3, base + timedelta(hours=1, microseconds=7)),
+                (orphan, lone, 1, base),
+            )
+            for job_id, document, attempt, at in jobs:
                 conn.execute(sa.text(
                     "INSERT INTO processing_jobs (id, organization_id, document_id, status, attempt, retry_count, "
                     "created_at) VALUES (:id, :org, :doc, 'completed', :attempt, 0, :at)"
-                ), {"id": job_id.hex, "org": org.hex, "doc": doc.hex, "attempt": attempt, "at": at})
+                ), {"id": job_id.hex, "org": org.hex, "doc": document.hex, "attempt": attempt, "at": at})
         command.upgrade(cfg, "head")
         with eng.connect() as conn:
-            stamps = dict(conn.execute(sa.text("SELECT id, created_at FROM processing_jobs")).all())
-        assert str(stamps[same.hex]).startswith("2026-12-01 12:00:00")
-        assert str(stamps[earlier.hex]).startswith("2026-12-01 11:55:00")
+            numbers = dict(conn.execute(sa.text("SELECT id, document_version FROM processing_jobs")).all())
+        assert numbers == {first.hex: 1, reprocess.hex: 1, second.hex: 2, orphan.hex: None}
         command.downgrade(cfg, "0024_automation_rules")
         command.upgrade(cfg, "head")
     finally:
         monkeypatch.undo()
         settings.cache_clear()
+
+
+def test_api_replica_clocks_do_not_decide_whether_a_run_is_current(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seguridad #264: compare version numbers, not clocks. The old run's job is dated hours ahead (an API
+    replica with a fast clock) and the new version, which fails to process, is dated before it: the run
+    still read version 1 while the document is on version 2, so the one-step approval is 409 and nothing is
+    signed. Each job records the version it processes."""
+    o = Org(client, register)
+    member = o.member("revisora")
+    doc = o.document()
+    run = _run_latest(doc)
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise ProcessingError("DOCUMENT_INVALID")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_compute", broken)
+        version = _new_version(o, doc, o.owner.headers, "factura-nueva.pdf")
+        assert version.status_code == 202, version.text
+        worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    with SessionLocal.begin() as db:
+        old_job = db.get(ProcessingJob, run.job_id)
+        new_job = db.get(ProcessingJob, uuid.UUID(version.json()["job_id"]))
+        assert old_job is not None and new_job is not None
+        assert (old_job.document_version, new_job.document_version) == (1, 2)
+        old_job.created_at = old_job.created_at + timedelta(hours=6)
+    assert _run_latest(doc).id == run.id
+    refused = _review_approve(o, doc, member.headers)
+    assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CONTENT_CHANGED"
+    assert _run_latest(doc).reviewed_at is None
 
 
 def test_review_approve_waits_while_a_new_version_is_processing(client: Any, register: Any) -> None:

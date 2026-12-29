@@ -246,6 +246,7 @@ def upload_document(
             organization_id=org_id,
             document_id=document.id,
             status=JobStatus.queued,
+            document_version=1,
             created_at=queued_at,
             requested_schema_version_id=requested_schema_version.id
             if requested_schema_version
@@ -698,11 +699,15 @@ def process_existing_document(
             ProcessingJob.document_id == item.id, ProcessingJob.organization_id == org_id
         )
     )
+    current_version = db.scalar(
+        select(func.max(DocumentVersion.version)).where(DocumentVersion.document_id == item.id)
+    )
     job = ProcessingJob(
         organization_id=org_id,
         document_id=item.id,
         status=JobStatus.queued,
         attempt=int(prior_attempt or 0) + 1,
+        document_version=int(current_version) if current_version is not None else None,
         requested_schema_version_id=requested_schema_version.id
         if requested_schema_version
         else None,
@@ -784,7 +789,8 @@ def upload_document_version(
         db.add(DocumentVersion(document_id=item.id, version=version_number, storage_key=key, checksum=checksum,
                                created_at=queued_at))
         job = ProcessingJob(organization_id=org_id, document_id=item.id, status=JobStatus.queued,
-                            attempt=int(prior_attempt or 0) + 1, created_at=queued_at)
+                            attempt=int(prior_attempt or 0) + 1, document_version=version_number,
+                            created_at=queued_at)
         db.add(job)
         db.add(UsageRecord(organization_id=org_id, metric="pages_reserved", quantity=page_count, document_id=item.id))
         # M13: a category a person chose (a member, or an admin under an audited override) was chosen for

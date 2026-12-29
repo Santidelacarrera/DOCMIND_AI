@@ -226,8 +226,7 @@ Etapa A: búsqueda por valores extraídos (#223), historial de correcciones (#22
 
 ### Migraciones del programa
 
-Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su política RLS de tenant. La 0025 solo
-ajusta datos (ninguna tabla ni columna nueva).
+Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su política RLS de tenant.
 
 | Migración | Qué agrega | PR |
 |---|---|---|
@@ -238,7 +237,7 @@ ajusta datos (ninguna tabla ni columna nueva).
 | `0022_alert_rules` | Tablas `alert_rules` y `alert_notifications` | #247 |
 | `0023_approval_workflows` | Tablas `approval_workflows`, `approval_requests` y `approval_decisions` | #255 |
 | `0024_automation_rules` | Tablas `automation_rules` y `automation_runs` | #257 |
-| `0025_version_job_timestamps` | Solo datos: el trabajo de proceso creado en la misma subida que una versión toma la marca de tiempo de esa versión | #264 |
+| `0025_processing_job_document_version` | Columna nula `processing_jobs.document_version` (número de versión que procesa cada trabajo), con relleno | #264 |
 
 ### Funciones agregadas más allá del prompt
 
