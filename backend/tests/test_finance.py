@@ -561,3 +561,77 @@ def test_credit_note_signals() -> None:
     assert not finance_stats.is_credit_note([row("tipo", "nota de credito")], None)  # generic field not read
     assert finance_stats.is_credit_note([row("document_type", "otro")], "Credit-Note")
     assert not finance_stats.is_credit_note([], "invoice")
+
+
+# ------------------------------------------------------------------------- nota 144 de QA (mejora 144)
+
+
+@pytest.mark.parametrize(
+    ("name", "amount"),
+    [
+        ("total_items", False), ("cantidad_items", False), ("num_items", False), ("totalitems", False),
+        ("total_lineas", False), ("qty_total", False), ("monto_cantidad", False), ("item_count", False),
+        ("monto_total", True), ("total_amount", True), ("discount_amount", True), ("total_neto", True),
+        ("item_total", True),
+    ],
+)
+def test_count_fields_are_not_amounts(name: str, amount: bool) -> None:
+    assert finance_stats.is_amount_field(name) is amount
+
+
+def test_item_count_never_becomes_the_document_amount(client: Any, register: Any) -> None:
+    acct = register()
+    project = acct.project()
+    # Before: "total_items" outranked the net amount and the document counted 3 pesos.
+    _doc(acct, project, {"monto_neto": 840, "total_items": 3, "rut_emisor": RUT_A}, "neto-items.pdf")
+    _doc(acct, project, {"total_amount": 1000, "cantidad_items": 7, "num_items": 7}, "total-items.pdf")
+    _doc(acct, project, {"cantidad_items": 5, "fecha": "2026-01-01"}, "solo-cantidad.pdf")
+    data = _summary(client, acct)
+    assert data["kpis"]["count"] == 2 and data["kpis"]["total"] == 1840.0
+    assert data["excluded"]["ambiguous"] == 0 and data["excluded"]["not_clp"] == 0
+    response = _get(client, acct, "summary", "field=total_items")
+    assert response.status_code == 422 and response.json()["detail"] == "FIELD_NOT_AMOUNT"
+
+
+def test_a_document_alone_over_the_row_cap_does_not_push_out_older_ones(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acct = register()
+    project = acct.project()
+    _doc(acct, project, {"total_amount": 5}, "viejo.pdf", created_at=datetime(2026, 1, 1, tzinfo=UTC))
+    _doc(acct, project, {"total_amount": 1000, "monto_neto": 840, "iva": 160}, "grande.pdf",
+         created_at=datetime(2026, 2, 1, tzinfo=UTC))
+    _doc(acct, project, {"total_amount": 7}, "nuevo.pdf", created_at=datetime(2026, 3, 1, tzinfo=UTC))
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 2)
+    data = _summary(client, acct)
+    # The three-row document alone is over the cap: left out and counted, the other two still fit.
+    assert data["truncated"] is True and data["excluded"]["row_limit"] == 1
+    assert data["kpis"]["count"] == 2 and data["kpis"]["total"] == 12.0
+    # A document that only crosses the cap with the newer ones still stops the reading there.
+    _doc(acct, project, {"total_amount": 9}, "ultimo.pdf", created_at=datetime(2026, 4, 1, tzinfo=UTC))
+    data = _summary(client, acct)
+    assert data["kpis"]["count"] == 2 and data["kpis"]["total"] == 16.0 and data["excluded"]["row_limit"] == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "foreign"),
+    [
+        ("total_usd", True), ("monto_uf", True), ("totalusd", True), ("montouf", True), ("valorclf", True),
+        ("montoeuros", True), ("total_montousd", True), ("monto_refuerzo", False), ("refuerzo", False),
+        ("total_bonus", False), ("montoopen", False), ("monto_total", False), ("uf", True), ("usdtotal", False),
+    ],
+)
+def test_currency_written_together_with_the_name(name: str, foreign: bool) -> None:
+    assert finance_stats._foreign_name(name) is foreign
+
+
+def test_glued_currency_names_are_foreign_currency(client: Any, register: Any) -> None:
+    acct = register()
+    project = acct.project()
+    _doc(acct, project, {"total_amount": 1000, "rut_emisor": RUT_A}, "clp.pdf")
+    _doc(acct, project, {"totalusd": 5000, "rut_emisor": RUT_A}, "usd.pdf")
+    _doc(acct, project, {"montouf": 30, "rut_emisor": RUT_A}, "uf.pdf")
+    _doc(acct, project, {"monto_refuerzo": 700, "rut_emisor": RUT_A}, "refuerzo.pdf")
+    data = _summary(client, acct)
+    assert data["excluded"]["foreign_currency"] == 2
+    assert data["kpis"]["count"] == 2 and data["kpis"]["total"] == 1700.0

@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -53,6 +53,8 @@ from app.models import (
     DocumentFieldIndex,
     ExtractionField,
     ExtractionRun,
+    JobStatus,
+    ProcessingJob,
     RunStatus,
     Webhook,
     utcnow,
@@ -489,18 +491,6 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
         workflow = candidates[0]
         override = False
     rule_id = ctx.rule.id if ctx.rule is not None else None
-    # A request left behind by a reprocess (its run is no longer the newest) can never be approved: it is
-    # cancelled (audited) so that this rule opens one on the current extraction instead of ALREADY_PENDING.
-    approvals.cancel_if_stale(db, org_id, document.id, actor_id=None, automation_rule_id=rule_id)
-    pending = db.scalar(
-        select(ApprovalRequest.id).where(
-            ApprovalRequest.organization_id == org_id,
-            ApprovalRequest.document_id == document.id,
-            ApprovalRequest.status == approvals.PENDING,
-        )
-    )
-    if pending is not None:
-        return Outcome("request_approval", OK, "ALREADY_PENDING")
     # A request signs off one completed extraction run: without one (a failed document, say) it could
     # never be approved, so none is opened.
     run_id = approvals.latest_completed_run_id(db, org_id, document.id)
@@ -510,6 +500,13 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
     # previous content's, which the document no longer shows, so no request is opened on it.
     if approvals.run_superseded(db, org_id, document.id, run_id):
         return Outcome("request_approval", SKIPPED, "EXTRACTION_OUTDATED")
+    # Only now, when a new request will be opened, is a request left behind by a reprocess (its run is no
+    # longer the newest, so it can never be approved) cancelled (audited), in this same savepoint, so that
+    # this rule opens one on the current extraction instead of ALREADY_PENDING. Cancelling it before the
+    # checks above left the document with no request at all when the rule then skipped (seguridad, nota 146).
+    approvals.cancel_if_stale(db, org_id, document.id, actor_id=None, automation_rule_id=rule_id)
+    if approvals.pending_request_id(db, org_id, document.id) is not None:
+        return Outcome("request_approval", OK, "ALREADY_PENDING")
     now = utcnow()
     # created_by stays empty: an automation is nobody, so separation of duties excludes no person.
     item = ApprovalRequest(
@@ -724,3 +721,46 @@ def emit(
     except Exception:  # pragma: no cover - fire() already catches; this guards the Event construction
         logger.exception("automation hook failed")
         return 0
+
+
+# ------------------------------------------------------------------------------------------ retention
+
+# A job that can still run (queued, processing...) may still emit document.processed / document.failed.
+_FINISHED_JOB_STATUSES = (JobStatus.completed, JobStatus.failed, JobStatus.cancelled)
+PURGE_BATCH = 5000
+
+
+def purge_runs(db: Session, organization_id: uuid.UUID, cutoff: dt.datetime, *, batch: int = PURGE_BATCH) -> int:
+    """Delete one organization's automation runs created before ``cutoff`` (QA, nota 147). Returns how many.
+
+    A run is the history of a rule meeting an event, and also the dedupe record that keeps a redelivered
+    occurrence from running the rule twice (:func:`dedupe_key`). Every occurrence is emitted once, right
+    after the change that raises it commits (a job reaching completed or failed, a correction, a decision,
+    a category change); only a processing job can raise its event again, while it has not finished (a
+    retry or the recovery of a stuck job). So the runs of a document that still has an unfinished job are
+    kept whatever their age: the dedupe may still need them. Deleted in batches, this organization only."""
+    unfinished = select(ProcessingJob.document_id).where(
+        ProcessingJob.organization_id == organization_id,
+        ProcessingJob.status.not_in(_FINISHED_JOB_STATUSES),
+    )
+    removed = 0
+    while True:
+        ids = list(db.scalars(
+            select(AutomationRun.id)
+            .where(
+                AutomationRun.organization_id == organization_id,
+                AutomationRun.created_at < cutoff,
+                (AutomationRun.document_id.is_(None)) | (AutomationRun.document_id.not_in(unfinished)),
+            )
+            .limit(batch)
+        ).all())
+        if not ids:
+            return removed
+        db.execute(
+            delete(AutomationRun)
+            .where(AutomationRun.organization_id == organization_id, AutomationRun.id.in_(ids))
+            .execution_options(synchronize_session=False)
+        )
+        removed += len(ids)
+        if len(ids) < batch:
+            return removed

@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from app import values
+
 EXACT = "exact"
 NORMALIZED = "normalized"
 NOT_FOUND = "not_found"
@@ -37,48 +39,6 @@ NOT_APPLICABLE = "not_applicable"
 
 SNIPPET_RADIUS = 60
 
-_MONTHS = {
-    "jan": 1,
-    "january": 1,
-    "ene": 1,
-    "enero": 1,
-    "feb": 2,
-    "february": 2,
-    "febrero": 2,
-    "mar": 3,
-    "march": 3,
-    "marzo": 3,
-    "apr": 4,
-    "april": 4,
-    "abr": 4,
-    "abril": 4,
-    "may": 5,
-    "mayo": 5,
-    "jun": 6,
-    "june": 6,
-    "junio": 6,
-    "jul": 7,
-    "july": 7,
-    "julio": 7,
-    "aug": 8,
-    "august": 8,
-    "ago": 8,
-    "agosto": 8,
-    "sep": 9,
-    "sept": 9,
-    "september": 9,
-    "septiembre": 9,
-    "oct": 10,
-    "october": 10,
-    "octubre": 10,
-    "nov": 11,
-    "november": 11,
-    "noviembre": 11,
-    "dec": 12,
-    "december": 12,
-    "dic": 12,
-    "diciembre": 12,
-}
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _NUMERIC_DATE = re.compile(r"(?<!\d)(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})(?!\d)")
 _TEXT_DATE = re.compile(
@@ -122,7 +82,12 @@ def _snippet(page_text: str, start: int, end: int) -> str:
 
 def _parse_number(token: str) -> float | None:
     """Locale-agnostic: the last separator is the decimal point unless exactly three digits
-    follow it (then it groups thousands)."""
+    follow it (then it groups thousands).
+
+    Deliberately not :func:`app.values.read_number`: this reads page text to find *evidence* for a value,
+    and a page may be written the English way ("Total due: 15,000" supports 15000), while the shared reader
+    reads a lone comma as the Chilean decimal mark (15,0). Dates, by contrast, use the shared reader's month
+    names and calendar check."""
     token = token.strip().replace(" ", "").replace(" ", "").replace("'", "")
     if not token:
         return None
@@ -165,10 +130,7 @@ def _iso_date(value: Any) -> date | None:
     match = _ISO.match(value.strip()) if isinstance(value, str) else None
     if not match:
         return None
-    try:
-        return date(int(match[1]), int(match[2]), int(match[3]))
-    except ValueError:
-        return None
+    return values.build_date(int(match[1]), int(match[2]), int(match[3]))
 
 
 def _word_pattern(needle: str) -> re.Pattern[str] | None:
@@ -297,12 +259,13 @@ def _find_date(target: date, pages: list[str]) -> Evidence | None:
     for number, page in enumerate(pages, start=1):
         for match in _NUMERIC_DATE.finditer(page):
             a, b, year = int(match[1]), int(match[2]), int(match[3])
-            readings = set()
-            for day, month in ((a, b), (b, a)):  # day-first and month-first
-                try:
-                    readings.add(date(year, month, day))
-                except ValueError:
-                    continue
+            # Day first (Chile) and month first: the page may use either, so both readings are evidence and a
+            # page date with two readings is flagged ``ambiguous_date``.
+            readings = {
+                reading
+                for day, month in ((a, b), (b, a))
+                if (reading := values.build_date(year, month, day)) is not None
+            }
             if target in readings:
                 return Evidence(
                     NORMALIZED,
@@ -314,14 +277,11 @@ def _find_date(target: date, pages: list[str]) -> Evidence | None:
         for pattern, order in ((_TEXT_DATE, (1, 2, 3)), (_MONTH_FIRST, (2, 1, 3))):
             for match in pattern.finditer(page):
                 day_text, name, year_text = (match[i] for i in order)
-                month_number = _MONTHS.get(name.casefold())
-                try:
-                    if month_number and date(int(year_text), month_number, int(day_text)) == target:
-                        return Evidence(
-                            NORMALIZED, number, _snippet(page, match.start(), match.end()), matched=match.group()
-                        )
-                except ValueError:
-                    continue
+                month_number = values.month_number(name)
+                if month_number and values.build_date(int(year_text), month_number, int(day_text)) == target:
+                    return Evidence(
+                        NORMALIZED, number, _snippet(page, match.start(), match.end()), matched=match.group()
+                    )
     return None
 
 

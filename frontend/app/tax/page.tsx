@@ -53,6 +53,9 @@ type Supplier = {
   exento: number;
   total: number;
   missing: Record<string, number>;
+  /** Documentos en otra moneda: no suman a los montos en pesos; totales por moneda, sin convertir. */
+  documents_foreign_currency?: number;
+  foreign_currency?: Record<string, { documents: number; total: number }>;
   date_from: string | null;
   date_to: string | null;
 };
@@ -62,6 +65,7 @@ type SuppliersResult = {
   truncated: boolean;
   suppliers: Supplier[];
   documents_without_valid_issuer_rut: number;
+  documents_foreign_currency?: number;
 };
 
 type Tab = "findings" | "suppliers" | "export";
@@ -412,6 +416,8 @@ function SuppliersView({ data }: { data: SuppliersResult }) {
         Las notas de crédito restan. Los montos que faltan en un documento se cuentan aparte, no se suponen.
         {data.documents_without_valid_issuer_rut > 0 &&
           ` ${data.documents_without_valid_issuer_rut} documento(s) sin RUT de emisor válido no se agrupan.`}
+        {(data.documents_foreign_currency ?? 0) > 0 &&
+          ` ${data.documents_foreign_currency} documento(s) en otra moneda no suman a los montos en pesos; se muestran aparte, sin convertir.`}
       </p>
       <div className="table-wrap">
         <table>
@@ -433,6 +439,9 @@ function SuppliersView({ data }: { data: SuppliersResult }) {
                 .filter(([, n]) => n > 0)
                 .map(([role, n]) => `${role}: ${n}`)
                 .join(", ");
+              const foreign = Object.entries(s.foreign_currency ?? {})
+                .map(([currency, f]) => `${f.documents} en ${currency} (total ${f.total.toLocaleString("es-CL")} ${currency})`)
+                .join("; ");
               return (
                 <tr key={s.emisor_rut}>
                   <td className="tabular">{s.emisor_rut}</td>
@@ -440,6 +449,9 @@ function SuppliersView({ data }: { data: SuppliersResult }) {
                   <td className="tabular">
                     {s.documents}
                     {s.credit_notes > 0 && ` (${s.credit_notes} NC)`}
+                    {foreign && (
+                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>Otra moneda: {foreign}</div>
+                    )}
                   </td>
                   <td className="tabular">{formatCLP(s.neto)}</td>
                   <td className="tabular">{formatCLP(s.iva)}</td>

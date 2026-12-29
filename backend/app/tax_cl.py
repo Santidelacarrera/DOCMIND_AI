@@ -37,7 +37,17 @@ Fields are matched by name (lower case), first match wins, in the order of :data
 uses the same rule as the folio search filter (``field_index.name_matches`` with ``FOLIO_CONTAINS`` /
 ``FOLIO_EXACT``). These are the names of the ``dte_cl`` template plus the SII XML tags and their usual
 spellings. A document takes part only if at least one Chilean tax field (type, RUT, neto, IVA or exento)
-was extracted, so contracts or generic invoices never show up as "no evaluable" noise.
+was extracted, so contracts or generic invoices never show up as "no evaluable" noise. The generic type
+fields ``tipo`` and ``tipo_documento`` also hold contract or policy kinds ("arriendo", "contrato"), so they
+count only when their value is an SII document type (:func:`is_dte_type`: a known code such as "33" or
+"61", or an SII name such as "Factura electrónica" or "Nota de crédito"); otherwise they are ignored.
+
+Currency
+--------
+Amounts are added only within one currency, never converted. A document is in pesos unless its currency
+field (``moneda``, ``tpomoneda``, ``currency``...) names another currency or one of its amounts is written
+with one ("USD 1.200", read with ``app.values.read_amount``). The supplier summary keeps the totals in
+pesos and lists the documents in another currency apart, with their own totals per currency and a count.
 
 Every query filters by organization, by the projects the caller may read and by ``deleted_at IS NULL``;
 the caller passes those projects (``project_access.accessible_project_ids``).
@@ -56,10 +66,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session
 
-from app import field_index
+from app import field_index, values
 from app import rut as rut_module
 from app.api_support import neutralize_formula
 from app.ingestion.dte_xml import _SII_DOC_TYPES
@@ -90,7 +100,23 @@ ROLE_NAMES: dict[str, tuple[str, ...]] = {
         "impuestos_adicionales", "impuesto_adicional", "otros_impuestos", "imptoreten", "monto_impuesto_adicional",
     ),
     "total": ("monto_total", "mnttotal", "mnt_total", "total_amount", "total"),
+    "moneda": (
+        "moneda", "tpomoneda", "tipo_moneda", "currency", "currency_code", "codigo_moneda", "divisa",
+    ),
 }
+# Type fields whose name does not say "DTE": they count only with an SII document type as value.
+GENERIC_TYPE_NAMES = ("tipo", "tipo_documento")
+# Currency fields (also read by ``app.finance_stats``).
+CURRENCY_FIELDS = ROLE_NAMES["moneda"]
+# A currency value is pesos when every word in it is one of these ("CLP", "$", "PESO CL", "clp $").
+CLP_TOKENS = frozenset({"clp", "$", "peso", "pesos", "chileno", "chilenos", "chilena", "cl", "chile", "de"})
+_CURRENCY_TOKEN = re.compile(r"[a-z]+|\$")
+_CURRENCY_WORDS = {
+    "usd": "USD", "us": "USD", "usa": "USD", "dolar": "USD", "dolares": "USD", "dollar": "USD", "dollars": "USD",
+    "eur": "EUR", "euro": "EUR", "euros": "EUR", "uf": "UF", "clf": "UF", "utm": "UTM", "gbp": "GBP",
+    "libra": "GBP", "libras": "GBP",
+}
+MAX_CURRENCY_LABEL = 20
 LINE_LIST_NAMES = ("detalle", "detalles", "items", "lineas", "line_items")
 # A document is a Chilean tax document for this module when one of these fields holds a value.
 CANDIDATE_ROLES = ("tipo", "emisor_rut", "receptor_rut", "neto", "iva", "exento")
@@ -108,6 +134,7 @@ ROLE_LABELS = {
     "exento": "monto exento",
     "otros_impuestos": "impuestos adicionales",
     "total": "monto total",
+    "moneda": "moneda",
 }
 
 _RUT_SHAPE = re.compile(r"^(\d{1,2}\.?\d{3}\.?\d{3})-?([\dkK])$")
@@ -124,6 +151,28 @@ _TYPE_LABELS.update({
     "boleta": "39", "boleta exenta": "41", "nota de credito": "61", "nota de debito": "56",
     "factura de compra": "46", "guia de despacho": "52",
 })
+DTE_TYPE_CODES = frozenset(_SII_DOC_TYPES) | frozenset(_TYPE_LABELS.values())
+
+
+def is_clp_text(text: str) -> bool:
+    """Whether a currency field's (folded) value names Chilean pesos: "CLP", "$", "PESO CL", "clp $"."""
+    tokens = _CURRENCY_TOKEN.findall(text)
+    return bool(tokens) and set(tokens) <= CLP_TOKENS
+
+
+def currency_label(text: str) -> str:
+    """The currency a currency field names: "CLP" for pesos, a code (USD, EUR, UF...) when one is
+    recognized, else the value itself in upper case (short), so documents are still grouped by it."""
+    folded = _fold(text)
+    if is_clp_text(folded):
+        return "CLP"
+    tokens = _CURRENCY_TOKEN.findall(folded)
+    for token in tokens:
+        if token in _CURRENCY_WORDS:
+            return _CURRENCY_WORDS[token]
+        if token.upper() in values.CURRENCY_CODES:
+            return token.upper()
+    return folded.upper()[:MAX_CURRENCY_LABEL] or "?"
 
 
 # --------------------------------------------------------------------------------------------- values
@@ -202,6 +251,11 @@ def dte_type_code(text: str) -> str:
     return _TYPE_LABELS.get(folded, folded)
 
 
+def is_dte_type(text: str) -> bool:
+    """Whether a type value names an SII document type (a known code or SII name), not "contrato"."""
+    return dte_type_code(text) in DTE_TYPE_CODES
+
+
 def folio_key(text: str) -> str:
     folded = _fold(text)
     return str(int(folded)) if folded.isdigit() else folded
@@ -229,6 +283,8 @@ def assign_roles(fields: Iterable[Value]) -> tuple[dict[str, Value], int]:
             continue
         for role, names in ROLE_NAMES.items():
             if name in names:
+                if role == "tipo" and name in GENERIC_TYPE_NAMES and not is_dte_type(value.text):
+                    continue  # "tipo": "arriendo" is a contract kind, not a DTE type
                 rank = (0, names.index(name))
                 if role not in chosen or rank < chosen[role][0]:
                     chosen[role] = (rank, value)
@@ -239,6 +295,21 @@ def assign_roles(fields: Iterable[Value]) -> tuple[dict[str, Value], int]:
 
 
 # --------------------------------------------------------------------------------------------- loading
+
+
+def _candidate_sql(index: Any) -> Any:
+    """SQL twin (a superset, checked again in Python) of "this row makes a Chilean tax document"."""
+    specific = [name for name in CANDIDATE_NAMES if name not in GENERIC_TYPE_NAMES]
+    codes = sorted({code for code in DTE_TYPE_CODES if code.isdigit()})
+    names = sorted(_TYPE_LABELS)
+    generic_is_dte = or_(
+        index.value_text.in_(names),
+        *[index.value_text.startswith(code, autoescape=True) for code in codes],
+    )
+    return or_(
+        index.field_name.in_(specific),
+        and_(index.field_name.in_(GENERIC_TYPE_NAMES), generic_is_dte),
+    )
 
 
 def load_documents(
@@ -264,7 +335,7 @@ def load_documents(
         exists(select(index.id).where(
             index.document_id == Document.id,
             index.organization_id == org_id,
-            index.field_name.in_(CANDIDATE_NAMES),
+            _candidate_sql(index),
             index.value_text.is_not(None),
         )),
     )
@@ -320,6 +391,8 @@ def load_documents(
             continue
         # Stable order: the same document always yields the same roles.
         doc.values, doc.lines = assign_roles(sorted(raw_fields[doc_id], key=lambda v: v.field))
+        if not any(doc.get(role) is not None for role in CANDIDATE_ROLES):
+            continue  # only a generic "tipo" that the SQL prefilter let through ("330", "33a")
         if date_from is not None or date_to is not None:
             issued = doc.issued
             if issued is None or (date_from and issued < date_from) or (date_to and issued > date_to):
@@ -587,13 +660,59 @@ def review_documents(docs: Sequence[TaxDocument]) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------------- suppliers
 
 
-def _signed(doc: TaxDocument, number: float) -> Decimal:
-    value = _dec(number)
-    return -value if doc.tipo in CREDIT_NOTE_TYPES and value > 0 else value
+def _signed(doc: TaxDocument, number: Decimal) -> Decimal:
+    return -number if doc.tipo in CREDIT_NOTE_TYPES and number > 0 else number
+
+
+def document_currency(doc: TaxDocument) -> str:
+    """"CLP", or the other currency the document is in (see "Currency" in the module docstring)."""
+    field_value = doc.get("moneda")
+    if field_value is not None and field_value.text is not None:
+        label = currency_label(field_value.text)
+        if label != "CLP":
+            return label
+    for role in ("total", "neto", "iva", "exento"):
+        value = doc.get(role)
+        if value is None:
+            continue
+        amount = values.read_amount(value.raw)
+        if amount is not None and amount.currency not in (None, "$", "CLP"):
+            return amount.currency
+    return "CLP"
+
+
+def _amount_in(value: Value, currency: str) -> Decimal | None:
+    """The value as an amount of ``currency``: pesos from the index; another currency read again from the
+    extracted value (a bare "12,500" in dollars is twelve thousand five hundred, ``values.read_number``)."""
+    if currency == "CLP":
+        return _dec(value.number) if value.number is not None else None
+    amount = values.read_amount(value.raw)
+    if amount is None or amount.currency not in (None, "$", currency):
+        return None
+    if amount.currency is None and isinstance(value.raw, str):
+        number = values.read_number(value.raw, currency)
+        if number is not None:
+            return number
+    return amount.number
+
+
+def _totals(members: Sequence[TaxDocument], currency: str) -> tuple[dict[str, Decimal], dict[str, int]]:
+    sums: dict[str, Decimal] = {}
+    missing: dict[str, int] = {}
+    for role in ("neto", "iva", "exento", "total"):
+        readable = [
+            (d, n) for d in members
+            if (v := d.get(role)) is not None and (n := _amount_in(v, currency)) is not None
+        ]
+        sums[role] = sum((_signed(d, n) for d, n in readable), Decimal(0))
+        missing[role] = len(members) - len(readable)
+    return sums, missing
 
 
 def suppliers(docs: Sequence[TaxDocument]) -> dict[str, Any]:
-    """Totals per issuer RUT. Credit notes (61, 112) subtract; a missing amount is counted, not guessed."""
+    """Totals per issuer RUT, in pesos. Credit notes (61, 112) subtract; a missing amount is counted, not
+    guessed. Documents in another currency are never added to the pesos: each supplier lists them apart
+    (``foreign_currency``, totals per currency, never converted) and counts them."""
     by_rut: dict[str, list[TaxDocument]] = defaultdict(list)
     without_rut = 0
     for doc in docs:
@@ -602,32 +721,50 @@ def suppliers(docs: Sequence[TaxDocument]) -> dict[str, Any]:
         else:
             by_rut[doc.issuer_rut].append(doc)
     rows: list[dict[str, Any]] = []
+    foreign_count = 0
     for issuer, members in by_rut.items():
         names = Counter(
             str(v.raw).strip() for d in members if (v := d.get("emisor_nombre")) is not None and str(v.raw).strip()
         )
-        sums: dict[str, Decimal] = {}
-        missing: dict[str, int] = {}
-        for role in ("neto", "iva", "exento", "total"):
-            readable = [(d, v.number) for d in members if (v := d.get(role)) is not None and v.number is not None]
-            sums[role] = sum((_signed(d, n) for d, n in readable), Decimal(0))
-            missing[role] = len(members) - len(readable)
+        by_currency: dict[str, list[TaxDocument]] = defaultdict(list)
+        for d in members:
+            by_currency[document_currency(d)].append(d)
+        clp = by_currency.pop("CLP", [])
+        sums, missing = _totals(clp, "CLP")
+        foreign: dict[str, dict[str, Any]] = {}
+        for currency, group in sorted(by_currency.items()):
+            other_sums, other_missing = _totals(group, currency)
+            foreign[currency] = {
+                "documents": len(group),
+                **{role: _out(number) for role, number in other_sums.items()},
+                "missing": other_missing,
+            }
+        foreign_docs = len(members) - len(clp)
+        foreign_count += foreign_docs
         dates = sorted(d.issued for d in members if d.issued is not None)
         rows.append({
             "emisor_rut": issuer,
             "razon_social": names.most_common(1)[0][0] if names else None,
             "documents": len(members),
+            "documents_clp": len(clp),
+            "documents_foreign_currency": foreign_docs,
             "credit_notes": sum(1 for d in members if d.tipo in CREDIT_NOTE_TYPES),
             "neto": _out(sums["neto"]),
             "iva": _out(sums["iva"]),
             "exento": _out(sums["exento"]),
             "total": _out(sums["total"]),
             "missing": missing,
+            "foreign_currency": foreign,
             "date_from": dates[0].isoformat() if dates else None,
             "date_to": dates[-1].isoformat() if dates else None,
         })
     rows.sort(key=lambda r: (-float(r["total"]), r["emisor_rut"]))
-    return {"suppliers": rows, "documents_without_valid_issuer_rut": without_rut}
+    return {
+        "currency": "CLP",
+        "suppliers": rows,
+        "documents_without_valid_issuer_rut": without_rut,
+        "documents_foreign_currency": foreign_count,
+    }
 
 
 # --------------------------------------------------------------------------------------------- export

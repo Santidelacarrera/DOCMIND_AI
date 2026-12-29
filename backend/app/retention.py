@@ -170,8 +170,29 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
     with SystemSessionLocal.begin() as db:
         summary["agent_plans"] = plan_runner.purge_older_than(db, plan_cutoff)
 
+    # Automation history (M18) older than AUTOMATION_RUN_RETENTION_DAYS, one organization at a time, each in
+    # its own transaction (QA, nota 147: it only went with its document before, so it grew without bound).
+    summary["automation_runs"] = purge_automation_runs(now - timedelta(days=cfg.automation_run_retention_days))
+
     RETENTION_PURGED_TOTAL.labels("documents").inc(summary["purged"])
     RETENTION_PURGED_TOTAL.labels("conversations").inc(summary["conversations"])
     RETENTION_PURGED_TOTAL.labels("expired").inc(summary["expired"])
     RETENTION_PURGED_TOTAL.labels("agent_plans").inc(summary["agent_plans"])
+    RETENTION_PURGED_TOTAL.labels("automation_runs").inc(summary["automation_runs"])
     return summary
+
+
+def purge_automation_runs(cutoff: datetime) -> int:
+    """Delete automation runs created before ``cutoff``, organization by organization (see
+    :func:`app.automations.purge_runs`). Returns how many were deleted."""
+    from app import automations
+
+    with SystemSessionLocal() as db:
+        organizations = list(db.scalars(
+            select(AutomationRun.organization_id).where(AutomationRun.created_at < cutoff).distinct()
+        ).all())
+    removed = 0
+    for organization_id in organizations:
+        with SystemSessionLocal.begin() as db:
+            removed += automations.purge_runs(db, organization_id, cutoff)
+    return removed

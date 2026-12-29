@@ -72,6 +72,7 @@ def privacy_policy_summary(
             "live_documents_days": cfg.retention_document_days,
             "conversations_days": cfg.conversation_retention_days,
             "agent_plans_days": cfg.plan_retention_days,
+            "automation_runs_days": cfg.automation_run_retention_days,
         },
         "third_party_ai_transfer_warning": cfg.llm_provider == "gemini",
         "third_party_ai_transfer_note": (

@@ -15,6 +15,7 @@ The application enforces the technical side of a retention policy; **the duratio
 | ContextRAG outbox (`contextrag_events`) | database | identifiers and status only, no text. Kept after delivery as the audit of what was sent or retired |
 | Documents in ContextRAG_Engine | ContextRAG (separate service) | retired when the document is deleted, expired or purged, and verified by listing; see `docs/CONTEXTRAG_INTEGRATION.md` |
 | Agent plans (M8): order, steps, step results (sealed with the conversation key when configured) and the confirmations their steps proposed (`agent_pending_actions`) | database | by the purge, `PLAN_RETENTION_DAYS` (default `30`) after the plan was created, whatever its status · on `DELETE /privacy/me/history` (the person's own plans in that organization) |
+| Automation history (`automation_runs`, M18): rule, document, event, status and a short fixed-vocabulary detail, never document text | database | with its document (purge) · by the purge, `AUTOMATION_RUN_RETENTION_DAYS` (default `90`, minimum `7`) after the run, organization by organization; runs of a document whose processing job has not finished yet are kept (they are also the record that keeps a redelivered event from running a rule twice) |
 | Exports | generated on demand, **not stored** | n/a |
 | Text sent to the LLM provider | provider side | governed by your provider agreement; the request contains only the (size-bounded) document text |
 
@@ -23,6 +24,7 @@ The application enforces the technical side of a retention policy; **the duratio
 * **User delete** → the stored objects and the page text are deleted at once; the document disappears from every API view; no further processing result is ever written for it (a job running at that moment is cancelled with `DOCUMENT_DELETED`).
 * **`RETENTION_DELETED_DAYS`** (default `30`, `0` = next run) → the `purge-expired-data` Celery beat task (hourly) hard-deletes the document row and every record derived from it, including extraction values and manual corrections.
 * **`RETENTION_DOCUMENT_DAYS`** (default `0` = disabled) → live documents older than this are soft-deleted automatically (`document.expire`) and then follow the clock above.
+* **`AUTOMATION_RUN_RETENTION_DAYS`** (default `90`, minimum `7`) → the same task deletes automation runs older than this, one organization at a time (`docmind_retention_purged_total{kind="automation_runs"}`).
 
 Storage failures during a purge are counted (`docmind_retention_purged_total`, task result `storage_failures`) and never block the database purge.
 

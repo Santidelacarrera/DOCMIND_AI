@@ -49,7 +49,7 @@ def find_date_spans(text: str) -> list[tuple[int, int, date, str]]:
             else:
                 # IGNORECASE also matches letters that only fold to a month's letters ("ſep" for "sep"); such a
                 # text is no month name here, and is skipped instead of failing the report (seguridad #267).
-                month = values.MONTHS.get((b if kind == "d_month_y" else a).lower())
+                month = values.month_number(b if kind == "d_month_y" else a)
                 if month is None:
                     continue
                 day, year = (int(a), int(c)) if kind == "d_month_y" else (int(b), int(c))
