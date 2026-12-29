@@ -32,12 +32,11 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import Any
 
-from app import rut
+from app import rut, values
 from app.rag.text import split_sentences
 
 SAME, MODIFIED, ADDED, REMOVED = "igual", "modificada", "agregada", "eliminada"
@@ -524,26 +523,17 @@ _NEGATION_RE = re.compile(r"\b(?:no\b(?!\.?[ \t]*[\d°º])|(?:nunca|jamas|ningun
 _MODALITY_LABELS = {"prohibicion": "prohibición", "obligacion": "obligación", "facultad": "facultad"}
 
 
-def parse_number(raw: str) -> str:
-    """Canonical decimal string of a number written in Chilean or English style (``1.000,5`` → ``1000.5``)."""
-    s = raw.replace(" ", "").replace("\u00a0", "")
-    if "," in s and "." in s:
-        decimal_sep = "," if s.rfind(",") > s.rfind(".") else "."
-        thousands = "." if decimal_sep == "," else ","
-        s = s.replace(thousands, "").replace(decimal_sep, ".")
-    elif "," in s:
-        parts = s.split(",")
-        s = s.replace(",", "") if len(parts) > 2 or len(parts[1]) == 3 else s.replace(",", ".")
-    elif "." in s:
-        parts = s.split(".")
-        if len(parts) > 2 or len(parts[1]) == 3:
-            s = s.replace(".", "")
-    try:
-        value = Decimal(s)
-    except InvalidOperation:
+def parse_number(raw: str, currency: str | None = None) -> str:
+    """Canonical decimal string of a number read by the shared reader (``1.000,5`` → ``1000.5``).
+
+    Chilean first (``app.values.read_number``): a lone comma is the decimal mark (``12,500`` → ``12.5``),
+    except next to dollars, euros or pounds (``currency``), where a comma-grouped integer is thousands
+    (``USD 12,500`` → ``12500``), as for every other reader of amounts. A token the reader refuses (badly
+    grouped digits such as ``1.2,3``) is kept as written."""
+    value = values.read_number(raw, currency)
+    if value is None:
         return raw
-    text = format(value.normalize(), "f")
-    return text
+    return format(value.normalize(), "f")
 
 
 def _currency(raw: str) -> str:
@@ -577,9 +567,9 @@ def extract_key_values(text: str) -> list[KeyValue]:
     values: list[KeyValue] = []
     for m in _AMOUNT_RE.finditer(text):
         if m.group("pn"):
-            norm = f"{_currency(m.group('pc'))} {parse_number(m.group('pn'))}"
+            norm = f"{_currency(m.group('pc'))} {parse_number(m.group('pn'), m.group('pc'))}"
         else:
-            norm = f"{_currency(m.group('sc'))} {parse_number(m.group('sn'))}"
+            norm = f"{_currency(m.group('sc'))} {parse_number(m.group('sn'), m.group('sc'))}"
         values.append(KeyValue("monto", norm, _collapse(m.group(0))))
     for m in _PERCENT_RE.finditer(text):
         values.append(KeyValue("porcentaje", parse_number(m.group("n")), _collapse(m.group(0))))

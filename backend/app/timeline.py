@@ -68,6 +68,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from app import values
 from app.intelligence import _DATE_RE, extract_entities
 
 # ---------------------------------------------------------------------------------------------
@@ -256,72 +257,19 @@ def type_from_context(text: str, start: int, end: int) -> str:
 # Date parser
 # ---------------------------------------------------------------------------------------------
 
-MIN_YEAR = 1900  # OCR noise ("0026", "9999") is not a date of a business document
-MAX_YEAR = 2199
-
-_MONTHS: dict[str, int] = {}
-for _number, _names in enumerate(
-    (
-        ("enero", "ene", "january", "jan"),
-        ("febrero", "feb", "february"),
-        ("marzo", "mar", "march"),
-        ("abril", "abr", "april", "apr"),
-        ("mayo", "may"),
-        ("junio", "jun", "june"),
-        ("julio", "jul", "july"),
-        ("agosto", "ago", "august", "aug"),
-        ("septiembre", "setiembre", "sep", "sept", "set", "september"),
-        ("octubre", "oct", "october"),
-        ("noviembre", "nov", "november"),
-        ("diciembre", "dic", "december", "dec"),
-    ),
-    start=1,
-):
-    for _name in _names:
-        _MONTHS[_name] = _number
-
-_ISO_DATE = re.compile(
-    r"(\d{4})-(\d{2})-(\d{2})(?:[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:z|[+-]\d{2}:?\d{2})?)?"
-)
-# Day first (Chile): dd-mm-aaaa, dd/mm/aaaa, dd.mm.aaaa, one separator used twice.
-_DMY_DATE = re.compile(r"(\d{1,2})([-/.])(\d{1,2})\2(\d{4})")
-# "15 de marzo de 2026", "1° de marzo de 2026", "15 mar. 2026", "15 de marzo del año 2026".
-_WORD_DATE = re.compile(r"(\d{1,2})(?:o|°|º)?\s+(?:de\s+)?([a-z]+)\.?,?\s+(?:del?\s+)?(?:ano\s+)?(\d{4})")
-
-
-def _build(year: int, month: int, day: int) -> date | None:
-    if not MIN_YEAR <= year <= MAX_YEAR:
-        return None
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return None
-
 
 def parse_date(value: object) -> date | None:
-    """A complete calendar date written in ``value``, or None.
+    """A complete calendar date written as the whole of ``value``, or None.
 
-    Accepted, as the whole value: ISO ``2026-03-15`` (optionally with a time, whose date part is
-    taken as written), ``15-03-2026``, ``15/03/2026``, ``15.03.2026`` (day first) and
-    ``15 de marzo de 2026`` (Spanish or English month names and their abbreviations). A value
-    without a year or a day, a two-digit year, an impossible day (``31/02/2026``) or a year outside
-    1900-2199 is not a date: nothing is guessed.
+    The shared reader (``app.values.read_date``): ISO ``2026-03-15`` (optionally with a time, whose
+    date part is taken as written), ``15-03-2026``, ``15/03/2026``, ``15.03.2026`` (day first),
+    ``15 de marzo de 2026`` and ``March 15, 2026``. A value without a year or a day, a two-digit year,
+    an impossible day (``31/02/2026``) or a year outside 1900-2199 is not a date: nothing is guessed.
+    Text values only: a value already stored as a date object is not a written date.
     """
     if not isinstance(value, str):
         return None
-    text = " ".join(_fold(value).split())
-    if not text or len(text) > 64:
-        return None
-    if m := _ISO_DATE.fullmatch(text):
-        return _build(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    if m := _DMY_DATE.fullmatch(text):
-        return _build(int(m.group(4)), int(m.group(3)), int(m.group(1)))
-    if m := _WORD_DATE.fullmatch(text):
-        month = _MONTHS.get(m.group(2))
-        if month is None:
-            return None
-        return _build(int(m.group(3)), month, int(m.group(1)))
-    return None
+    return values.read_date(value)
 
 
 # ---------------------------------------------------------------------------------------------

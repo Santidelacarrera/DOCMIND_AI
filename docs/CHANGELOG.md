@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Un solo lector de montos y fechas
+- Nuevo `app/values.py`: un lector de montos y uno de fechas, primero a la chilena, que usan el índice de búsqueda y el panel financiero (`field_index`), los informes, la línea de tiempo, la comparación de cláusulas y las herramientas del asistente. Antes cada uno tenía el suyo y no coincidían: «12,500» era 12,5 para la búsqueda y 12.500 para informes, asistente y comparación; «0.234» era 234 en informes y comparación.
+- Montos: el punto agrupa miles y la coma es decimal; con ambos, el último es el decimal; una coma sola es decimal, salvo en montos en dólares, euros o libras con la coma agrupando miles (`USD 12,500` = 12.500; `USD 12,5` = 12,5), también en la comparación de cláusulas, que lee el número junto con su moneda; un grupo de miles nunca empieza con cero (`000.123` = 0,123); acepta moneda antes o después (`$`, `US$`, `CLP`, `USD`, `UF`, `pesos`...), negativos con `-` o paréntesis y el cierre chileno `.-` (`$ 15.000.-`). Un número mal agrupado (`1.2,3`), dos monedas o palabras alrededor del número no son monto. El asistente ya no toma el primer número que encuentra dentro de un texto.
+- Fechas: el valor completo debe ser una fecha (ISO con o sin hora, día primero `03-03-2025`, `3/3/2025`, `03.03.2025`, `3 de marzo de 2025`, `March 3, 2025`), años 1900-2199. La búsqueda ahora entiende meses escritos; los informes ya no leen una fecha dentro de otro texto («Vence el 03/03/2025» queda como no interpretable).
+- Las filas ya guardadas en `document_field_index` no cambian; las nuevas extracciones y correcciones usan el lector nuevo.
+
 ### Aprobaciones: solicitudes que quedaron atrás tras reprocesar y flujo elegido por una regla
 - Abrir una solicitud (a mano o con la acción `request_approval` de una automatización) cancela antes la solicitud pendiente cuya corrida ya no es la más nueva porque el documento se reprocesó: esa solicitud ya no se podía aprobar (409 `APPROVAL_RUN_CHANGED`) y además bloqueaba una nueva (`APPROVAL_ALREADY_PENDING`). Queda en auditoría como `approval_request.cancelled_as_stale`, con quién abrió la nueva (persona o regla); sus aprobaciones anteriores no pasan a la nueva. Una solicitud vigente sigue bloqueando como antes.
 - Una regla de automatización que nombra un flujo distinto del que corresponde al documento queda en auditoría como `approval_request.workflow_override`, con la regla y el flujo que correspondía.
