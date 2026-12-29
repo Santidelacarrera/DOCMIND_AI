@@ -32,7 +32,9 @@ taken as written), day first ``03-03-2025``, ``3/3/2025`` or ``03.03.2025`` (one
 ``3 de marzo de 2025`` (Spanish or English month names and abbreviations) or ``March 3, 2025``. Numeric
 dates are always day first, as in Chile; the provenance check, which must find a value in the page
 text, still reports a page date that also reads month first as ``ambiguous_date``. A value without a
-day or a year, a two-digit year, an impossible day or a year outside 1900-2199 is not a date.
+day or a year, a two-digit year, an impossible day or a year outside 1900-2199 is not a date. Only case and
+the usual Spanish accents are folded: a month written with look-alike characters ("ſep" with a long s,
+full-width letters) is not a month, here or in any caller (:func:`month_number`).
 """
 
 from __future__ import annotations
@@ -262,6 +264,24 @@ _WORD_DATE = re.compile(r"(\d{1,2})(?:o|°|º)?\s+(?:de\s+)?([a-z]+)\.?,?\s+(?:d
 _MONTH_FIRST_DATE = re.compile(r"([a-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})")
 
 
+def month_number(name: str) -> int | None:
+    """The month a written name or abbreviation stands for (``"Marzo"``, ``"sep"``, ``"December"``), or None.
+
+    Only the case is ignored: a name that becomes a month only after folding unusual characters (``"ſep"``
+    with a long s, full-width letters) is not one, as in the report's date scan."""
+    return MONTHS.get(name.lower()) if isinstance(name, str) else None
+
+
+# Accented letters that may appear around a written date ("del año 2026", "Mayo" with an accent typed by
+# mistake); every other character is kept as written, so a month name never comes from folding look-alikes.
+_DATE_ACCENTS = str.maketrans("áéíóúüàèìòùñ", "aeiouuaeioun")
+
+
+def _fold_date(text: str) -> str:
+    """Lower case, the usual Spanish accents removed (canonical composition first); nothing else folded."""
+    return unicodedata.normalize("NFC", text).lower().translate(_DATE_ACCENTS)
+
+
 def build_date(year: int, month: int, day: int) -> date | None:
     """The date, or None when it does not exist or its year is outside 1900-2199."""
     if not MIN_YEAR <= year <= MAX_YEAR:
@@ -280,8 +300,9 @@ def read_date(value: object) -> date | None:
         return value
     if not isinstance(value, str):
         return None
-    # "º" and "°" are kept (NFKD would turn "º" into "o", which the pattern also accepts).
-    text = " ".join(_fold(value).split())
+    # Only case and the usual accents are folded: "ſep" (long s) or full-width letters are no month here,
+    # exactly as in the report's date scan (QA #149). "º" and "°" are kept; the pattern accepts both.
+    text = " ".join(_fold_date(value).split())
     if not text or len(text) > MAX_DATE_CHARS:
         return None
     if m := _ISO_DATE.fullmatch(text):
@@ -289,9 +310,9 @@ def read_date(value: object) -> date | None:
     if m := _DMY_DATE.fullmatch(text):
         return build_date(int(m.group(4)), int(m.group(3)), int(m.group(1)))
     if m := _WORD_DATE.fullmatch(text):
-        month = MONTHS.get(m.group(2))
+        month = month_number(m.group(2))
         return None if month is None else build_date(int(m.group(3)), month, int(m.group(1)))
     if m := _MONTH_FIRST_DATE.fullmatch(text):
-        month = MONTHS.get(m.group(1))
+        month = month_number(m.group(1))
         return None if month is None else build_date(int(m.group(3)), month, int(m.group(2)))
     return None

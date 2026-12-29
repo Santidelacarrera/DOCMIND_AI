@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Lector único de fechas también en jurídico y evidencia; meses con caracteres raros
+- El módulo jurídico (`legal_cl`) y la evidencia de valores (`provenance`) leen los nombres de mes y validan el día con `app/values.py` (`month_number`, `build_date`): años 1900-2199 y mismos nombres de mes en todos los lectores. Jurídico sigue buscando solo meses en español escritos completos; la evidencia acepta además «set» y «setiembre».
+- `read_date` ya no toma como mes un texto que solo lo es tras plegar caracteres parecidos («3 ſep 2025» con s larga, letras de ancho completo), igual que el barrido de fechas de los informes. Solo se pliegan mayúsculas y tildes habituales («del AÑO 2025» sigue valiendo).
+- No cambian: el lector de números de la evidencia (lee también la notación inglesa del texto de la página, «Total due: 15,000» respalda 15000) y el extractor de reglas de la evaluación (`evaluation/baseline`), que mide la línea base guardada.
+
 ### Recalcular los valores buscables con el lector actual
 - Nuevo `backend/scripts/reindex_field_values.py [--organization-id <uuid>] [--batch-size 200] [--dry-run]`: reescribe las filas de `document_field_index` que guardan una lectura anterior de montos o fechas (de antes del lector único o de #237), para que los filtros de búsqueda, el panel financiero y las alertas coincidan con los documentos nuevos. Sin migración y sin llamar al LLM.
 - Toma la última extracción completada de cada documento vivo (con las correcciones de las personas) y reescribe sus filas por el mismo camino que una extracción nueva (`field_index.refresh_document`), solo cuando difieren: correrlo dos veces no cambia nada la segunda. Salta los documentos eliminados, los que no tienen extracción completada y los que en ese momento se están borrando, procesando o corrigiendo (sin esperarlos; quedan para la pasada siguiente); `--dry-run` solo cuenta los documentos que cambiarían. Confirma por lotes e imprime una línea JSON con documentos vistos, cambiados, sin cambios y saltados.

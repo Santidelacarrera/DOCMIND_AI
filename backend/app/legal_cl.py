@@ -44,6 +44,8 @@ from collections.abc import Iterable, Sequence
 from datetime import date, timedelta
 from typing import Any
 
+from app import values
+
 DISCLAIMER = (
     "Información extraída automáticamente del texto de los documentos. No es asesoría legal: "
     "verifique cada dato y cada plazo en el expediente y con un abogado."
@@ -496,14 +498,16 @@ def find_subjects(pages: Sequence[str]) -> list[dict[str, Any]]:
 
 
 # -------------------------------------------------------------------------------------- dates --
-_MONTHS = {
-    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7,
-    "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12,
-}
+# Month names the legal scan looks for: Spanish, written in full (abbreviations such as "mar" are too
+# ambiguous in running legal text). Their numbers come from the shared reader (``app.values``).
+_MONTH_NAMES = (
+    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "setiembre",
+    "octubre", "noviembre", "diciembre",
+)
 _DAY_WORDS = {**{k: v for k, v in _CARDINALS.items() if 1 <= v <= 31}, "primero": 1}
 _DATE_TEXT = re.compile(
     rf"\b(?P<day>\d{{1,2}}|{_alternation(_DAY_WORDS)})[°º]?\s{{1,3}}de\s{{1,3}}"
-    rf"(?P<month>{_alternation(_MONTHS)})\s{{1,3}}(?:del?\s{{1,3}})?"
+    rf"(?P<month>{_alternation(_MONTH_NAMES)})\s{{1,3}}(?:del?\s{{1,3}})?"
     rf"(?:(?P<year>(?:19|20)\d{{2}})|dos\s{{1,3}}mil(?:\s{{1,3}}(?P<yword>{_CARD_ALT}))?)\b",
     re.IGNORECASE,
 )
@@ -530,7 +534,7 @@ _RESOLUTION_MARKERS = re.compile(
 def _date_of(m: re.Match[str]) -> date | None:
     day_raw, month_raw = m.group("day"), m.group("month")
     day = int(day_raw) if day_raw.isdigit() else _DAY_WORDS.get(re.sub(r"\s+", " ", fold(day_raw)))
-    month = int(month_raw) if month_raw.isdigit() else _MONTHS.get(fold(month_raw))
+    month = int(month_raw) if month_raw.isdigit() else values.month_number(fold(month_raw))
     year_raw = m.group("year")
     if year_raw:
         year = int(year_raw)
@@ -539,10 +543,7 @@ def _date_of(m: re.Match[str]) -> date | None:
         year = 2000 + (_CARDINALS.get(re.sub(r"\s+", " ", fold(word)), 0) if word else 0)
     if not day or not month:
         return None
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return None
+    return values.build_date(year, month, day)
 
 
 def find_dates(text: str) -> list[tuple[int, int, date]]:
