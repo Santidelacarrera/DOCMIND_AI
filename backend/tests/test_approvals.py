@@ -8,11 +8,12 @@ marcada para revisión hasta que alguien confirma ese campo; el OCR falso clasif
 import dataclasses
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, select, update
 from sqlalchemy.exc import IntegrityError
@@ -621,6 +622,50 @@ def test_a_worker_clock_behind_the_api_does_not_block_approvals(client: Any, reg
     req = o.opened(flowed, member)
     done = o.decide(req["id"], o.member("aprobador"), 0)
     assert done.status_code == 200 and done.json()["status"] == "approved"
+
+
+def test_alembic_0025_aligns_jobs_queued_just_before_their_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA #264: rows written before #264 gave the version and its job separate timestamps; a job a few
+    microseconds older than its version made the newest run look superseded. 0025 gives such a job its
+    version's timestamp; a job of an earlier upload (more than a second before) keeps its own."""
+    from app.core import settings
+
+    db_url = f"sqlite:///{(tmp_path / 'mig0025.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    settings.cache_clear()
+    try:
+        eng = create_engine(db_url)
+        Base.metadata.create_all(eng)
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", db_url)
+        command.stamp(cfg, "0024_automation_rules")
+        base = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
+        org, doc = uuid.uuid4(), uuid.uuid4()
+        same, earlier = uuid.uuid4(), uuid.uuid4()
+        with eng.begin() as conn:
+            conn.execute(sa.text(
+                "INSERT INTO document_versions (id, document_id, version, storage_key, checksum, created_at) "
+                "VALUES (:id, :doc, 2, 'sintetico/v2.pdf', :sum, :at)"
+            ), {"id": uuid.uuid4().hex, "doc": doc.hex, "sum": "2" * 64, "at": base})
+            for attempt, (job_id, at) in enumerate(
+                ((earlier, base - timedelta(minutes=5)), (same, base - timedelta(microseconds=5))), start=1
+            ):
+                conn.execute(sa.text(
+                    "INSERT INTO processing_jobs (id, organization_id, document_id, status, attempt, retry_count, "
+                    "created_at) VALUES (:id, :org, :doc, 'completed', :attempt, 0, :at)"
+                ), {"id": job_id.hex, "org": org.hex, "doc": doc.hex, "attempt": attempt, "at": at})
+        command.upgrade(cfg, "head")
+        with eng.connect() as conn:
+            stamps = dict(conn.execute(sa.text("SELECT id, created_at FROM processing_jobs")).all())
+        assert str(stamps[same.hex]).startswith("2026-12-01 12:00:00")
+        assert str(stamps[earlier.hex]).startswith("2026-12-01 11:55:00")
+        command.downgrade(cfg, "0024_automation_rules")
+        command.upgrade(cfg, "head")
+    finally:
+        monkeypatch.undo()
+        settings.cache_clear()
 
 
 def test_review_approve_waits_while_a_new_version_is_processing(client: Any, register: Any) -> None:

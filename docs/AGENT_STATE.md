@@ -5,7 +5,7 @@ la lee al empezar y la actualiza al cerrar cada bloque. Etiquetas permitidas: `I
 punta a punta y con pruebas que pasan), `Parcial`, `Defectuoso`, `No implementado`, `Bloqueado` (dependencia
 externa real).
 
-**Última actualización: 28 dic 2026, `main` en `69c7c9c` (merge de #257).** La matriz de estado y el cierre del
+**Última actualización: 29 dic 2026, `main` en `8a8ae80` (#262 y #263); #264 agrega la migración 0025.** La matriz de estado y el cierre del
 programa están verificados contra el código y las pruebas de ese commit.
 
 Regla de trabajo: un bloque lógico por PR en una rama propia, que se fusiona a `main` solo con todos los
@@ -226,7 +226,8 @@ Etapa A: búsqueda por valores extraídos (#223), historial de correcciones (#22
 
 ### Migraciones del programa
 
-Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su política RLS de tenant.
+Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su política RLS de tenant. La 0025 solo
+ajusta datos (ninguna tabla ni columna nueva).
 
 | Migración | Qué agrega | PR |
 |---|---|---|
@@ -237,6 +238,7 @@ Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su pol�
 | `0022_alert_rules` | Tablas `alert_rules` y `alert_notifications` | #247 |
 | `0023_approval_workflows` | Tablas `approval_workflows`, `approval_requests` y `approval_decisions` | #255 |
 | `0024_automation_rules` | Tablas `automation_rules` y `automation_runs` | #257 |
+| `0025_version_job_timestamps` | Solo datos: el trabajo de proceso creado en la misma subida que una versión toma la marca de tiempo de esa versión | #264 |
 
 ### Funciones agregadas más allá del prompt
 
