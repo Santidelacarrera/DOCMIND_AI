@@ -554,6 +554,47 @@ def test_review_approve_is_refused_while_a_flow_applies(client: Any, register: A
     assert run.reviewed_at is not None and str(run.reviewed_by) == approver.user
 
 
+@pytest.mark.parametrize("caller", ["member", "key"])
+def test_review_approve_refuses_the_previous_contents_run_after_a_version_that_fails(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch, caller: str
+) -> None:
+    """Seguridad #262: with no approval flow at all, a version that fails to process left the previous
+    content's run as the newest completed one, and /review/approve signed it off (200) while the document
+    showed the new file. Now it is 409 APPROVAL_CONTENT_CHANGED and nothing is signed; once a version
+    processes, the one-step approval works again on the new run."""
+    o = Org(client, register)
+    headers = o.member("revisora").headers if caller == "member" else _api_key(
+        o, ["documents:read", "documents:write"]
+    )
+    doc = o.document()
+    old_run = _run_latest(doc).id
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise ProcessingError("DOCUMENT_INVALID")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_compute", broken)
+        version = _new_version(o, doc, o.owner.headers, "factura-nueva.pdf")
+        assert version.status_code == 202, version.text
+        worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+        assert _job_status(version.json()["job_id"]) == JobStatus.failed
+    assert _run_latest(doc).id == old_run
+    refused = _review_approve(o, doc, headers)
+    assert refused.status_code == 409 and refused.json()["detail"] == "APPROVAL_CONTENT_CHANGED"
+    assert _run_latest(doc).reviewed_at is None
+    assert "extraction.approve" not in _actions(o.org)
+
+    fixed = _new_version(o, doc, o.owner.headers, "factura-corregida.pdf")
+    assert fixed.status_code == 202, fixed.text
+    worker.process_document.run(fixed.json()["job_id"])  # type: ignore[attr-defined]
+    assert _job_status(fixed.json()["job_id"]) == JobStatus.completed
+    assert _run_latest(doc).id != old_run
+    o.confirm(doc)
+    approved = _review_approve(o, doc, headers)
+    assert approved.status_code == 200 and approved.json()["status"] == "approved"
+    assert approved.json()["run_id"] == str(_run_latest(doc).id)
+
+
 def test_review_approve_without_an_active_flow_is_unchanged(client: Any, register: Any) -> None:
     """Regression: no active flow and no pending request, the one-step approval works as before."""
     o = Org(client, register)

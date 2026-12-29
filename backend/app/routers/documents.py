@@ -1556,7 +1556,10 @@ def approve_review(
     the document has a pending approval request or an active approval flow (M13) applies to it: then
     only the flow's final approval signs the extraction off. Refused too (409 ``APPROVAL_CATEGORY_REQUIRED``)
     while the document has no category and a flow for a specific category could apply to it: which flow
-    signs it off is not decided yet (an admin sets the category, audited)."""
+    signs it off is not decided yet (an admin sets the category, audited). Refused (409
+    ``APPROVAL_CONTENT_CHANGED``) when the newest completed run predates the document's newest version
+    (the version failed to process or is still processing): its data are the previous content's, which the
+    document no longer shows."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member, scope="documents:write")
     document = require_document(db, org_id, user, document_id, write=True)
@@ -1565,6 +1568,8 @@ def approve_review(
     if approvals.category_unsettled(db, org_id, document):
         raise HTTPException(409, "APPROVAL_CATEGORY_REQUIRED")
     run = _latest_run(db, org_id, document_id)
+    if approvals.run_superseded(db, org_id, document_id, run.id):
+        raise HTTPException(409, "APPROVAL_CONTENT_CHANGED")
     pending = sign_off_extraction(db, org_id, run, user)
     if pending:
         return JSONResponse(
