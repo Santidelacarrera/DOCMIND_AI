@@ -72,6 +72,14 @@ class IngestionPipeline:
         call this per request and never keep the result."""
         return replace(self, embedder=RequestEmbeddingCache(self.embedder))
 
+    def ensure_embedding_cache(self) -> "IngestionPipeline":
+        """This pipeline with a request cache: itself when it already has one (the request's, so what it holds is
+        reused), otherwise :meth:`with_embedding_cache` (a new, empty one). Only for code that runs inside a
+        request and receives the request's pipeline; a request's entry point calls :meth:`with_embedding_cache`."""
+        if isinstance(self.embedder, RequestEmbeddingCache):
+            return self
+        return self.with_embedding_cache()
+
     def query_vector(self, *, tenant_id: str, question: str) -> list[float]:
         """Embed a search query. It is masked exactly like documents: a question such as
         "contracts of maria@x.com" must not send that address to an external embedder."""

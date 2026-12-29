@@ -173,6 +173,31 @@ def test_the_question_is_embedded_once_per_request(
         assert texts.count(env.mask_query(tenant_id=acct.org, question=question)) == 1, mode
 
 
+def test_requests_and_organizations_do_not_share_embedding_caches(
+    case: dict[str, Any], env: IngestionPipeline, register: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acct = case["acct"]
+    other = register("multidoc-otra")
+    other_project = other.project("propio")
+    other_ids = [_doc(other, other_project, DOC_A, "otro_a.pdf"), _doc(other, other_project, DOC_B, "otro_b.pdf")]
+    texts: list[str] = []
+    real = env.embedder.embed
+
+    def counted(batch: Any) -> list[list[float]]:
+        texts.extend(batch)
+        return real(batch)
+
+    monkeypatch.setattr(env.embedder, "embed", counted)
+    body = {"question": FINE_Q, "mode": "compare", "document_ids": [case["a"], case["b"]]}
+    for _ in range(2):  # the same question twice in one organization: embedded again in the second request
+        assert _ask(acct, body).status_code == 200
+    assert texts.count(env.mask_query(tenant_id=acct.org, question=FINE_Q)) == 2
+    texts.clear()
+    res = _ask(other, {**body, "document_ids": other_ids})  # another organization: its own cache, nothing reused
+    assert res.status_code == 200, res.text
+    assert texts.count(env.mask_query(tenant_id=other.org, question=FINE_Q)) == 1
+
+
 # ------------------------------------------------------------------------------------------- abstention
 def test_each_mode_abstains_without_evidence(case: dict[str, Any]) -> None:
     acct = case["acct"]
