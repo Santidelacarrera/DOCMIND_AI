@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Automatizaciones: la regla que no abre solicitud ya no cancela la pendiente, y retención del historial
+- La acción `request_approval` (y abrir una solicitud a mano) cancela la solicitud pendiente que quedó atrás tras reprocesar solo cuando de verdad va a abrir la nueva, en la misma transacción y justo antes de crearla. Antes la cancelaba primero, y si la regla terminaba `skipped` (`NO_EXTRACTION`, `EXTRACTION_OUTDATED`) el documento quedaba sin ninguna solicitud. El caso normal sigue reemplazando la vieja (`approval_request.cancelled_as_stale`).
+- El historial `automation_runs` ya no crece sin límite: la purga de retención borra, organización por organización, las corridas de más de `AUTOMATION_RUN_RETENTION_DAYS` días (90 por defecto, mínimo 7). Conserva las corridas de un documento con un procesamiento sin terminar, porque la deduplicación todavía puede necesitarlas. `GET /api/v1/privacy/policy-summary` muestra el plazo (`automation_runs_days`).
+
 ### Recalcular los valores buscables con el lector actual
 - Nuevo `backend/scripts/reindex_field_values.py [--organization-id <uuid>] [--batch-size 200] [--dry-run]`: reescribe las filas de `document_field_index` que guardan una lectura anterior de montos o fechas (de antes del lector único o de #237), para que los filtros de búsqueda, el panel financiero y las alertas coincidan con los documentos nuevos. Sin migración y sin llamar al LLM.
 - Toma la última extracción completada de cada documento vivo (con las correcciones de las personas) y reescribe sus filas por el mismo camino que una extracción nueva (`field_index.refresh_document`), solo cuando difieren: correrlo dos veces no cambia nada la segunda. Salta los documentos eliminados, los que no tienen extracción completada y los que en ese momento se están borrando, procesando o corrigiendo (sin esperarlos; quedan para la pasada siguiente); `--dry-run` solo cuenta los documentos que cambiarían. Confirma por lotes e imprime una línea JSON con documentos vistos, cambiados, sin cambios y saltados.
