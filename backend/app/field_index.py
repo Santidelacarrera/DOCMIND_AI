@@ -13,19 +13,28 @@ one normalized row per field of each document's latest completed extraction in
 A value that cannot be read as a number, date or RUT leaves that column empty: nothing is guessed.
 Rows are replaced when a new extraction is saved, updated when a person corrects a field, and
 deleted with the document's derived text (soft delete) or the document itself (purge).
+``refresh_document`` rewrites them with the current readers when the readers change
+(``scripts/reindex_field_values.py``).
 """
 
 import unicodedata
 import uuid
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import rut as rut_module
 from app import values
-from app.models import DocumentFieldIndex, ExtractionField, ExtractionRun, RunStatus
+from app.models import (
+    Document,
+    DocumentFieldIndex,
+    ExtractionField,
+    ExtractionRun,
+    ProcessingJob,
+    RunStatus,
+)
 
 MAX_TEXT = 256
 # Field names that hold an amount, used when an amount filter names no field.
@@ -147,9 +156,8 @@ def update_field(db: Session, run: ExtractionRun, field: ExtractionField) -> Non
         setattr(row, key, value)
 
 
-def reindex_document(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID) -> int:
-    """Index the latest completed run of one document (backfill and repair)."""
-    run = db.scalar(
+def _latest_completed_run(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID) -> ExtractionRun | None:
+    return db.scalar(
         select(ExtractionRun)
         .where(
             ExtractionRun.document_id == document_id,
@@ -159,7 +167,83 @@ def reindex_document(db: Session, organization_id: uuid.UUID, document_id: uuid.
         .order_by(ExtractionRun.created_at.desc())
         .limit(1)
     )
+
+
+def reindex_document(db: Session, organization_id: uuid.UUID, document_id: uuid.UUID) -> int:
+    """Index the latest completed run of one document (backfill and repair)."""
+    run = _latest_completed_run(db, organization_id, document_id)
     if run is None:
         drop_document(db, document_id)
         return 0
     return index_run(db, run)
+
+
+RefreshOutcome = Literal["changed", "unchanged", "no_completed_run", "missing", "busy"]
+
+
+def _stored_key(row: DocumentFieldIndex) -> tuple[Any, ...]:
+    return (row.extraction_run_id, row.field_name, row.value_text, row.value_number, row.value_date, row.rut)
+
+
+def _fresh_key(run: ExtractionRun, field: ExtractionField) -> tuple[Any, ...]:
+    columns = index_values(field.name, field.value)
+    return (run.id, columns["field_name"], columns["value_text"], columns["value_number"], columns["value_date"],
+            columns["rut"])
+
+
+def _all_locked(db: Session, query: Any) -> bool:
+    """Lock every row of ``query`` (one id column) without waiting; False when another transaction holds one."""
+    return len(db.scalars(query.with_for_update(skip_locked=True)).all()) == len(db.scalars(query).all())
+
+
+def refresh_document(
+    db: Session, organization_id: uuid.UUID, document_id: uuid.UUID, *, dry_run: bool = False
+) -> RefreshOutcome:
+    """Bring one live document's rows up to date with the current readers (``app.values``).
+
+    The rows a fresh write would make from the document's latest completed run (with the people's
+    corrections, which live in the fields) are compared with the stored ones; only when they differ is
+    the document reindexed, through ``index_run``, the same path a new extraction takes. So running it
+    twice changes nothing the second time, and a document whose rows are already right keeps them.
+
+    Outcomes: ``missing`` (no live document with this id in this organization: deleted, or another
+    organization's) and ``no_completed_run`` touch nothing. With ``dry_run`` nothing is written and
+    nothing is locked. Otherwise the document, its processing jobs and the run's fields are locked
+    first, before the latest run is read, so a delete, a new version, a reprocess, a finishing worker
+    or a correction waits for the caller's commit instead of being overwritten with older values. The
+    locks never wait: when another transaction holds one of those rows the outcome is ``busy`` and
+    nothing is written (run it again later). The caller commits.
+    """
+    live = select(Document.id).where(
+        Document.id == document_id, Document.organization_id == organization_id, Document.deleted_at.is_(None)
+    )
+    if not dry_run:
+        # Upload of a new version and reprocess lock the document before adding a job, so once it is
+        # held the jobs below are all the jobs that can finish in this transaction.
+        if db.scalar(live.with_for_update(skip_locked=True)) is None:
+            return "busy" if db.scalar(live) is not None else "missing"
+        jobs = select(ProcessingJob.id).where(
+            ProcessingJob.document_id == document_id, ProcessingJob.organization_id == organization_id
+        )
+        if not _all_locked(db, jobs):
+            return "busy"
+    elif db.scalar(live) is None:
+        return "missing"
+    run = _latest_completed_run(db, organization_id, document_id)
+    if run is None:
+        return "no_completed_run"
+    field_ids = select(ExtractionField.id).where(ExtractionField.extraction_run_id == run.id)
+    if not dry_run and not _all_locked(db, field_ids):
+        return "busy"
+    fields = db.scalars(select(ExtractionField).where(ExtractionField.extraction_run_id == run.id)).all()
+    fresh = {field.id: _fresh_key(run, field) for field in fields}
+    stored = {
+        row.field_id: _stored_key(row)
+        for row in db.scalars(select(DocumentFieldIndex).where(
+            DocumentFieldIndex.document_id == document_id, DocumentFieldIndex.organization_id == organization_id))
+    }
+    if fresh == stored:
+        return "unchanged"
+    if not dry_run:
+        index_run(db, run)
+    return "changed"
