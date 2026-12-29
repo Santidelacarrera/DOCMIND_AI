@@ -35,7 +35,7 @@ RUT_B = "11.111.111-1"  # sintético
 
 
 def _doc(acct: Any, project: str, fields: dict[str, Any], filename: str = "sintetico.pdf",
-         *, deleted: bool = False) -> str:
+         *, deleted: bool = False, category: str | None = None, created_at: datetime | None = None) -> str:
     """A synthetic document with one completed extraction, indexed as processing would.
 
     A field value may be ``(value, confidence)`` or ``{"value", "original", "confidence"}`` for a
@@ -44,8 +44,10 @@ def _doc(acct: Any, project: str, fields: dict[str, Any], filename: str = "sinte
         doc = Document(
             organization_id=uuid.UUID(acct.org), project_id=uuid.UUID(project), filename=filename,
             storage_key=f"synthetic/{uuid.uuid4().hex}", mime_type="application/pdf",
-            checksum=uuid.uuid4().hex, deleted_at=datetime.now(UTC) if deleted else None,
+            checksum=uuid.uuid4().hex, deleted_at=datetime.now(UTC) if deleted else None, category=category,
         )
+        if created_at is not None:
+            doc.created_at = created_at
         db.add(doc)
         db.flush()
         run = ExtractionRun(
@@ -117,19 +119,21 @@ def test_summary_aggregates_known_synthetic_values(client: Any, books: dict[str,
     assert data["currency"] == "CLP"
     assert data["kpis"] == {
         "count": 4, "total": 10000.0, "mean": 2500.0, "median": 2500.0, "min": 1000.0, "max": 4000.0,
-        "low_confidence": 2, "corrected": 0,
+        "low_confidence": 2, "corrected": 0, "credit_notes": 0, "credit_notes_total": 0.0,
     }
     months = {m["month"]: m for m in data["monthly"]}
     assert list(months) == ["2026-01", "2026-02"]
     assert months["2026-01"] == {
         "month": "2026-01", "count": 2, "total": 4000.0, "mean": 2000.0, "median": 2000.0,
-        "min": 1000.0, "max": 3000.0, "low_confidence": 1, "corrected": 0,
+        "min": 1000.0, "max": 3000.0, "low_confidence": 1, "corrected": 0, "credit_notes": 0, "credit_notes_total": 0.0,
     }
     assert months["2026-02"]["count"] == 1 and months["2026-02"]["total"] == 2000.0
     assert months["2026-02"]["low_confidence"] == 1
     assert data["undated"]["count"] == 1 and data["undated"]["total"] == 4000.0 and data["undated"]["included"]
     # Not CLP, foreign currency and ambiguous documents add to nothing and are counted apart.
-    assert data["excluded"] == {"not_clp": 1, "ambiguous": 1, "foreign_currency": 1, "outside_date_range": 0}
+    assert data["excluded"] == {
+        "not_clp": 1, "ambiguous": 1, "foreign_currency": 1, "outside_date_range": 0, "row_limit": 0,
+    }
     top = data["top_suppliers"]
     assert [(s["rut"], s["count"], s["total"]) for s in top] == [("76086428-5", 2, 4000.0), ("11111111-1", 1, 2000.0)]
     assert top[0]["name"] == "Proveedor Uno SpA (sintético)" and top[0]["share"] == 0.4
@@ -352,6 +356,119 @@ def test_limits_report_truncation(client: Any, register: Any, monkeypatch: pytes
     assert _summary(client, acct)["truncated"] is True
 
 
+def test_credit_notes_subtract_everywhere(client: Any, register: Any) -> None:
+    acct = register("notas")
+    project = acct.project()
+    invoice = _doc(acct, project, {
+        "total_amount": 1000, "tipo_dte": "33", "fecha": "2026-01-10", "rut_emisor": RUT_A,
+    }, "factura.pdf")
+    # Each signal that marks a credit note: the SII code, the written type, the document's category.
+    by_code = _doc(acct, project, {
+        "total_amount": 300, "tipo_dte": "61", "fecha": "2026-01-20", "rut_emisor": RUT_A,
+    }, "nc-codigo.pdf")
+    _doc(acct, project, {
+        "monto_total": "$ 200", "document_type": "Nota de Crédito Electrónica", "fecha": "2026-02-02",
+        "rut_emisor": RUT_B,
+    }, "nc-nombre.pdf")
+    _doc(acct, project, {"total_amount": 100, "fecha": "2026-02-03", "rut_emisor": RUT_B}, "nc-categoria.pdf",
+         category="nota_credito")
+    # The document's own DTE type wins over its category; a negative credit note keeps its sign.
+    _doc(acct, project, {"total_amount": 500, "tipodte": 33, "fecha": "2026-02-04", "rut_emisor": RUT_B},
+         "factura-mal-clasificada.pdf", category="nota_credito")
+    _doc(acct, project, {"total_amount": -50, "tipo_documento": "61", "fecha": "2026-02-05"}, "nc-negativa.pdf")
+    data = _summary(client, acct)
+    kpis = data["kpis"]
+    assert kpis["count"] == 6 and kpis["total"] == 850.0  # 1000 + 500 - 300 - 200 - 100 - 50
+    assert kpis["credit_notes"] == 4 and kpis["credit_notes_total"] == -650.0
+    months = {m["month"]: m for m in data["monthly"]}
+    assert months["2026-01"]["total"] == 700.0 and months["2026-01"]["credit_notes"] == 1
+    assert months["2026-02"]["total"] == 150.0 and months["2026-02"]["credit_notes"] == 3
+    suppliers = {s["rut"]: s for s in data["top_suppliers"]}
+    assert suppliers["76086428-5"]["total"] == 700.0 and suppliers["76086428-5"]["credit_notes"] == 1
+    assert suppliers["11111111-1"]["total"] == 200.0  # 500 - 200 - 100
+    assert data["unidentified_supplier"]["total"] == -50.0
+    # Quantiles describe the size of the invoices; credit notes are counted apart.
+    assert data["distribution"]["count"] == 2 and data["distribution"]["credit_notes"] == 4
+    assert data["distribution"]["p50"] == 750.0
+    rows = {r["document_id"]: r for r in csv.DictReader(io.StringIO(_get(client, acct, "export").text))}
+    assert rows[by_code]["amount_clp"] == "-300.0" and rows[by_code]["credit_note"] == "True"
+    assert rows[invoice]["amount_clp"] == "1000.0" and rows[invoice]["credit_note"] == "False"
+
+
+def test_a_large_credit_note_is_not_an_outlier(client: Any, register: Any) -> None:
+    acct = register()
+    project = acct.project()
+    for i, amount in enumerate((1000, 1100, 1200, 1300)):
+        _doc(acct, project, {"total_amount": amount, "fecha": f"2026-03-0{i + 1}"}, f"f-{i}.pdf")
+    _doc(acct, project, {"total_amount": 50000, "tipo_dte": "61", "fecha": "2026-03-09"}, "nc-grande.pdf")
+    body = _get(client, acct, "outliers").json()
+    assert body["outliers"] == [] and body["distribution"]["count"] == 4
+    exported = list(csv.DictReader(io.StringIO(_get(client, acct, "export").text)))
+    assert [r["outlier"] for r in exported if r["filename"] == "nc-grande.pdf"] == ["False"]
+
+
+def test_row_cap_never_splits_a_document(client: Any, register: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    acct = register()
+    project = acct.project()
+    # Three amount rows (iva, monto_neto, total_amount): with only some of them read, the document
+    # would count its VAT or look ambiguous.
+    older = datetime(2026, 1, 1, tzinfo=UTC)
+    _doc(acct, project, {"total_amount": 1000, "monto_neto": 840, "iva": 160}, "partes.pdf", created_at=older)
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 1)
+    data = _summary(client, acct)
+    assert data["truncated"] is True and data["kpis"]["count"] == 0
+    assert data["excluded"]["row_limit"] == 1 and data["excluded"]["ambiguous"] == 0
+    # The newest documents come first and only whole documents count.
+    _doc(acct, project, {"total_amount": 7}, "nuevo.pdf", created_at=datetime(2026, 6, 1, tzinfo=UTC))
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 3)
+    data = _summary(client, acct)
+    assert data["truncated"] is True and data["kpis"]["count"] == 1 and data["kpis"]["total"] == 7.0
+    assert data["excluded"]["row_limit"] == 1
+    # The cap on dates, RUTs and types works the same way: never a date without its currency.
+    other = register("aux")
+    p = other.project()
+    _doc(other, p, {"total_amount": 9000, "fecha": "2026-01-01", "currency": "USD"}, "usd.pdf")
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 1)
+    capped = _summary(client, other)
+    assert capped["truncated"] is True and capped["kpis"]["count"] == 0 and capped["excluded"]["row_limit"] == 1
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 4)  # exactly the four amount rows
+    whole = _summary(client, acct)
+    assert whole["truncated"] is False and whole["kpis"]["count"] == 2 and whole["kpis"]["total"] == 1007.0
+    assert whole["excluded"]["row_limit"] == 0
+
+
+def test_credit_notes_and_row_cap_stay_inside_each_organization(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alpha, beta = register("alfa-nc"), register("beta-nc")
+    _doc(alpha, alpha.project(), {"total_amount": 1000, "rut_emisor": RUT_A}, "alfa.pdf")
+    # Another organization's credit notes and rows never reach this one's totals or its row budget.
+    for i in range(3):
+        _doc(beta, beta.project(), {"total_amount": 400, "tipo_dte": "61", "rut_emisor": RUT_A}, f"beta-{i}.pdf",
+             category="nota_credito")
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 1)
+    data = _summary(client, alpha)
+    assert data["truncated"] is False and data["kpis"]["total"] == 1000.0 and data["kpis"]["credit_notes"] == 0
+    assert data["top_suppliers"][0]["total"] == 1000.0
+    monkeypatch.setattr(finance_stats, "MAX_ROWS", 50_000)
+    assert _summary(client, beta)["kpis"]["total"] == -1200.0
+
+
+def test_foreign_currency_never_mixes_with_pesos(client: Any, register: Any) -> None:
+    acct = register()
+    project = acct.project()
+    _doc(acct, project, {"total_amount": 1000, "rut_emisor": RUT_A}, "clp.pdf")
+    # An amount field that names another currency, with a plain number: not pesos.
+    _doc(acct, project, {"total_usd": 5000, "rut_emisor": RUT_A}, "usd.pdf")
+    _doc(acct, project, {"monto_uf": 30, "rut_emisor": RUT_A}, "uf.pdf")
+    # Written forms of pesos are pesos.
+    _doc(acct, project, {"total_amount": 200, "moneda": "PESO CL", "rut_emisor": RUT_A}, "peso-cl.pdf")
+    _doc(acct, project, {"total_amount": 300, "moneda": "clp $", "rut_emisor": RUT_A}, "clp-signo.pdf")
+    data = _summary(client, acct)
+    assert data["kpis"]["total"] == 1500.0 and data["excluded"]["foreign_currency"] == 2
+    assert [(s["rut"], s["count"], s["total"]) for s in data["top_suppliers"]] == [("76086428-5", 3, 1500.0)]
+
+
 def test_rate_limit_applies(client: Any, register: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import settings
 
@@ -380,7 +497,7 @@ def test_quantiles_and_describe() -> None:
     assert finance_stats.quantile([1.0, 2.0, 3.0, 4.0], 0.5) == 2.5
     empty = finance_stats.describe([])
     assert empty == {"count": 0, "total": 0.0, "mean": None, "median": None, "min": None, "max": None,
-                     "low_confidence": 0, "corrected": 0}
+                     "low_confidence": 0, "corrected": 0, "credit_notes": 0, "credit_notes_total": 0.0}
     assert finance_stats.describe([_entry(-100), _entry(300)])["mean"] == 100.0  # credit notes subtract
 
 
@@ -422,3 +539,25 @@ def test_name_rules() -> None:
     assert not finance_stats.is_supplier_name_field("rut_emisor")
     assert finance_stats.is_amount_field("monto_total") and not finance_stats.is_amount_field("rut_emisor")
     assert finance_stats.normalize_field("  ") is None and finance_stats.normalize_field(" Total ") == "total"
+
+
+@pytest.mark.parametrize(
+    ("text", "clp"),
+    [("clp", True), ("$", True), ("peso cl", True), ("clp $", True), ("pesos chilenos", True),
+     ("usd", False), ("us$", False), ("uf", False), ("eur", False), ("", False)],
+)
+def test_currency_words(text: str, clp: bool) -> None:
+    assert finance_stats.is_clp_text(text) is clp
+
+
+def test_credit_note_signals() -> None:
+    def row(name: str, text: str) -> Any:
+        return type("Row", (), {"field_name": name, "value_text": field_index.normalize_text(text)})()
+
+    assert finance_stats.is_credit_note([row("tipo_dte", "61")], None)
+    assert finance_stats.is_credit_note([row("document_type", "Nota de Crédito de Exportación Electrónica")], None)
+    assert not finance_stats.is_credit_note([row("tipo_dte", "56")], "nota_credito")  # debit note: type wins
+    assert not finance_stats.is_credit_note([row("tipo_dte", "61"), row("tipo_documento", "33")], None)
+    assert not finance_stats.is_credit_note([row("tipo", "nota de credito")], None)  # generic field not read
+    assert finance_stats.is_credit_note([row("document_type", "otro")], "Credit-Note")
+    assert not finance_stats.is_credit_note([], "invoice")

@@ -124,9 +124,11 @@ def finance_outliers(
 
 EXPORT_COLUMNS = [
     "document_id", "filename", "project_id", "document_date", "month", "amount_field", "amount_clp",
-    "supplier_rut", "supplier_name", "low_confidence", "corrected", "outlier",
+    "supplier_rut", "supplier_name", "low_confidence", "corrected", "outlier", "credit_note",
 ]
-MONTH_COLUMNS = ["month", "count", "total", "mean", "median", "min", "max", "low_confidence", "corrected"]
+MONTH_COLUMNS = [
+    "month", "count", "total", "mean", "median", "min", "max", "low_confidence", "corrected", "credit_notes",
+]
 
 
 def _export_rows(data: finance_stats.Dataset) -> list[list[object]]:
@@ -146,6 +148,7 @@ def _export_rows(data: finance_stats.Dataset) -> list[list[object]]:
             e.low_confidence,
             e.corrected,
             e.document_id in flagged,
+            e.credit_note,
         ])
     return rows
 

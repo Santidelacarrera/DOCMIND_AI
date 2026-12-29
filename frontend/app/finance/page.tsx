@@ -341,7 +341,11 @@ export default function FinancePage() {
               <div className="stat-card">
                 <small>Total (CLP)</small>
                 <strong>{formatCLP(kpis.total)}</strong>
-                <span className="stat-meta">{formatNumberCL(kpis.count)} documentos</span>
+                <span className="stat-meta">
+                  {formatNumberCL(kpis.count)} documentos
+                  {kpis.credit_notes > 0 &&
+                    ` · ${formatNumberCL(kpis.credit_notes)} nota(s) de crédito restan ${formatCLP(-kpis.credit_notes_total)}`}
+                </span>
               </div>
               <div className="stat-card">
                 <small>Promedio</small>
