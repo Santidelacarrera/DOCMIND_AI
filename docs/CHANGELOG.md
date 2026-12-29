@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Chat multidocumento: menos embeddings y verificación solo de lo que se muestra (M6)
+- Con 25 documentos la pregunta se calculaba como embedding una vez por documento (25 veces); ahora cada texto distinto se calcula una sola vez por consulta (la pregunta y las frases que se repiten entre documentos), con un caché que vive solo lo que dura la consulta (`IngestionPipeline.with_embedding_cache`).
+- La verificación de frases corre solo sobre lo que se muestra: una columna de obligaciones deja de verificar candidatas cuando ya tiene sus 8, las contradicciones dejan de verificar pares cuando ya hay 20 y una frase que aparece en varios pares se verifica una vez. Con esas listas llenas no se consulta al modelo en `ASK_MODE=generative`, porque sus hallazgos irían después de los citados y no se mostrarían. En 25 documentos sintéticos las contradicciones pasan de 1.200 verificaciones a 21 y las obligaciones de 250 a 200 (las 200 que se muestran). Las respuestas son las mismas; `dropped_claims` cuenta solo lo revisado.
+- `scripts/bench_multidoc.py` mide embeddings, verificaciones y tiempo por modo sobre 25 documentos sintéticos en memoria.
+
 ### Aprobación en un paso: no firma el contenido anterior (seguridad #262)
 - `POST /documents/{id}/review/approve` responde 409 `APPROVAL_CONTENT_CHANGED` y no firma nada cuando la corrida completada más nueva es anterior a la versión más nueva del documento (esa versión falló al procesar o sigue procesándose). Antes, sin ningún flujo de aprobación, firmaba los datos del contenido anterior mientras la ficha ya mostraba el archivo nuevo. Cuando una versión procesa bien, la aprobación en un paso vuelve a funcionar sobre la corrida nueva.
 - Para saber si una corrida leyó la versión más nueva, cada trabajo de proceso guarda el número de versión que procesa (`processing_jobs.document_version`: 1 al subir, el número nuevo en cada versión, el actual al reprocesar) y se compara con la versión más nueva del documento. No depende de ningún reloj (ni del worker ni de una réplica de la API contra otra). Un trabajo sin número cae a comparar marcas de tiempo del reloj de la API; la subida y cada versión nueva guardan la misma marca en la versión y en su trabajo.

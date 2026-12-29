@@ -180,7 +180,8 @@ def ask_multidoc(
         ) is not None
 
     cfg = settings()
-    pipeline = vector_index.get_pipeline()
+    # One embedding per distinct text for the whole request: the question is asked of every document.
+    pipeline = vector_index.get_pipeline().with_embedding_cache()
     common: dict[str, Any] = {
         "tenant_id": str(org_id), "question": payload.question, "top_k": payload.top_k, "is_live": is_live,
         "min_coverage": cfg.ask_min_evidence_coverage, "min_similarity": cfg.ask_min_semantic_similarity,
@@ -256,6 +257,7 @@ def _run_mode(
     from app.rag import generation
 
     cfg = settings()
+    pipeline = pipeline.with_embedding_cache()  # idempotent: one cache level for the whole request
     if payload.mode == "compare":
         return multidoc.compare(documents, lambda d: _answer(pipeline, document_ids=[d.id], **common))
     keys = ("tenant_id", "question", "top_k", "is_live", "project_id", "project_ids")
