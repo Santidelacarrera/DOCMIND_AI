@@ -18,7 +18,35 @@ would be counted twice):
   *ambiguous*: it is counted apart, never guessed;
 * only Chilean pesos are amounts (``field_index.parse_number``): a chosen value in another currency
   ("USD 1.000") or not readable as a number is counted as *not CLP*; a document whose currency field
-  says something other than pesos is counted as *foreign currency*. Neither adds to any total.
+  says something other than pesos ("PESO CL" or "clp $" are pesos), or whose chosen amount field names
+  another currency as a whole "_" part (``total_usd``, ``monto_uf``), is counted as *foreign currency*.
+  Neither adds to any total, to a supplier's total or to the distribution.
+
+Credit notes
+------------
+A credit note (nota de crédito, SII DTE types 61 and 112, as in ``app.tax_cl``) subtracts: its amount
+is made negative (one already extracted as negative keeps its sign) in every total, month and supplier.
+Two signals mark one, in this order:
+
+1. a DTE type field (``TYPE_FIELDS``: ``tipo_dte``, ``tipodte``, ``tipo_documento``, ``document_type``,
+   ``doc_type``) read with ``tax_cl.dte_type_code`` ("61", "61 - Nota de crédito", "Nota de Crédito
+   Electrónica"). When such a field names an SII type, it decides: a credit note only if every SII
+   type the document names is 61 or 112. The generic field ``tipo`` is not read (it also holds
+   contract and policy kinds);
+2. only when no type field names an SII type, the document's category (``documents.category``, set by
+   classification or by hand) being one of ``CREDIT_NOTE_CATEGORIES`` ("nota_credito", "credit_note"...).
+   The built-in category ``invoice`` also covers credit notes, so it never marks one.
+
+Quantiles, fences and outliers describe the size of the other documents: credit notes are left out
+of ``distribution`` and ``outliers`` and counted apart there, so a large refund is neither a "low"
+outlier nor pulls the fences down.
+
+Row cap
+-------
+At most ``MAX_DOCUMENTS`` documents (newest first) and ``MAX_ROWS`` index rows of each kind (amount
+rows, and date / RUT / currency / type / name rows) are read. The cap stops at whole documents: a
+document whose rows would cross it is left out entirely, with every newer one kept and every older
+one left out too, counted under ``excluded.row_limit``, and ``truncated`` is true.
 
 The document's date is the first indexed date of the same extraction, preferring an issue date
 (``fecha_emision``, ``issue_date``...) over a due or payment date. A document without one is counted
@@ -30,8 +58,10 @@ confidence is missing or below ``confidence_review_threshold`` (the same thresho
 to review in ``app.validation``), and how many a person corrected by hand.
 """
 
+import re
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -39,7 +69,7 @@ from typing import Any
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session
 
-from app import field_index
+from app import field_index, tax_cl
 from app.models import Document, DocumentFieldIndex, ExtractionField
 
 MAX_DOCUMENTS = 20_000
@@ -48,6 +78,7 @@ MAX_TOP = 50
 MAX_OUTLIERS = 100
 MAX_FILLED_MONTHS = 120
 MAX_NAME = 200
+_CHUNK = 500  # documents whose rows are read per query
 
 # Total fields, strongest first; any other name containing "total" (not "subtotal") comes next.
 TOTAL_EXACT = (
@@ -64,7 +95,20 @@ RECEIVER_HINTS = ("receptor", "recep", "cliente", "customer", "buyer", "comprado
 NAME_HINTS = ("nombre", "name", "razon", "rznsoc")
 SUPPLIER_NAME_EXACT = ("rznsoc", "rznsocemisor")
 CURRENCY_FIELDS = ("currency", "moneda", "tipo_moneda", "divisa", "currency_code", "codigo_moneda", "tpomoneda")
-CLP_WORDS = frozenset({"clp", "$", "clp$", "peso", "pesos", "peso chileno", "pesos chilenos"})
+# A currency value is pesos when every word in it is one of these ("CLP", "$", "PESO CL", "clp $").
+CLP_TOKENS = frozenset({"clp", "$", "peso", "pesos", "chileno", "chilenos", "chilena", "cl", "chile", "de"})
+_CURRENCY_TOKEN = re.compile(r"[a-z]+|\$")
+# An amount field whose name has one of these as a whole "_" part is in another currency.
+FOREIGN_NAME_TOKENS = frozenset({
+    "usd", "us", "dolar", "dolares", "dollar", "dollars", "eur", "euro", "euros", "uf", "utm", "gbp",
+    "ars", "pen", "mxn", "brl", "cop",
+})
+# Credit notes (see the module docstring).
+TYPE_FIELDS = ("tipo_dte", "tipodte", "tipo_documento", "document_type", "doc_type")
+CREDIT_NOTE_TYPES = tax_cl.CREDIT_NOTE_TYPES
+CREDIT_NOTE_CATEGORIES = frozenset({
+    "nota_credito", "nota_de_credito", "notas_credito", "notas_de_credito", "nc", "credit_note", "credit_notes",
+})
 
 
 @dataclass(frozen=True)
@@ -93,13 +137,14 @@ class Entry:
     when: date | None = None
     supplier_rut: str | None = None
     supplier_name: str | None = None
+    credit_note: bool = False
 
 
 @dataclass
 class Dataset:
     entries: list[Entry] = field(default_factory=list)  # dated in range, plus undated ones
     excluded: dict[str, int] = field(default_factory=lambda: {
-        "not_clp": 0, "ambiguous": 0, "foreign_currency": 0, "outside_date_range": 0,
+        "not_clp": 0, "ambiguous": 0, "foreign_currency": 0, "outside_date_range": 0, "row_limit": 0,
     })
     truncated: bool = False
 
@@ -176,7 +221,7 @@ def _amount_name_sql(index: Any, name: str | None) -> Any:
 def _documents_query(q: Query) -> Any:
     """Live documents of this organization and these projects that have an amount field."""
     index = DocumentFieldIndex
-    stmt = select(Document.id, Document.filename, Document.project_id).where(
+    stmt = select(Document.id, Document.filename, Document.project_id, Document.category).where(
         Document.organization_id == q.organization_id,
         Document.project_id.in_(q.project_ids),
         Document.deleted_at.is_(None),
@@ -229,13 +274,58 @@ def load(db: Session, q: Query) -> Dataset:
     if len(docs) > MAX_DOCUMENTS:
         data.truncated = True
         docs = docs[:MAX_DOCUMENTS]
-    if not docs:
-        return data
-    meta = {d.id: (d.filename, d.project_id) for d in docs}
-    ids = select(_documents_query(q).limit(MAX_DOCUMENTS).subquery().c.id)
-    index = DocumentFieldIndex
+    kept, by_doc, aux_by_doc = _read_whole_documents(db, q, docs)
+    if len(kept) < len(docs):
+        data.truncated = True
+        data.excluded["row_limit"] = len(docs) - len(kept)
 
-    amounts = db.execute(
+    for doc in kept:
+        document_id, filename, project_id = doc.id, doc.filename, doc.project_id
+        rows = by_doc.get(document_id)
+        if not rows:
+            continue
+        extra = aux_by_doc.get(document_id, [])
+        if _foreign_currency(extra):
+            data.excluded["foreign_currency"] += 1
+            continue
+        chosen = _choose_amount(rows)
+        if chosen is None:
+            data.excluded["ambiguous"] += 1
+            continue
+        if _foreign_name(chosen.field_name):
+            data.excluded["foreign_currency"] += 1
+            continue
+        if chosen.value_number is None:
+            data.excluded["not_clp"] += 1
+            continue
+        doc_date = _choose_date(extra)
+        if not _in_range(doc_date, q.date_from, q.date_to):
+            data.excluded["outside_date_range"] += 1
+            continue
+        rut, name = _choose_supplier(extra)
+        credit = is_credit_note(extra, doc.category)
+        amount = float(chosen.value_number)
+        data.entries.append(
+            Entry(
+                document_id=document_id,
+                filename=filename,
+                project_id=project_id,
+                field_name=chosen.field_name,
+                amount=-amount if credit and amount > 0 else amount,
+                low_confidence=_is_low_confidence(chosen.confidence, chosen.manually_verified, q.low_confidence_threshold),
+                corrected=_is_corrected(chosen.manually_verified, chosen.value, chosen.original_value),
+                when=doc_date,
+                supplier_rut=rut,
+                supplier_name=name,
+                credit_note=credit,
+            )
+        )
+    return data
+
+
+def _amount_rows_query(q: Query, ids: list[uuid.UUID]) -> Any:
+    index = DocumentFieldIndex
+    return (
         select(
             index.document_id, index.field_name, index.value_number,
             ExtractionField.confidence, ExtractionField.manually_verified,
@@ -249,9 +339,12 @@ def load(db: Session, q: Query) -> Dataset:
             index.value_text.is_not(None),
         )
         .order_by(index.document_id, index.field_name)
-        .limit(MAX_ROWS + 1)
-    ).all()
-    aux = db.execute(
+    )
+
+
+def _aux_rows_query(q: Query, ids: list[uuid.UUID]) -> Any:
+    index = DocumentFieldIndex
+    return (
         select(index.document_id, index.field_name, index.value_date, index.rut, index.value_text, ExtractionField.value)
         .join(ExtractionField, ExtractionField.id == index.field_id)
         .where(
@@ -261,53 +354,41 @@ def load(db: Session, q: Query) -> Dataset:
                 index.value_date.is_not(None),
                 index.rut.is_not(None),
                 index.field_name.in_(CURRENCY_FIELDS),
+                index.field_name.in_(TYPE_FIELDS),
                 index.field_name.in_(SUPPLIER_NAME_EXACT),
                 and_(_contains_any(index.field_name, SUPPLIER_HINTS), _contains_any(index.field_name, NAME_HINTS)),
             ),
         )
         .order_by(index.document_id, index.field_name)
-        .limit(MAX_ROWS + 1)
-    ).all()
-    if len(amounts) > MAX_ROWS or len(aux) > MAX_ROWS:
-        data.truncated = True
-    by_doc = _group(amounts[:MAX_ROWS])
-    aux_by_doc = _group(aux[:MAX_ROWS])
+    )
 
-    for document_id, (filename, project_id) in meta.items():
-        rows = by_doc.get(document_id)
-        if not rows:
-            continue
-        extra = aux_by_doc.get(document_id, [])
-        if _foreign_currency(extra):
-            data.excluded["foreign_currency"] += 1
-            continue
-        chosen = _choose_amount(rows)
-        if chosen is None:
-            data.excluded["ambiguous"] += 1
-            continue
-        if chosen.value_number is None:
-            data.excluded["not_clp"] += 1
-            continue
-        doc_date = _choose_date(extra)
-        if not _in_range(doc_date, q.date_from, q.date_to):
-            data.excluded["outside_date_range"] += 1
-            continue
-        rut, name = _choose_supplier(extra)
-        data.entries.append(
-            Entry(
-                document_id=document_id,
-                filename=filename,
-                project_id=project_id,
-                field_name=chosen.field_name,
-                amount=float(chosen.value_number),
-                low_confidence=_is_low_confidence(chosen.confidence, chosen.manually_verified, q.low_confidence_threshold),
-                corrected=_is_corrected(chosen.manually_verified, chosen.value, chosen.original_value),
-                when=doc_date,
-                supplier_rut=rut,
-                supplier_name=name,
-            )
-        )
-    return data
+
+def _read_whole_documents(
+    db: Session, q: Query, docs: Sequence[Any]
+) -> tuple[list[Any], dict[uuid.UUID, list[Any]], dict[uuid.UUID, list[Any]]]:
+    """Rows of ``docs`` (newest first) up to ``MAX_ROWS`` of each kind, stopping at whole documents.
+
+    Rows are read ``_CHUNK`` documents at a time, so each document's rows are all in hand before it
+    is counted against the cap. Returns the documents kept (a prefix of ``docs``) and their rows."""
+    kept: list[Any] = []
+    by_doc: dict[uuid.UUID, list[Any]] = {}
+    aux_by_doc: dict[uuid.UUID, list[Any]] = {}
+    used_amounts = used_aux = 0
+    for start in range(0, len(docs), _CHUNK):
+        chunk = docs[start:start + _CHUNK]
+        ids = [d.id for d in chunk]
+        amounts = _group(db.execute(_amount_rows_query(q, ids)).all())
+        aux = _group(db.execute(_aux_rows_query(q, ids)).all())
+        for doc in chunk:
+            rows, extra = amounts.get(doc.id, []), aux.get(doc.id, [])
+            if used_amounts + len(rows) > MAX_ROWS or used_aux + len(extra) > MAX_ROWS:
+                return kept, by_doc, aux_by_doc
+            used_amounts += len(rows)
+            used_aux += len(extra)
+            kept.append(doc)
+            by_doc[doc.id] = rows
+            aux_by_doc[doc.id] = extra
+    return kept, by_doc, aux_by_doc
 
 
 def _group(rows: Any) -> dict[uuid.UUID, list[Any]]:
@@ -325,10 +406,31 @@ def _in_range(value: date | None, date_from: date | None, date_to: date | None) 
     return (date_from is None or value >= date_from) and (date_to is None or value <= date_to)
 
 
+def is_clp_text(text: str) -> bool:
+    """Whether a currency field's (folded) value names Chilean pesos: "CLP", "$", "PESO CL", "clp $"."""
+    tokens = _CURRENCY_TOKEN.findall(text)
+    return bool(tokens) and set(tokens) <= CLP_TOKENS
+
+
 def _foreign_currency(rows: list[Any]) -> bool:
     return any(
-        r.field_name in CURRENCY_FIELDS and r.value_text is not None and r.value_text not in CLP_WORDS for r in rows
+        r.field_name in CURRENCY_FIELDS and r.value_text is not None and not is_clp_text(r.value_text) for r in rows
     )
+
+
+def _foreign_name(name: str) -> bool:
+    return any(part in FOREIGN_NAME_TOKENS for part in name.split("_"))
+
+
+def is_credit_note(rows: list[Any], category: str | None) -> bool:
+    """Whether a document is a credit note (61, 112). See "Credit notes" in the module docstring."""
+    codes = {
+        tax_cl.dte_type_code(r.value_text) for r in rows if r.field_name in TYPE_FIELDS and r.value_text is not None
+    }
+    sii = {c for c in codes if c.isdigit()}
+    if sii:
+        return sii <= CREDIT_NOTE_TYPES
+    return (category or "").strip().lower().replace("-", "_") in CREDIT_NOTE_CATEGORIES
 
 
 def _choose_amount(rows: list[Any]) -> Any | None:
@@ -391,6 +493,8 @@ def describe(entries: list[Entry]) -> dict[str, Any]:
         "max": _money(values[-1]) if values else None,
         "low_confidence": sum(1 for e in entries if e.low_confidence),
         "corrected": sum(1 for e in entries if e.corrected),
+        "credit_notes": sum(1 for e in entries if e.credit_note),
+        "credit_notes_total": _money(sum(e.amount for e in entries if e.credit_note)),
     }
 
 
@@ -440,19 +544,22 @@ def suppliers(entries: list[Entry], top: int) -> tuple[list[dict[str, Any]], dic
             "rut": rut,
             "name": name,
             **stats,
-            "share": round(sum(e.amount for e in items) / grand, 4) if grand else None,
+            # Net totals: with credit notes a share can pass 1 when another supplier nets negative.
+            "share": round(sum(e.amount for e in items) / grand, 4) if grand > 0 else None,
         })
     rows.sort(key=lambda r: (-(r["total"] or 0), r["rut"]))
     return rows[:top], describe(unknown)
 
 
 def distribution(entries: list[Entry]) -> dict[str, Any]:
-    values = sorted(e.amount for e in entries)
+    """Quantiles and Tukey's fences of the documents that are not credit notes (counted apart)."""
+    values = sorted(e.amount for e in entries if not e.credit_note)
     q1, q3 = quantile(values, 0.25), quantile(values, 0.75)
     iqr = (q3 - q1) if q1 is not None and q3 is not None else None
     enough = len(values) >= 4
     return {
         "count": len(values),
+        "credit_notes": sum(1 for e in entries if e.credit_note),
         "p10": _money(quantile(values, 0.10)),
         "p25": _money(q1),
         "p50": _money(quantile(values, 0.50)),
@@ -466,12 +573,16 @@ def distribution(entries: list[Entry]) -> dict[str, Any]:
 
 
 def outliers(entries: list[Entry], limit: int = MAX_OUTLIERS) -> list[tuple[Entry, str]]:
-    """Values outside Tukey's fences (1.5 IQR), farthest first, with "high" or "low"."""
+    """Values outside Tukey's fences (1.5 IQR), farthest first, with "high" or "low". Never a credit note."""
     dist = distribution(entries)
     low, high = dist["lower_fence"], dist["upper_fence"]
     if low is None or high is None:
         return []
-    found = [(e, "high" if e.amount > high else "low") for e in entries if e.amount > high or e.amount < low]
+    found = [
+        (e, "high" if e.amount > high else "low")
+        for e in entries
+        if not e.credit_note and (e.amount > high or e.amount < low)
+    ]
     found.sort(key=lambda pair: -max(pair[0].amount - high, low - pair[0].amount))
     return found[:limit]
 
@@ -488,6 +599,7 @@ def entry_json(e: Entry) -> dict[str, Any]:
         "supplier_name": e.supplier_name,
         "low_confidence": e.low_confidence,
         "corrected": e.corrected,
+        "credit_note": e.credit_note,
     }
 
 

@@ -12,6 +12,9 @@ export type Stats = {
   max: number | null;
   low_confidence: number;
   corrected: number;
+  /** Notas de crédito (DTE 61 y 112): restan, así que `total` es neto. */
+  credit_notes: number;
+  credit_notes_total: number;
 };
 
 export type MonthRow = Stats & { month: string };
@@ -19,6 +22,8 @@ export type SupplierRow = Stats & { rut: string; name: string | null; share: num
 
 export type Distribution = {
   count: number;
+  /** Notas de crédito que quedan fuera de los cuantiles y de los atípicos. */
+  credit_notes: number;
   p10: number | null;
   p25: number | null;
   p50: number | null;
@@ -38,7 +43,14 @@ export type FinanceSummary = {
   top_suppliers: SupplierRow[];
   unidentified_supplier: Stats;
   distribution: Distribution;
-  excluded: { not_clp: number; ambiguous: number; foreign_currency: number; outside_date_range: number };
+  excluded: {
+    not_clp: number;
+    ambiguous: number;
+    foreign_currency: number;
+    outside_date_range: number;
+    /** Documentos enteros que quedaron fuera por el tope de filas (`truncated`). */
+    row_limit: number;
+  };
   low_confidence_threshold: number;
   truncated: boolean;
 };
