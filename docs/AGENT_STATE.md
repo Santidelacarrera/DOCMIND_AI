@@ -93,7 +93,7 @@ en el cierre del programa.
 | M8 Agente autónomo | Implementado | `app/agent/` (orquestador, herramientas reales, acciones sensibles con confirmación) y planes de 1 a 8 pasos: `/assistant/plans` (crear, listar, ver, correr, cancelar, Excel), trabajos largos en Celery con progreso, cancelación y reanudación sin repetir pasos; `app/routers/agent_plans.py`, `tests/test_agent_plans.py`, `components/AgentPlanPanel.tsx` (PR #258) | Tablas propias para planes y pasos (hoy usan `agent_pending_actions`); probar el planificador con un modelo real |
 | M11 Calendario | Implementado | `GET /calendar` (eventos por día) y `GET /calendar.ics` (RFC 5545, descarga autenticada y auditada); `app/doc_calendar.py`, `tests/test_calendar.py`, página `calendar` (PR #253) | Suscripción o sincronización con calendarios externos |
 | M12 Alertas automáticas | Implementado | Reglas por organización (`/alerts/rules`, migración 0022), evaluación al guardar una extracción, al fallar un job y cada hora para vencimientos, bandeja por persona y contador en el menú; `app/alerts.py`, `tests/test_alerts.py`, página `alerts` (PR #247) | Solo avisos internos; sin envío por correo |
-| M13 Flujos de aprobación | Implementado | #255: flujos multietapa por organización (1 a 6 etapas, rol mínimo o personas nombradas, separación de funciones) con solicitudes y decisiones por documento que no se pueden esquivar cambiando de flujo ni de categoría (migración 0023); `tests/test_approvals.py` | Que una versión nueva cancele la solicitud pendiente (PR #262, en revisión) |
+| M13 Flujos de aprobación | Implementado | #255: flujos multietapa por organización (1 a 6 etapas, rol mínimo o personas nombradas, separación de funciones) con solicitudes y decisiones por documento que no se pueden esquivar cambiando de flujo ni de categoría (migración 0023); `tests/test_approvals.py` | Ajustes de aprobaciones con versiones nuevas del documento (PR #262, en revisión) |
 | M15 Bandeja de correo | Bloqueado | Nada | Requiere cuentas de correo autorizadas |
 | M18 Automatizaciones por eventos | Implementado | #257: reglas "evento → condición → acción" de vocabulario cerrado (etiquetar, asignar categoría, abrir una aprobación, enviar a un webhook ya registrado), sin bucles y con prueba en seco (migración 0024); `tests/test_automations.py` | Aviso interno como acción, retención propia del historial, auditar el flujo elegido por una regla |
 
@@ -122,7 +122,7 @@ en el cierre del programa.
 | Ítem | Estado | Evidencia |
 |---|---|---|
 | Aislamiento entre tenants (API, SQL, Qdrant, archivos, exportes, webhooks) | Implementado | `tests/test_cross_org_negative.py`, `tests/test_tenant_isolation.py` (recorre todas las rutas de la app, también las de los módulos nuevos), una prueba de aislamiento entre organizaciones en cada módulo 2.0, `cross_tenant_leaks` 0 en la evaluación RAG |
-| RLS PostgreSQL como segunda barrera | Parcial | Políticas en todas las tablas de tenant, también las de las migraciones 0018 a 0022 (`app/rls.py`), probadas en CI (`backend-postgres-rls`); su activación por entorno se sigue fuera del repositorio |
+| RLS PostgreSQL como segunda barrera | Implementado (código y CI) | Políticas en todas las tablas de tenant, también 0018 a 0022 (`app/rls.py`), probadas en CI (`backend-postgres-rls`) |
 | Archivos (extensión, MIME real, tamaño, contenido activo, zip bombs) | Implementado | `tests/test_ingestion.py`, `tests/test_hardening_audit.py` |
 | Prompt injection | Implementado | `app/rag/safety.py`, `tests/test_prompt_injection.py`, corpus extendido; el texto de documentos nunca cambia un plan del agente (M8) |
 | Exportes de hoja de cálculo | Implementado | `api_support.neutralize_formula` y `strip_xml_illegal` en los exportes CSV/XLSX |
@@ -134,15 +134,12 @@ en el cierre del programa.
 |---|---|
 | Configuración de producción del propietario | Se sigue fuera de este repositorio |
 | URL y credenciales de staging | `staging_smoke.py --acceptance` (lo ejecuta Santiago) |
-| Activación de RLS por entorno | La segunda barrera en cada entorno (la ejecuta Santiago) |
 | Cuenta de un proveedor de modelos real y 30 a 50 documentos reales anonimizados | Medición con documentos reales: extracción, RAG con paráfrasis, calibración de la confianza (holdout de al menos 100 campos; hoy apagada, ECE 0,124 en el corpus sintético) y los límites `FIELDS_TOO_DEEP` y `FIELDS_TOO_LARGE` |
-| `MODEL_LOCK_POLICY=enforce` | Decisión de Santiago, después de que `fetch_models.py --verify-only` pase en su entorno |
 | Credenciales reales (y de prueba) de las pasarelas de pago, y traducción de sus eventos | Cobros reales: hoy un evento real se rechaza (falla cerrado) |
 | Proveedor real de firma electrónica | M14 |
 | Cuentas de correo autorizadas | M15 |
 | Proveedor de voz real | Probar M10 de punta a punta fuera de las pruebas |
 | Prueba de caída y recuperación de Redis | Confirmar la recuperación de colas ante una caída del broker |
-| `pillow` 13.1.0 en PyPI | Quitar el ignore de CVE-2026-137940 en `pip-audit` de CI |
 
 ## Plan de bloques (orden de ejecución)
 
@@ -177,6 +174,22 @@ crean migraciones.
 - Línea de tiempo de M5 sin tope de 100 documentos: necesitaría eventos materializados.
 - Planes del agente (M8) en tablas propias en vez de `agent_pending_actions`.
 - Aviso interno como acción de una automatización (M18): necesita que un aviso pueda existir sin regla de alertas.
+- Duplicados (M4): el folio se compara tal cual, así que «001001» o «F-1001» contra «1001» baja un duplicado real a
+  similar; dos facturas de la misma plantilla con folio distinto pueden salir como casi idénticas.
+- Extracción tributaria: las pistas de folio y de «tax» se buscan con «contiene», y un RUT puede leerse dentro de otro
+  RUT más largo.
+- Análisis tributario (M19): el libro de compras no filtra que el receptor sea el RUT propio, y el resumen de
+  proveedores suma montos en USD con montos en CLP.
+- Alertas (M12): la deduplicación agrupa montos casi iguales; la revisión de vencimientos lee hasta 5.000 filas antes
+  de excluir las ya avisadas y comparte su presupuesto entre organizaciones.
+- Jurídico (M20): la evidencia del tribunal se corta en dobles espacios, y una fecha base anterior a la resolución no
+  da aviso.
+- Voz (M10): si la síntesis de voz falla se pierde la respuesta escrita.
+- Calendario (M11): el `.ics` no avisa cuando los documentos o el texto se truncaron, y el UID de un evento cambia al
+  corregir su fecha.
+- Aprobaciones (M13): reprocesar el mismo contenido deja pendiente la solicitud anterior; hay que cancelarla y abrir
+  otra.
+- Las notas de seguridad abiertas se siguen fuera de este repositorio.
 
 ## Cierre del programa 2.0 (28 dic 2026)
 
@@ -260,15 +273,14 @@ y sobre PostgreSQL con RLS activa (job `backend-postgres-rls`: la app se conecta
 
 - M14 firma electrónica: requiere un proveedor real y validez jurídica.
 - M15 bandeja de correo: requiere cuentas de correo autorizadas.
-- Staging smoke y activación de RLS por entorno: los ejecuta Santiago.
+- Staging smoke: lo ejecuta Santiago.
 - Medición con documentos reales: necesita documentos anonimizados y una cuenta de proveedor de modelos.
-- `MODEL_LOCK_POLICY=enforce`: decisión de Santiago.
 - Credenciales reales de las pasarelas de pago.
 
 ### Siguiente tarea exacta
 
-1. Fusionar #262 (una versión nueva cancela la solicitud de aprobación pendiente) cuando tenga el OK de QA y de
-   seguridad al commit exacto y los checks en verde. Va antes de usar los flujos de aprobación en producción.
+1. Fusionar #262 (ajustes de aprobaciones con versiones nuevas del documento) cuando tenga el OK de QA y de
+   seguridad al commit exacto y los checks en verde.
 2. Luego, las mejoras abiertas más urgentes:
    - Recalcular los valores buscables ya indexados con la lectura actual de montos (las filas escritas antes de
      los ajustes de #237 conservan la lectura anterior).
