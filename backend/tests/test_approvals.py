@@ -2047,6 +2047,66 @@ def test_decide_refuses_a_request_whose_run_predates_a_version(client: Any, regi
     assert _decisions(req["id"]) == [] and _run(doc).reviewed_at is None
 
 
+def test_other_under_an_any_flow_a_new_version_goes_to_the_invoice_flow(client: Any, register: Any) -> None:
+    """QA #255 41c12d4 (mejora 138): with an "any" flow and an invoice flow, a document fixed by hand as "otro"
+    falls under the "any" flow. A new version that is an invoice lets go of "otro"; once processed, a request
+    opens on the two-step invoice flow, not on the one-step "any" flow."""
+    o = Org(client, register)
+    member = o.member("miembro")
+    general = o.made([MEMBER_STEP], name="General")
+    strict = o.made([MEMBER_STEP, ADMIN_STEP], name="Facturas", applies_to="invoice")
+    _innocuous_rule(o)
+    doc, job = _upload_as(o, member.headers, "nota-sintetica.pdf")
+    worker.process_document.run(job)  # type: ignore[attr-defined]
+    assert _source(doc)[0] == "otro"
+    o.confirm(doc)
+    first = o.opened(doc, member)
+    assert first["workflow_id"] == general["id"] and len(first["steps"]) == 1
+
+    version = _new_version(o, doc, member.headers)
+    assert version.status_code == 202, version.text
+    assert version.json()["approval_request_cancelled"] == first["id"]
+    assert version.json()["category_released"] is True and _source(doc)[0] is None
+    assert _open_detail(o, doc, member) == "APPROVAL_CATEGORY_REQUIRED"
+    worker.process_document.run(version.json()["job_id"])  # type: ignore[attr-defined]
+    assert _source(doc)[0] == "invoice"
+    o.confirm(doc)
+    second = o.opened(doc, member)
+    assert second["workflow_id"] == strict["id"] and len(second["steps"]) == 2
+
+
+def test_a_request_left_behind_by_a_reprocess_is_replaced(client: Any, register: Any) -> None:
+    """QA #257 (mejora 134): after reprocessing the same content the pending request signs a run that is no
+    longer the newest, so it can never be approved, yet it blocked a new one (409 APPROVAL_ALREADY_PENDING).
+    Opening a request now cancels it (audited as approval_request.cancelled_as_stale; its earlier approvals
+    are not carried over) and opens one on the new run. A request that is still current keeps blocking."""
+    o = Org(client, register)
+    requester, first_approver, approver = o.member("solicitante"), o.member("primero"), o.member("aprobador")
+    o.made([MEMBER_STEP, MEMBER_STEP])
+    doc = o.document()
+    old = o.opened(doc, requester)
+    assert o.decide(old["id"], first_approver, 0).status_code == 200
+    again = o.open(doc, requester)
+    assert again.status_code == 409 and again.json()["detail"] == "APPROVAL_ALREADY_PENDING"
+
+    reprocess = client.post(f"/api/v1/documents/{doc}/process?organization_id={o.org}", headers=requester.headers)
+    assert reprocess.status_code == 202, reprocess.text
+    worker.process_document.run(reprocess.json()["job_id"])  # type: ignore[attr-defined]
+    stale = o.decide(old["id"], approver, 1)
+    assert stale.status_code == 409 and stale.json()["detail"] == "APPROVAL_RUN_CHANGED"
+
+    o.confirm(doc)
+    new = o.opened(doc, requester)
+    assert new["id"] != old["id"] and new["extraction_run_id"] == str(_run_latest(doc).id)
+    assert new["current_step"] == 0
+    assert o.get(old["id"]).json()["status"] == "cancelled"
+    rows = _audit_rows(o.org, "approval_request.cancelled_as_stale")
+    assert len(rows) == 1 and rows[0].target_id == old["id"] and str(rows[0].actor_id) == requester.user
+    assert rows[0].metadata_["current_run_id"] == str(_run_latest(doc).id)
+    blocked = o.open(doc, requester)
+    assert blocked.status_code == 409 and blocked.json()["detail"] == "APPROVAL_ALREADY_PENDING"
+
+
 def test_without_a_new_version_the_flow_is_unchanged(client: Any, register: Any) -> None:
     """Regression: the same file uploaded again (unchanged), a version of another document and another
     organization's attempt leave the request pending; it is approved as before."""
