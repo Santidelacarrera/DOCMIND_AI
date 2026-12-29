@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Automatizaciones: cada cambio queda en auditoría con su regla (mejora 152)
+- Cada acción de una automatización que cambia algo deja un registro en `audit_logs`, en la misma transacción que el cambio: `automation.add_tag`, `automation.set_category` (categoría y origen anteriores y nuevos), `automation.request_approval` (solicitud, flujo y corrida de extracción) y `automation.send_webhook` (webhook al que se encoló el evento). Llevan `automation_rule_id`, el nombre de la regla, el documento y el evento que la disparó; el actor queda vacío. Una regla que no se cumple, una acción `skipped`, sin cambios (`ALREADY_TAGGED`, `UNCHANGED`, `ALREADY_PENDING`) o revertida no deja registro.
+- Cuando la regla nombra otro flujo, el registro sigue siendo `approval_request.workflow_override` (ahora con el nombre de la regla, el evento y la corrida), sin un segundo `automation.request_approval`. `approval_request.cancelled_as_stale` sigue igual.
+- Así la trazabilidad de qué regla hizo qué ya no depende de `automation_runs`, que se purga a los 90 días; `audit_logs` no tiene purga de retención.
+
 ### Tributario y panel financiero: tipos genéricos, monedas, cantidades y tope de filas (notas de QA 127 y 144)
 - Tributario: los campos genéricos `tipo` y `tipo_documento` cuentan solo cuando su valor es un tipo de documento del SII (código como «33» o «61», o nombre como «Factura electrónica» o «Nota de crédito»). Un «Contrato de arriendo» o una «Póliza» ya no meten el documento en la revisión, el resumen de proveedores ni el libro de compras.
 - Resumen de proveedores (`/api/v1/tax/cl/suppliers`): los documentos en otra moneda (por el campo de moneda, como `moneda` o `tpomoneda`, o porque sus montos vienen escritos en otra moneda, como «US$ 300») ya no se suman a los pesos. Cada proveedor trae `documents_clp`, `documents_foreign_currency` y `foreign_currency` con los totales por moneda, sin convertir (las notas de crédito restan dentro de su moneda); la respuesta trae `currency: "CLP"` y `documents_foreign_currency`. La pantalla de tributario muestra ese conteo y los totales aparte.

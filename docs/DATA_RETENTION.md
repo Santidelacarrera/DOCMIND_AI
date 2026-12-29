@@ -10,7 +10,7 @@ The application enforces the technical side of a retention policy; **the duratio
 | Extracted / OCR page text (`document_pages`) | database | on user delete (immediately) · expiry · purge |
 | Extraction runs, fields, **manual corrections**, jobs, steps | database | by the purge, `RETENTION_DELETED_DAYS` after the user deleted the document |
 | Usage records (billing totals) | database | kept; the link to the document is removed by the purge |
-| Audit log | database | kept (identifiers only, never content). Records `document.delete`, `document.expire`, `document.purge` |
+| Audit log | database | kept (identifiers only, never content); no retention purge touches it. Records `document.delete`, `document.expire`, `document.purge`, and every change an automation made (`automation.*`, see below) |
 | Webhook delivery log | database | cascades with the webhook |
 | ContextRAG outbox (`contextrag_events`) | database | identifiers and status only, no text. Kept after delivery as the audit of what was sent or retired |
 | Documents in ContextRAG_Engine | ContextRAG (separate service) | retired when the document is deleted, expired or purged, and verified by listing; see `docs/CONTEXTRAG_INTEGRATION.md` |
@@ -25,6 +25,7 @@ The application enforces the technical side of a retention policy; **the duratio
 * **`RETENTION_DELETED_DAYS`** (default `30`, `0` = next run) → the `purge-expired-data` Celery beat task (hourly) hard-deletes the document row and every record derived from it, including extraction values and manual corrections.
 * **`RETENTION_DOCUMENT_DAYS`** (default `0` = disabled) → live documents older than this are soft-deleted automatically (`document.expire`) and then follow the clock above.
 * **`AUTOMATION_RUN_RETENTION_DAYS`** (default `90`, minimum `7`) → the same task deletes automation runs older than this, one organization at a time (`docmind_retention_purged_total{kind="automation_runs"}`).
+  Which rule did what outlives this purge: every action that changed something writes an audit-log row in the same transaction as the change, with `metadata.automation_rule_id`, the rule's name, the document, the event that ran it and the old and new values: `automation.add_tag`, `automation.set_category`, `automation.request_approval`, `automation.send_webhook` (the event was queued for that webhook; each delivery is in the webhook delivery log), plus the existing `approval_request.workflow_override` (instead of `automation.request_approval` when the rule names another flow) and `approval_request.cancelled_as_stale`. An action that ends skipped, changes nothing or is rolled back leaves no row. The actor is empty (an automation is nobody).
 
 Storage failures during a purge are counted (`docmind_retention_purged_total`, task result `storage_failures`) and never block the database purge.
 
