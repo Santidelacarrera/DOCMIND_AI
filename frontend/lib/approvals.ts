@@ -177,6 +177,8 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
       "El documento se volvió a procesar después de abrir la solicitud: cancélala y abre una nueva.",
     APPROVAL_FIELDS_CHANGED:
       "Se corrigió un campo de la extracción después de abrir la solicitud: recházala o cancélala y abre una nueva.",
+    APPROVAL_CONTENT_CHANGED:
+      "Se subió una versión nueva del documento después de abrir la solicitud: nadie decide sobre un contenido que ya no está. Cancélala y abre una nueva cuando se procese la versión.",
     APPROVAL_SAME_PERSON: "Ya aprobaste una etapa anterior: cada etapa la decide otra persona.",
     EXTRACTION_NOT_FOUND: "El documento aún no tiene una extracción completada para aprobar.",
     APPROVAL_ALREADY_PENDING: "Este documento ya tiene una solicitud de aprobación en curso.",

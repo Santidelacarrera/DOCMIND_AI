@@ -12,6 +12,13 @@ steps of a copy of its flow:
   only an admin may open a request on another applicable flow;
 * a request signs off the extraction run that was current when it was opened: if a newer completed run
   appears (or that run is gone) approvals are refused and the request has to be cancelled and reopened;
+* a new version of the document (``POST /documents/{id}/versions``) cancels its pending request at once
+  (:func:`cancel_for_new_version`, audited as ``approval_request.cancelled_by_new_version``): the approvers
+  saw the previous content, and if the new file fails to process no newer run ever appears, so the old run
+  would still look current. A request is not opened on a run made before the document's newest version
+  (:func:`run_superseded`, ``409 APPROVAL_CONTENT_CHANGED``; an automation skips with ``EXTRACTION_OUTDATED``),
+  and a decision on a request whose document got a version after it was opened, or after its run was made, is
+  refused (:func:`content_changed_since`, ``409 APPROVAL_CONTENT_CHANGED``);
 * while a request is pending, or an active flow applies, the one-step approval
   (``/documents/{id}/review/approve``) is refused for everyone: only the flow signs off;
 * the category of a document a flow applies to (or with a pending request), or of a document with no
@@ -36,6 +43,7 @@ Nothing here reads the text of a document: the category a flow applies to is the
 import re
 import unicodedata
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import or_, select, update
@@ -46,6 +54,7 @@ from app.models import (
     ApprovalWorkflow,
     AuditLog,
     Document,
+    DocumentVersion,
     ExtractionFieldCorrection,
     ExtractionRun,
     Role,
@@ -334,8 +343,8 @@ def release_category_for_new_content(
     classifier would put under one (e.g. ``invoice``), and the document would be signed off in one step.
     Released, the document has no category until processing classifies the new content, so the rules of
     :func:`category_unsettled` apply meanwhile (no one-step approval, no member picks it). A pending request
-    stays pending and in charge (its run is no longer the latest, so it cannot be approved as it is), and
-    automatic classification does not give a category under it (:func:`automatic_category_blocked`).
+    is cancelled by the same upload right after this (:func:`cancel_for_new_version`); the audit row still
+    names it, so both rows can be read together.
     Without such a flow nothing changes: the person's choice stays, as before. Audited with what it was,
     who uploaded the version, the pending request and the admin override that set it, if one did."""
     category = (document.category or "").strip()
@@ -456,6 +465,105 @@ def fields_changed_since(db: Session, org_id: uuid.UUID, request: ApprovalReques
     if len(rows) > _MAX_CORRECTIONS_COMPARED:
         return True
     return any(previous != new for previous, new in rows)
+
+
+def cancel_for_new_version(
+    db: Session,
+    org_id: uuid.UUID,
+    document_id: uuid.UUID,
+    *,
+    version: int,
+    actor_id: uuid.UUID | None,
+    api_key_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """When a new version replaces the content of a document, cancel its pending request. Returns the id of
+    the request cancelled, or ``None`` when nothing was pending.
+
+    The approvers decided on the previous content. Waiting for the reprocess is not enough: if the new file
+    fails to process, no newer completed run appears and the old run still looks current, so the old flow
+    could still approve the previous content's data while the document already shows the new file
+    (seguridad #255). The request row is locked (SELECT ... FOR UPDATE on PostgreSQL) and moved through
+    :func:`move`, so a decision running at the same time either finished before (and stands) or finds the
+    request cancelled. Audited as ``approval_request.cancelled_by_new_version`` with who uploaded the version
+    (a person, or ``api_key_id`` for an API key), the document, the version number and the step it was on.
+    Like a cancellation by hand, it does not fire ``approval.completed`` (that event is only for requests
+    closed as approved or rejected)."""
+    request = db.scalar(
+        select(ApprovalRequest)
+        .where(
+            ApprovalRequest.organization_id == org_id,
+            ApprovalRequest.document_id == document_id,
+            ApprovalRequest.status == PENDING,
+        )
+        .with_for_update()
+    )
+    if request is None:
+        return None
+    step = request.current_step
+    if not move(db, request, step, status=CANCELLED):
+        return None  # closed meanwhile by a decision or a cancellation: nothing left to cancel
+    db.add(
+        AuditLog(
+            organization_id=org_id,
+            actor_id=actor_id,
+            action="approval_request.cancelled_by_new_version",
+            target_type="approval_request",
+            target_id=str(request.id),
+            metadata_={
+                "document_id": str(document_id),
+                "version": version,
+                "step": step,
+                "api_key_id": str(api_key_id) if api_key_id else None,
+            },
+        )
+    )
+    return request.id
+
+
+def _version_after(db: Session, document_id: uuid.UUID, moment: datetime) -> bool:
+    return (
+        db.scalar(
+            select(DocumentVersion.id)
+            .where(DocumentVersion.document_id == document_id, DocumentVersion.created_at > moment)
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def run_superseded(db: Session, org_id: uuid.UUID, document_id: uuid.UUID, run_id: uuid.UUID) -> bool:
+    """Whether the document got a new version after the extraction run was made, so the run's data come
+    from content the document no longer shows. This happens when the new version failed to process (no
+    newer completed run appears): the newest completed run is still the old content's. A request must not
+    be opened on such a run (QA #262: a flow that applies to any category, a version that fails, then a
+    new request that would sign the old content's data); a run that is gone counts as superseded."""
+    created = db.scalar(
+        select(ExtractionRun.created_at).where(
+            ExtractionRun.id == run_id, ExtractionRun.organization_id == org_id
+        )
+    )
+    if created is None:
+        return True
+    return _version_after(db, document_id, created)
+
+
+def content_changed_since(db: Session, request: ApprovalRequest) -> bool:
+    """Whether the request's document got a new version (``document_versions``) after the request was
+    opened, or after the extraction run it signs off was made (a request opened on an old run, after a
+    version that failed to process). :func:`cancel_for_new_version` already cancels a request when a version
+    is uploaded and opening refuses a superseded run (:func:`run_superseded`); this is the guard at decision
+    time for a request that is still pending anyway (e.g. a version recorded by another path)."""
+    moment = request.created_at
+    if request.extraction_run_id is not None:
+        run_created = db.scalar(
+            select(ExtractionRun.created_at).where(
+                ExtractionRun.id == request.extraction_run_id,
+                ExtractionRun.organization_id == request.organization_id,
+            )
+        )
+        if run_created is not None and run_created < moment:
+            moment = run_created
+    return _version_after(db, request.document_id, moment)
 
 
 def latest_completed_run_id(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) -> uuid.UUID | None:

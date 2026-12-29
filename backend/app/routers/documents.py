@@ -733,6 +733,8 @@ def upload_document_version(
     Refused with 409 while a processing job is active. The same bytes as the current version: no-op.
     A category a person chose is let go (``category_released``) while an approval flow for a specific
     category could apply to the document (M13, :func:`app.approvals.release_category_for_new_content`).
+    A pending approval request is cancelled (``approval_request_cancelled``, audited as
+    ``approval_request.cancelled_by_new_version``; M13, :func:`app.approvals.cancel_for_new_version`).
     """
     enforce(request, "upload", settings().rate_limit_upload)
     org_id = api_support.organization_id(organization_id)
@@ -773,8 +775,8 @@ def upload_document_version(
         last_version = db.scalar(
             select(func.coalesce(func.max(DocumentVersion.version), 0)).where(DocumentVersion.document_id == item.id)
         )
-        db.add(DocumentVersion(document_id=item.id, version=int(last_version or 0) + 1, storage_key=key,
-                               checksum=checksum))
+        version_number = int(last_version or 0) + 1
+        db.add(DocumentVersion(document_id=item.id, version=version_number, storage_key=key, checksum=checksum))
         job = ProcessingJob(organization_id=org_id, document_id=item.id, status=JobStatus.queued,
                             attempt=int(prior_attempt or 0) + 1)
         db.add(job)
@@ -786,6 +788,17 @@ def upload_document_version(
             db,
             org_id,
             item,
+            actor_id=user.id if isinstance(user, User) else None,
+            api_key_id=user.key.id if isinstance(user, ApiPrincipal) else None,
+        )
+        # M13: a pending approval request was opened on the previous content. It is cancelled now, not when
+        # the new version is processed: if processing fails no newer run appears, and the old flow could
+        # still approve the previous content's data while the document shows the new file (audited).
+        cancelled_request = approvals.cancel_for_new_version(
+            db,
+            org_id,
+            item.id,
+            version=version_number,
             actor_id=user.id if isinstance(user, User) else None,
             api_key_id=user.key.id if isinstance(user, ApiPrincipal) else None,
         )
@@ -805,6 +818,7 @@ def upload_document_version(
         "job_id": str(job.id),
         "status": job.status.value,
         "category_released": category_released,
+        "approval_request_cancelled": str(cancelled_request) if cancelled_request else None,
     }
 
 
