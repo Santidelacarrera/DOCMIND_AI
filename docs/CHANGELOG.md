@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### RUT propio de la organización y libro de compras por receptor (nota 127.3)
+- La organización guarda su RUT (`organizations.rut`, migración `0026_organization_rut`). `GET /api/v1/organizations/profile` lo muestra a cualquier miembro y `PATCH` lo fija o lo borra (solo dueño o administrador, solo personas). Se valida con módulo 11 y se guarda normalizado (`76123456-0`); uno inválido responde 422 `ORGANIZATION_RUT_INVALID` y no cambia nada. Cada cambio queda en `audit_logs` (`organization.rut.update`) con el valor anterior y el nuevo.
+- Libro de compras (`/api/v1/tax/cl/export`): con RUT guardado incluye solo los documentos cuyo RUT receptor es ese; los demás se cuentan aparte (otro receptor, sin receptor, receptor inválido) en los encabezados `X-DocuMind-Excluded-*` y en el nuevo `GET /api/v1/tax/cl/purchase-book`. Sin RUT guardado, todo sigue igual y la respuesta lo dice (`own_rut_configured: false`). La revisión y el resumen de proveedores no cambian.
+- Configuración tiene el campo «RUT de la organización» con su mensaje de error, y la pestaña Exportar de Tributario avisa cuando no hay RUT guardado o muestra cuántos documentos quedaron fuera y por qué.
+
 ### Tributario y panel financiero: tipos genéricos, monedas, cantidades y tope de filas (notas de QA 127 y 144)
 - Tributario: los campos genéricos `tipo` y `tipo_documento` cuentan solo cuando su valor es un tipo de documento del SII (código como «33» o «61», o nombre como «Factura electrónica» o «Nota de crédito»). Un «Contrato de arriendo» o una «Póliza» ya no meten el documento en la revisión, el resumen de proveedores ni el libro de compras.
 - Resumen de proveedores (`/api/v1/tax/cl/suppliers`): los documentos en otra moneda (por el campo de moneda, como `moneda` o `tpomoneda`, o porque sus montos vienen escritos en otra moneda, como «US$ 300») ya no se suman a los pesos. Cada proveedor trae `documents_clp`, `documents_foreign_currency` y `foreign_currency` con los totales por moneda, sin convertir (las notas de crédito restan dentro de su moneda); la respuesta trae `currency: "CLP"` y `documents_foreign_currency`. La pantalla de tributario muestra ese conteo y los totales aparte.

@@ -3,7 +3,8 @@
 The checks live in ``app.tax_cl``; this router only authorizes and scopes. The organization comes from
 the validated ``organization_id`` plus the caller's membership, and the documents from the projects the
 caller may read (``accessible_project_ids``), live ones only. A ``project_id`` the caller cannot see is a
-404, the same as a missing one.
+404, the same as a missing one. The purchase book reads the RUT of that same organization (never another
+one) to keep only the documents it received (``tax_cl.purchase_book_scope``).
 """
 
 import uuid
@@ -17,7 +18,7 @@ from app import api_support, tax_cl
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
-from app.models import User
+from app.models import Organization, User
 from app.project_access import accessible_project_ids, require_project
 from app.rate_limit import enforce
 from app.security import ApiPrincipal, current_user, membership
@@ -100,6 +101,29 @@ def tax_suppliers(
     }
 
 
+def _own_rut(db: Session, org_id: uuid.UUID) -> str | None:
+    org = db.get(Organization, org_id)
+    return org.rut if org is not None else None
+
+
+@router.get("/api/v1/tax/cl/purchase-book")
+def tax_purchase_book(
+    organization_id: str,
+    request: Request,
+    project_id: uuid.UUID | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Qué documentos entran al libro de compras con estos filtros y cuántos quedan fuera, y por qué."""
+    org_id, docs, truncated = _documents(
+        request, db, user, organization_id, "documents:read", project_id, date_from, date_to
+    )
+    _, scope = tax_cl.purchase_book_scope(docs, _own_rut(db, org_id))
+    return {"filters": _filters(project_id, date_from, date_to), "truncated": truncated, **scope}
+
+
 @router.get("/api/v1/tax/cl/export")
 def tax_export(
     organization_id: str,
@@ -111,14 +135,24 @@ def tax_export(
     user: User | ApiPrincipal = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Libro de compras (CSV o XLSX), una fila por documento, con fórmulas neutralizadas."""
+    """Libro de compras (CSV o XLSX), una fila por documento, con fórmulas neutralizadas.
+
+    Con el RUT de la organización guardado, solo los documentos recibidos por ese RUT; los encabezados
+    ``X-DocuMind-Excluded-*`` cuentan los que quedaron fuera (detalle en ``/tax/cl/purchase-book``)."""
     org_id, docs, truncated = _documents(
         request, db, user, organization_id, "exports:read", project_id, date_from, date_to
     )
-    content, media_type, filename = tax_cl.export_purchase_book(docs, format)
+    kept, scope = tax_cl.purchase_book_scope(docs, _own_rut(db, org_id))
+    content, media_type, filename = tax_cl.export_purchase_book(kept, format)
     audit(db, "tax_cl.export", "organization", str(org_id), user, org_id)
     db.commit()
-    headers = {"Content-Disposition": api_support.content_disposition(filename)}
+    headers = {
+        "Content-Disposition": api_support.content_disposition(filename),
+        "X-DocuMind-Own-Rut-Configured": "true" if scope["own_rut_configured"] else "false",
+        "X-DocuMind-Excluded-Receptor-Mismatch": str(scope["excluded"]["receptor_mismatch"]),
+        "X-DocuMind-Excluded-Receptor-Missing": str(scope["excluded"]["receptor_missing"]),
+        "X-DocuMind-Excluded-Receptor-Invalid": str(scope["excluded"]["receptor_invalid"]),
+    }
     if truncated:
         headers["X-DocuMind-Truncated"] = str(tax_cl.MAX_DOCUMENTS)
     return Response(content, media_type=media_type, headers=headers)

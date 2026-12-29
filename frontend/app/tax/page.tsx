@@ -68,6 +68,16 @@ type SuppliersResult = {
   documents_foreign_currency?: number;
 };
 
+/** Qué entra al libro de compras: con RUT propio guardado, solo lo recibido por ese RUT. */
+type PurchaseBookScope = {
+  truncated: boolean;
+  own_rut_configured: boolean;
+  own_rut: string | null;
+  documents_reviewed: number;
+  documents_included: number;
+  excluded: { receptor_mismatch: number; receptor_missing: number; receptor_invalid: number };
+};
+
 type Tab = "findings" | "suppliers" | "export";
 
 const FINDING_LABELS: Record<string, string> = {
@@ -121,6 +131,7 @@ export default function TaxPage() {
   const [tab, setTab] = useState<Tab>("findings");
   const [reviewData, setReviewData] = useState<ReviewResult | null>(null);
   const [suppliersData, setSuppliersData] = useState<SuppliersResult | null>(null);
+  const [bookScope, setBookScope] = useState<PurchaseBookScope | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -152,18 +163,19 @@ export default function TaxPage() {
   );
 
   const load = useCallback(async () => {
-    if (!orgId || tab === "export") return;
+    if (!orgId) return;
     setBusy(true);
     setError(null);
     try {
-      const path = tab === "findings" ? "review" : "suppliers";
+      const path = tab === "findings" ? "review" : tab === "suppliers" ? "suppliers" : "purchase-book";
       const res = await api(`/api/v1/tax/cl/${path}?${query()}`);
       if (!res.ok) {
         setError(await errorText(res, "No se pudo cargar la revisión tributaria."));
         return;
       }
       if (tab === "findings") setReviewData((await res.json()) as ReviewResult);
-      else setSuppliersData((await res.json()) as SuppliersResult);
+      else if (tab === "suppliers") setSuppliersData((await res.json()) as SuppliersResult);
+      else setBookScope((await res.json()) as PurchaseBookScope);
     } catch {
       setError("No se pudo conectar con el servidor.");
     } finally {
@@ -217,7 +229,12 @@ export default function TaxPage() {
     );
   }
 
-  const truncated = (tab === "findings" ? reviewData?.truncated : suppliersData?.truncated) ?? false;
+  const truncated =
+    (tab === "findings"
+      ? reviewData?.truncated
+      : tab === "suppliers"
+        ? suppliersData?.truncated
+        : bookScope?.truncated) ?? false;
 
   return (
     <AppShell current="tax" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
@@ -304,6 +321,7 @@ export default function TaxPage() {
               Libro de compras con una fila por documento: tipo, folio, fecha, RUT emisor, razón social, exento, neto,
               IVA, total y documento. Usa los filtros de arriba. Los textos que parecen fórmulas se exportan como texto.
             </p>
+            {bookScope && <PurchaseBookNotice scope={bookScope} />}
             <div className="toolbar">
               <button type="button" disabled={busy || !orgId} onClick={() => void download("csv")}>
                 Descargar CSV
@@ -321,6 +339,36 @@ export default function TaxPage() {
         )}
       </section>
     </AppShell>
+  );
+}
+
+function PurchaseBookNotice({ scope }: { scope: PurchaseBookScope }) {
+  if (!scope.own_rut_configured) {
+    return (
+      <AlertBanner tone="warn">
+        La organización no tiene su RUT guardado, así que el libro de compras incluye todos los documentos tributarios
+        ({scope.documents_included}), también los que no recibió. Un dueño o administrador puede guardarlo en{" "}
+        <Link href="/settings">Configuración</Link> para incluir solo los documentos recibidos por ese RUT.
+      </AlertBanner>
+    );
+  }
+  const { receptor_mismatch, receptor_missing, receptor_invalid } = scope.excluded;
+  const left = receptor_mismatch + receptor_missing + receptor_invalid;
+  return (
+    <AlertBanner tone={left > 0 ? "neutral" : "ok"}>
+      Libro de compras de la organización con RUT {scope.own_rut}: {scope.documents_included} de{" "}
+      {scope.documents_reviewed} documento(s) tributario(s) lo tienen como receptor.
+      {left > 0 && (
+        <>
+          {" "}
+          Quedan fuera {left}:
+          {receptor_mismatch > 0 && ` ${receptor_mismatch} con otro RUT receptor;`}
+          {receptor_missing > 0 && ` ${receptor_missing} sin RUT receptor extraído;`}
+          {receptor_invalid > 0 && ` ${receptor_invalid} con un RUT receptor que no es válido;`} revísalos en
+          Hallazgos o en cada documento.
+        </>
+      )}
+    </AlertBanner>
   );
 }
 
