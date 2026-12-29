@@ -254,3 +254,64 @@ def test_report_date_scan_skips_a_month_that_only_folds_to_one(text: str) -> Non
     """Seguridad #267: IGNORECASE matched "ſ" (long s) as "s", the month table had no such key and the scan
     raised KeyError, failing reports and the legal module on a document with that character."""
     assert parsing.find_dates(text) == []
+
+
+@pytest.mark.parametrize("raw", ["3 ſep 2025", "ſeptiembre 3, 2025", "3 de ｍａｒｚｏ de 2025", "3 abrİl 2025"])
+def test_a_month_that_only_folds_to_one_is_no_date_anywhere(raw: str) -> None:
+    """QA #149: ``read_date`` folded "ſ" (long s) to "s" and full-width letters to ASCII, so it took "3 ſep 2025"
+    as a date while the report's date scan skips it. Only case and the usual accents are folded now."""
+    assert values.read_date(raw) is None
+    assert field_index.parse_date(raw) is None
+    assert timeline.parse_date(raw) is None
+    assert parsing.parse_date_value(raw) is None
+    assert parsing.find_dates(f"Vence el {raw}.") == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("3 de SEPTIEMBRE del año 2025", date(2025, 9, 3)),
+        ("3 de marzo del AÑO 2025", date(2025, 3, 3)),
+        ("3 de marzo del an\u0303o 2025", date(2025, 3, 3)),  # "año" with a combining tilde
+        ("15 Sep. 2025", date(2025, 9, 15)),
+        ("1º de marzo de 2025", date(2025, 3, 1)),
+    ],
+)
+def test_case_and_usual_accents_are_still_folded(raw: str, expected: date) -> None:
+    assert values.read_date(raw) == expected
+
+
+def test_month_number_ignores_case_only() -> None:
+    assert values.month_number("Marzo") == 3 and values.month_number("SEPT") == 9
+    assert values.month_number("ſep") is None and values.month_number("ｍａｒｚｏ") is None
+
+
+@pytest.mark.parametrize(
+    ("pages", "iso", "ambiguous"),
+    [
+        (["Emitida el 3 de marzo de 2025."], "2025-03-03", False),
+        (["Effective as of Sept 1, 2025."], "2025-09-01", False),
+        (["Fecha: 03/04/2025"], "2025-04-03", True),
+    ],
+)
+def test_provenance_reads_page_dates_with_the_shared_month_names(pages: list[str], iso: str, ambiguous: bool) -> None:
+    from app.provenance import NORMALIZED, locate
+
+    found = locate(iso, pages)
+    assert (found.status, found.ambiguous_date) == (NORMALIZED, ambiguous)
+
+
+@pytest.mark.parametrize("page", ["Emitida el 3 ſep 2025.", "Emitida el 31/02/2025.", "Emitida el 3 de marzo de 0025."])
+def test_provenance_finds_no_date_the_shared_reader_refuses(page: str) -> None:
+    from app.provenance import NOT_FOUND, locate
+
+    assert locate("2025-09-03", [page]).status == NOT_FOUND
+    assert locate("0025-03-03", [page]).status == NOT_FOUND
+
+
+def test_legal_scan_reads_dates_through_the_shared_reader() -> None:
+    from app import legal_cl
+
+    found = [d for _, _, d in legal_cl.find_dates("Santiago, quince de setiembre de dos mil veinticinco. 31/02/2025")]
+    assert found == [date(2025, 9, 15)]
+    assert legal_cl.find_dates("Santiago, 3 de ſeptiembre de 2025.") == []
