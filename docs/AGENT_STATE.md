@@ -181,7 +181,7 @@ crean migraciones.
 - Análisis tributario (M19): el libro de compras no filtra que el receptor sea el RUT propio, y el resumen de
   proveedores suma montos en USD con montos en CLP.
 - Alertas (M12): la deduplicación agrupa montos casi iguales; la revisión de vencimientos lee hasta 5.000 filas antes
-  de excluir las ya avisadas y comparte su presupuesto entre organizaciones.
+  de excluir las ya avisadas y tiene un tope de filas por corrida.
 - Jurídico (M20): la evidencia del tribunal se corta en dobles espacios, y una fecha base anterior a la resolución no
   da aviso.
 - Voz (M10): si la síntesis de voz falla se pierde la respuesta escrita.
