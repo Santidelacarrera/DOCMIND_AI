@@ -479,3 +479,93 @@ def test_load_documents_marks_truncation(client: Any, register: Any) -> None:
     with SessionLocal() as db:
         docs, truncated = tax_cl.load_documents(db, uuid.UUID(acct.org), [uuid.UUID(project)], limit=2)
     assert len(docs) == 2 and truncated
+
+
+# ------------------------------------------------------------------------- nota 127 de QA (mejora 127)
+
+
+@pytest.mark.parametrize(
+    ("raw", "is_dte"),
+    [
+        ("33", True), ("61 - Nota de crédito", True), ("Factura Electrónica", True), ("boleta", True),
+        ("Nota de Débito", True), ("Contrato de arriendo", False), ("contrato", False), ("Póliza", False),
+        ("330", False), ("99", False),
+    ],
+)
+def test_is_dte_type_only_for_sii_document_types(raw: str, is_dte: bool) -> None:
+    assert tax_cl.is_dte_type(raw) is is_dte
+
+
+def test_generic_type_field_fills_the_role_only_with_a_dte_type() -> None:
+    contract = doc_of({"tipo": "Contrato de arriendo", "total": 5000})
+    assert "tipo" not in contract.values and contract.tipo is None
+    policy = doc_of({"tipo_documento": "Póliza de seguro", "monto_total": 100})
+    assert policy.tipo is None
+    assert doc_of({"tipo": "Factura Electrónica"}).tipo == "33"
+    assert doc_of({"tipo_documento": "Nota de crédito"}).tipo == "61"
+    # The DTE-specific names keep their value as written, recognized or not.
+    assert doc_of({"tipo_dte": "Documento raro"}).tipo == "documento raro"
+
+
+def test_generic_type_of_a_contract_never_enters_review_suppliers_or_book(client: Any, register: Any) -> None:
+    acct = register()
+    project = acct.project("mixto")
+    add_document(acct, project, {
+        "tipo": f"Contrato de arriendo {SYNTHETIC}", "total": 5000, "fecha": "2026-03-01",
+    }, filename="contrato.pdf")
+    add_document(acct, project, {"tipo_documento": "Póliza", "monto_total": 900}, filename="poliza.pdf")
+    invoice = add_document(acct, project, {
+        "tipo": "Factura Electrónica", "folio": "55", "fecha_emision": "2026-03-02", "emisor_rut": EMISOR_A,
+        "receptor_rut": RECEPTOR, "monto_neto": 1000, "iva": 190, "monto_total": 1190,
+    }, filename="factura.pdf")
+    data = review(client, acct)
+    assert data["documents_reviewed"] == 1
+    assert {n["document_id"] for n in data["not_evaluable"]} <= {invoice}
+    suppliers = get(client, acct, "suppliers").json()
+    assert suppliers["documents_reviewed"] == 1
+    assert [s["emisor_rut"] for s in suppliers["suppliers"]] == [EMISOR_A]
+    rows = list(csv.reader(io.StringIO(get(client, acct, "export", "format=csv").text)))
+    assert len(rows) == 2 and rows[1][0] == "33" and rows[1][-1] == invoice
+
+
+@pytest.mark.parametrize(
+    ("raw", "label"),
+    [
+        ("CLP", "CLP"), ("PESO CL", "CLP"), ("$", "CLP"), ("DOLAR USA", "USD"), ("USD", "USD"),
+        ("Euro", "EUR"), ("UF", "UF"), ("CLF", "UF"), ("peso mexicano", "PESO MEXICANO"),
+    ],
+)
+def test_currency_label(raw: str, label: str) -> None:
+    assert tax_cl.currency_label(raw) == label
+
+
+def test_suppliers_never_add_another_currency_to_the_pesos() -> None:
+    clp = doc_of(dte(folio="1"), "clp")
+    # An export invoice whose currency field says dollars: "12,500" is twelve thousand five hundred.
+    by_field = doc_of(dte(folio="2", tipo_dte="110", moneda="DOLAR USA", monto_neto=None, iva=None,
+                          monto_exento="12,500", monto_total="12,500"), "usd-campo")
+    # No currency field, but the amounts are written in dollars.
+    by_amount = doc_of(dte(folio="3", tipo_dte="110", monto_neto=None, iva=None, monto_exento="US$ 300",
+                           monto_total="US$ 300"), "usd-monto")
+    in_uf = doc_of(dte(folio="4", moneda="UF", monto_neto=10, iva="1,9", monto_total="11,9"), "uf")
+    assert tax_cl.document_currency(clp) == "CLP"
+    assert tax_cl.document_currency(by_field) == tax_cl.document_currency(by_amount) == "USD"
+    data = tax_cl.suppliers([clp, by_field, by_amount, in_uf])
+    assert data["currency"] == "CLP" and data["documents_foreign_currency"] == 3
+    (row,) = data["suppliers"]
+    assert row["documents"] == 4 and row["documents_clp"] == 1 and row["documents_foreign_currency"] == 3
+    # Pesos: only the CLP invoice; nothing converted, nothing counted as missing pesos.
+    assert (row["neto"], row["iva"], row["total"]) == (100000, 19000, 119000)
+    assert row["missing"] == {"neto": 0, "iva": 0, "exento": 1, "total": 0}
+    usd, uf = row["foreign_currency"]["USD"], row["foreign_currency"]["UF"]
+    assert usd["documents"] == 2 and usd["total"] == 12800 and usd["exento"] == 12800
+    assert uf["documents"] == 1 and (uf["neto"], uf["iva"], uf["total"]) == (10, 1.9, 11.9)
+
+
+def test_foreign_credit_note_subtracts_inside_its_own_currency() -> None:
+    invoice = doc_of(dte(folio="1", tipo_dte="110", moneda="USD", monto_neto=None, iva=None,
+                         monto_exento=1000, monto_total=1000), "f")
+    credit = doc_of(dte(folio="2", tipo_dte="112", moneda="USD", monto_neto=None, iva=None,
+                        monto_exento=200, monto_total=200), "nc")
+    (row,) = tax_cl.suppliers([invoice, credit])["suppliers"]
+    assert row["total"] == 0 and row["foreign_currency"]["USD"]["total"] == 800 and row["credit_notes"] == 1
