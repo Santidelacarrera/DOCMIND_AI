@@ -2,11 +2,11 @@
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.core import settings
 from app.ingestion import chunking, docx, formats, pdf, pii, text, vectorstore
-from app.ingestion.embeddings import EgressPolicy, Embedder
+from app.ingestion.embeddings import EgressPolicy, Embedder, RequestEmbeddingCache
 from app.ocr import TesseractProvider, needs_ocr, pages_needing_ocr
 from app.processing import ProcessingError, extract_pdf_pages
 
@@ -65,6 +65,12 @@ class IngestionPipeline:
         key = settings().pii_masking_key
         return pii.PiiMasker(key=key.get_secret_value().encode() if key else None, tenant_id=tenant,
                              extra=self.masker_extra)
+
+    def with_embedding_cache(self) -> "IngestionPipeline":
+        """This pipeline for one request: same store and settings, and an embedder that embeds each distinct
+        (masked) text once (:class:`RequestEmbeddingCache`). The cache goes away with the returned object, so
+        call this per request and never keep the result."""
+        return replace(self, embedder=RequestEmbeddingCache(self.embedder))
 
     def query_vector(self, *, tenant_id: str, question: str) -> list[float]:
         """Embed a search query. It is masked exactly like documents: a question such as
