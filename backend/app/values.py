@@ -140,7 +140,7 @@ def _digits(text: str) -> str | None:
         whole, fraction = text.split(".")
         if not (whole.isdigit() and fraction.isdigit()):
             return None
-        if len(fraction) == 3 and len(whole) <= 3 and whole != "0":
+        if len(fraction) == 3 and len(whole) <= 3 and not whole.startswith("0"):
             return whole + fraction
         return text
     return text if text.isdigit() else None
@@ -154,8 +154,21 @@ def _to_decimal(digits: str, negative: bool) -> Decimal | None:
     return -number if negative else number
 
 
-def read_number(text: str) -> Decimal | None:
-    """A bare number written Chilean first (``-1.234,5``), with an optional sign; None otherwise."""
+def _digits_in(token: str, currency: str | None) -> str | None:
+    """:func:`_digits`, except that amounts in dollars, euros or pounds are written the English way: a
+    comma-grouped integer ("12,500", "1,234,567") is thousands there, not a decimal. "USD 12,5" stays 12.5 and
+    "USD 1.234,56" keeps the Chilean reading."""
+    if currency in _COMMA_THOUSANDS and "." not in token and _grouped(token, ","):
+        return token.replace(",", "")
+    return _digits(token)
+
+
+def read_number(text: str, currency: str | None = None) -> Decimal | None:
+    """A bare number written Chilean first (``-1.234,5``), with an optional sign; None otherwise.
+
+    ``currency`` is the currency written next to the number, when the caller read it apart (a code such as
+    ``USD``, or a word such as ``dólares``): in dollars, euros or pounds a comma-grouped integer is
+    thousands (see :func:`_digits_in`)."""
     if not isinstance(text, str):
         return None
     token = " ".join(unicodedata.normalize("NFKC", text).split())
@@ -163,7 +176,7 @@ def read_number(text: str) -> Decimal | None:
     token = token.lstrip("+-") if token[:1] in "+-" and token[1:2].isdigit() else token
     if not token or not token[0].isdigit():
         return None
-    digits = _digits(token)
+    digits = _digits_in(token, _currency(_fold(currency).strip()) if currency else None)
     return None if digits is None else _to_decimal(digits, negative)
 
 
@@ -201,15 +214,8 @@ def read_amount(value: object) -> Amount | None:
         if "$" not in (pre, post):
             return None
         pre = post = pre if post == "$" else post  # "$ 1.234 CLP": the code says which one
-    token = match["paren"] if match["paren"] is not None else match["num"]
     currency = pre or post
-    if currency in _COMMA_THOUSANDS and "." not in token and _grouped(token, ","):
-        # Amounts in dollars, euros or pounds are written the English way: "USD 12,500" is twelve thousand
-        # five hundred, not 12.5. Only a comma-grouped integer ("12,500", "1,234,567") reads so; "USD 12,5"
-        # stays 12.5 and "USD 1.234,56" keeps the Chilean reading.
-        digits: str | None = token.replace(",", "")
-    else:
-        digits = _digits(token)
+    digits = _digits_in(match["paren"] if match["paren"] is not None else match["num"], currency)
     if digits is None:
         return None
     number = _to_decimal(digits, negative)
