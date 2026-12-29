@@ -627,9 +627,12 @@ def test_a_worker_clock_behind_the_api_does_not_block_approvals(client: Any, reg
 def test_alembic_0025_numbers_the_version_each_job_processes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """0025 adds processing_jobs.document_version and fills it for jobs already there: the newest version of
-    the document created no later than a second after the job (a job a few microseconds older than the version
-    of its own upload still gets that version); a job with no version keeps it null; the downgrade drops it."""
+    """0025 adds processing_jobs.document_version and fills it for jobs already there, in one statement: the
+    newest version of the document created within the second after the job when no other job of the document
+    was created between the two (a job a few microseconds older than the version of its own upload still gets
+    that version), otherwise the newest version created no later than the job. Seguridad #264: a reprocess
+    created half a second before version 2, with version 2's own job between them, keeps 1. A job with no
+    version keeps it null; the downgrade drops it."""
     from app.core import settings
 
     db_url = f"sqlite:///{(tmp_path / 'mig0025.db').as_posix()}"
@@ -642,32 +645,87 @@ def test_alembic_0025_numbers_the_version_each_job_processes(
         cfg.set_main_option("sqlalchemy.url", db_url)
         command.stamp(cfg, "0025_processing_job_document_version")
         command.downgrade(cfg, "0024_automation_rules")
-        assert "document_version" not in {c["name"] for c in inspect(create_engine(db_url)).get_columns(
-            "processing_jobs")}
+        assert "document_version" not in {
+            c["name"] for c in inspect(create_engine(db_url)).get_columns("processing_jobs")
+        }
         base = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
-        org, doc, lone = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        v2_at = base + timedelta(hours=1)
+        org, doc, lone, close, same = (
+            uuid.uuid4(),
+            uuid.uuid4(),
+            uuid.uuid4(),
+            uuid.uuid4(),
+            uuid.uuid4(),
+        )
         first, reprocess, second, orphan = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        close_first, close_reprocess, close_second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        same_first, same_second = uuid.uuid4(), uuid.uuid4()
         with eng.begin() as conn:
-            for number, at in ((1, base), (2, base + timedelta(hours=1))):
-                conn.execute(sa.text(
-                    "INSERT INTO document_versions (id, document_id, version, storage_key, checksum, created_at) "
-                    "VALUES (:id, :doc, :n, 'sintetico/v.pdf', :sum, :at)"
-                ), {"id": uuid.uuid4().hex, "doc": doc.hex, "n": number, "sum": str(number) * 64, "at": at})
+            versions = (
+                (doc, 1, base),
+                (doc, 2, v2_at),
+                (close, 1, base),
+                (close, 2, v2_at),
+                (same, 1, base),
+                (same, 2, v2_at + timedelta(microseconds=3)),
+            )
+            for document, number, at in versions:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO document_versions (id, document_id, version, storage_key, checksum, created_at) "
+                        "VALUES (:id, :doc, :n, 'sintetico/v.pdf', :sum, :at)"
+                    ),
+                    {
+                        "id": uuid.uuid4().hex,
+                        "doc": document.hex,
+                        "n": number,
+                        "sum": str(number) * 64,
+                        "at": at,
+                    },
+                )
             jobs = (
                 (first, doc, 1, base - timedelta(microseconds=5)),
                 (reprocess, doc, 2, base + timedelta(minutes=30)),
-                (second, doc, 3, base + timedelta(hours=1, microseconds=7)),
+                (second, doc, 3, v2_at + timedelta(microseconds=7)),
                 (orphan, lone, 1, base),
+                # Reprocess finished half a second before version 2; version 2's own job sits between them.
+                (close_first, close, 1, base),
+                (close_reprocess, close, 2, v2_at - timedelta(milliseconds=500)),
+                (close_second, close, 3, v2_at - timedelta(microseconds=4)),
+                # Normal uploads: the job at the very instant of its version, and microseconds before it.
+                (same_first, same, 1, base),
+                (same_second, same, 2, v2_at),
             )
             for job_id, document, attempt, at in jobs:
-                conn.execute(sa.text(
-                    "INSERT INTO processing_jobs (id, organization_id, document_id, status, attempt, retry_count, "
-                    "created_at) VALUES (:id, :org, :doc, 'completed', :attempt, 0, :at)"
-                ), {"id": job_id.hex, "org": org.hex, "doc": document.hex, "attempt": attempt, "at": at})
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO processing_jobs (id, organization_id, document_id, status, attempt, retry_count, "
+                        "created_at) VALUES (:id, :org, :doc, 'completed', :attempt, 0, :at)"
+                    ),
+                    {
+                        "id": job_id.hex,
+                        "org": org.hex,
+                        "doc": document.hex,
+                        "attempt": attempt,
+                        "at": at,
+                    },
+                )
         command.upgrade(cfg, "head")
         with eng.connect() as conn:
-            numbers = dict(conn.execute(sa.text("SELECT id, document_version FROM processing_jobs")).all())
-        assert numbers == {first.hex: 1, reprocess.hex: 1, second.hex: 2, orphan.hex: None}
+            numbers = dict(
+                conn.execute(sa.text("SELECT id, document_version FROM processing_jobs")).all()
+            )
+        assert numbers == {
+            first.hex: 1,
+            reprocess.hex: 1,
+            second.hex: 2,
+            orphan.hex: None,
+            close_first.hex: 1,
+            close_reprocess.hex: 1,
+            close_second.hex: 2,
+            same_first.hex: 1,
+            same_second.hex: 2,
+        }
         command.downgrade(cfg, "0024_automation_rules")
         command.upgrade(cfg, "head")
     finally:

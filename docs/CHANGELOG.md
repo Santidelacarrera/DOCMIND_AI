@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Migración 0025: relleno en una sola sentencia y reprocesos justo antes de una versión
+- El relleno de `processing_jobs.document_version` para trabajos anteriores es ahora un solo `UPDATE` con subconsultas correlacionadas (PostgreSQL y SQLite), sin una consulta por trabajo ni filas cargadas en memoria (QA).
+- Regla ajustada (seguridad): un trabajo recibe la versión creada dentro del segundo siguiente solo si ningún otro trabajo del mismo documento se creó entre ambos; si no, la versión más nueva creada hasta el momento del trabajo. Un reproceso creado medio segundo antes de la versión 2, con el trabajo de esa versión entre medio, queda en 1. Solo cambia bases que aún no aplicaron 0025; sigue siendo idempotente y el downgrade no cambia.
+
 ### Recalcular los valores buscables con el lector actual
 - Nuevo `backend/scripts/reindex_field_values.py [--organization-id <uuid>] [--batch-size 200] [--dry-run]`: reescribe las filas de `document_field_index` que guardan una lectura anterior de montos o fechas (de antes del lector único o de #237), para que los filtros de búsqueda, el panel financiero y las alertas coincidan con los documentos nuevos. Sin migración y sin llamar al LLM.
 - Toma la última extracción completada de cada documento vivo (con las correcciones de las personas) y reescribe sus filas por el mismo camino que una extracción nueva (`field_index.refresh_document`), solo cuando difieren: correrlo dos veces no cambia nada la segunda. Salta los documentos eliminados, los que no tienen extracción completada y los que en ese momento se están borrando, procesando o corrigiendo (sin esperarlos; quedan para la pasada siguiente); `--dry-run` solo cuenta los documentos que cambiarían. Confirma por lotes e imprime una línea JSON con documentos vistos, cambiados, sin cambios y saltados.
