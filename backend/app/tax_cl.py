@@ -801,11 +801,13 @@ def purchase_book_scope(docs: Sequence[TaxDocument], own_rut: str | None) -> tup
     ``receptor_mismatch`` (a valid receiver RUT that is another one), ``receptor_missing`` (no receiver RUT
     extracted) and ``receptor_invalid`` (a receiver value that is not a valid RUT).
 
-    A factura de compra (type 46) is issued by the buyer, so it enters when its issuer RUT is the organization's
-    own, whatever its receiver. Credit and debit notes over a factura de compra are not told apart from other
-    notes: they enter only by their receiver, like any other document."""
+    A factura de compra (type 46) is issued by the buyer and its receiver is the seller, so it is decided by its
+    issuer alone and never by its receiver: it enters when its issuer RUT is the organization's own, and any
+    other one (another issuer, or no valid issuer RUT) is counted as ``purchase_invoice_not_own``. Credit and
+    debit notes over a factura de compra are not told apart from other notes: they enter only by their
+    receiver, like any other document."""
     canonical = rut_module.normalize(own_rut) if own_rut else None
-    excluded = {"receptor_mismatch": 0, "receptor_missing": 0, "receptor_invalid": 0}
+    excluded = {"receptor_mismatch": 0, "receptor_missing": 0, "receptor_invalid": 0, "purchase_invoice_not_own": 0}
     if canonical is None:
         kept = list(docs)
     else:
@@ -815,7 +817,9 @@ def purchase_book_scope(docs: Sequence[TaxDocument], own_rut: str | None) -> tup
                 issuer = doc.get("emisor_rut")
                 if issuer is not None and issuer.rut == canonical:
                     kept.append(doc)
-                    continue
+                else:
+                    excluded["purchase_invoice_not_own"] += 1
+                continue
             receiver = doc.get("receptor_rut")
             if receiver is None:
                 excluded["receptor_missing"] += 1

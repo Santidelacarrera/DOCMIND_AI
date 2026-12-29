@@ -75,7 +75,12 @@ type PurchaseBookScope = {
   own_rut: string | null;
   documents_reviewed: number;
   documents_included: number;
-  excluded: { receptor_mismatch: number; receptor_missing: number; receptor_invalid: number };
+  excluded: {
+    receptor_mismatch: number;
+    receptor_missing: number;
+    receptor_invalid: number;
+    purchase_invoice_not_own?: number;
+  };
 };
 
 type Tab = "findings" | "suppliers" | "export";
@@ -353,7 +358,8 @@ function PurchaseBookNotice({ scope }: { scope: PurchaseBookScope }) {
     );
   }
   const { receptor_mismatch, receptor_missing, receptor_invalid } = scope.excluded;
-  const left = receptor_mismatch + receptor_missing + receptor_invalid;
+  const notOwnPurchase = scope.excluded.purchase_invoice_not_own ?? 0;
+  const left = receptor_mismatch + receptor_missing + receptor_invalid + notOwnPurchase;
   return (
     <AlertBanner tone={left > 0 ? "neutral" : "ok"}>
       Libro de compras de la organización con RUT {scope.own_rut}: {scope.documents_included} de{" "}
@@ -364,6 +370,7 @@ function PurchaseBookNotice({ scope }: { scope: PurchaseBookScope }) {
           Quedan fuera {left}:
           {receptor_mismatch > 0 && ` ${receptor_mismatch} con otro RUT receptor;`}
           {receptor_missing > 0 && ` ${receptor_missing} sin RUT receptor extraído;`}
+          {notOwnPurchase > 0 && ` ${notOwnPurchase} factura(s) de compra no emitidas por tu RUT;`}
           {receptor_invalid > 0 && ` ${receptor_invalid} con un RUT receptor que no es válido;`} revísalos en
           Hallazgos o en cada documento.
         </>

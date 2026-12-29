@@ -281,7 +281,12 @@ def test_scope_without_own_rut_keeps_every_document() -> None:
         "own_rut": None,
         "documents_reviewed": 2,
         "documents_included": 2,
-        "excluded": {"receptor_mismatch": 0, "receptor_missing": 0, "receptor_invalid": 0},
+        "excluded": {
+            "receptor_mismatch": 0,
+            "receptor_missing": 0,
+            "receptor_invalid": 0,
+            "purchase_invoice_not_own": 0,
+        },
     }
 
 
@@ -307,6 +312,7 @@ def test_scope_with_own_rut_counts_each_reason_apart() -> None:
         "receptor_mismatch": 1,
         "receptor_missing": 1,
         "receptor_invalid": 1,
+        "purchase_invoice_not_own": 0,
     }
 
 
@@ -326,13 +332,22 @@ def test_scope_keeps_a_purchase_invoice_the_organization_issued() -> None:
         doc("compra-propia", "46", OWN_DOTTED, OTHER),
         doc("compra-sin-receptor", "Factura de compra electrónica", OWN, None),
         doc("compra-ajena", "46", OTHER, OTHER),
+        # A 46 issued by someone else to the organization is a sale for it (the receiver is the seller).
+        doc("venta-por-compra-ajena", "46", OTHER, OWN),
+        doc("compra-sin-emisor", "46", None, OWN),
+        doc("compra-emisor-invalido", "46", invalid_rut("76123456"), OWN),
         doc("factura-emitida", "33", OWN, OTHER),
         doc("factura-recibida", "33", OTHER, OWN),
     ]
     kept, scope = tax_cl.purchase_book_scope(docs, OWN)
     assert [d.document_id for d in kept] == ["compra-propia", "compra-sin-receptor", "factura-recibida"]
     assert scope["documents_included"] == 3
-    assert scope["excluded"] == {"receptor_mismatch": 2, "receptor_missing": 0, "receptor_invalid": 0}
+    assert scope["excluded"] == {
+        "receptor_mismatch": 1,
+        "receptor_missing": 0,
+        "receptor_invalid": 0,
+        "purchase_invoice_not_own": 4,
+    }
 
 
 def _book_ids(client: Any, acct: Account) -> tuple[list[str], Any]:
@@ -359,6 +374,7 @@ def test_purchase_book_without_rut_is_unchanged_and_says_so(client: Any, registe
         "receptor_mismatch": 0,
         "receptor_missing": 0,
         "receptor_invalid": 0,
+        "purchase_invoice_not_own": 0,
     }
 
 
@@ -394,6 +410,7 @@ def test_purchase_book_with_rut_keeps_only_documents_received_by_it(
         "receptor_mismatch": 1,
         "receptor_missing": 1,
         "receptor_invalid": 1,
+        "purchase_invoice_not_own": 0,
     }
     # The review and the supplier summary still read every document.
     assert get(client, acct, "review").json()["documents_reviewed"] == 5

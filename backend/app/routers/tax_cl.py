@@ -151,6 +151,7 @@ def tax_export(
         "X-DocuMind-Own-Rut-Configured": "true" if scope["own_rut_configured"] else "false",
         "X-DocuMind-Excluded-Receptor-Mismatch": str(scope["excluded"]["receptor_mismatch"]),
         "X-DocuMind-Excluded-Receptor-Missing": str(scope["excluded"]["receptor_missing"]),
+        "X-DocuMind-Excluded-Purchase-Invoice-Not-Own": str(scope["excluded"]["purchase_invoice_not_own"]),
         "X-DocuMind-Excluded-Receptor-Invalid": str(scope["excluded"]["receptor_invalid"]),
     }
     if truncated:
