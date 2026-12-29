@@ -11,7 +11,10 @@ One amount per document, never the sum of all its amount fields (a total plus it
 would be counted twice):
 
 * the amount fields are the ones ``field_index.name_matches`` accepts with ``AMOUNT_CONTAINS`` /
-  ``AMOUNT_TOKENS`` (or exactly ``field`` when the caller names one);
+  ``AMOUNT_TOKENS`` (or exactly ``field`` when the caller names one), except counts: a name with a
+  "_" part in ``COUNT_TOKENS`` (``total_items``, ``cantidad_items``, ``num_items``, ``total_lineas``,
+  ``qty_total``) or containing one of ``COUNT_CONTAINS`` (``totalitems``) is a number of things, not
+  an amount, and is never read as one;
 * a "total" field wins (``total_amount``, ``monto_total``, ``mnttotal``..., then any other name with
   "total" that is not a subtotal); without one, the document's only amount field;
 * two different values at the same rank (``monto_neto`` and ``iva`` with no total) make the document
@@ -19,8 +22,10 @@ would be counted twice):
 * only Chilean pesos are amounts (``field_index.parse_number``): a chosen value in another currency
   ("USD 1.000") or not readable as a number is counted as *not CLP*; a document whose currency field
   says something other than pesos ("PESO CL" or "clp $" are pesos), or whose chosen amount field names
-  another currency as a whole "_" part (``total_usd``, ``monto_uf``), is counted as *foreign currency*.
-  Neither adds to any total, to a supplier's total or to the distribution.
+  another currency as a whole "_" part (``total_usd``, ``monto_uf``) or ends with a currency code
+  written together with the rest of the name (``totalusd``, ``montouf``, ``valorclf``; only at the end,
+  so "refuerzo" holds no "uf"), is counted as *foreign currency*. Neither adds to any total, to a
+  supplier's total or to the distribution.
 
 Credit notes
 ------------
@@ -46,7 +51,9 @@ Row cap
 At most ``MAX_DOCUMENTS`` documents (newest first) and ``MAX_ROWS`` index rows of each kind (amount
 rows, and date / RUT / currency / type / name rows) are read. The cap stops at whole documents: a
 document whose rows would cross it is left out entirely, with every newer one kept and every older
-one left out too, counted under ``excluded.row_limit``, and ``truncated`` is true.
+one left out too, counted under ``excluded.row_limit``, and ``truncated`` is true. A document that
+alone has more rows of one kind than the cap is the exception: it is left out (and counted under
+``excluded.row_limit``) without using any of the cap, so the documents around it are still read.
 
 The document's date is the first indexed date of the same extraction, preferring an issue date
 (``fecha_emision``, ``issue_date``...) over a due or payment date. A document without one is counted
@@ -58,7 +65,6 @@ confidence is missing or below ``confidence_review_threshold`` (the same thresho
 to review in ``app.validation``), and how many a person corrected by hand.
 """
 
-import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -94,15 +100,27 @@ SUPPLIER_HINTS = ("emisor", "proveedor", "supplier", "vendor", "issuer", "seller
 RECEIVER_HINTS = ("receptor", "recep", "cliente", "customer", "buyer", "comprador", "recipient")
 NAME_HINTS = ("nombre", "name", "razon", "rznsoc")
 SUPPLIER_NAME_EXACT = ("rznsoc", "rznsocemisor")
-CURRENCY_FIELDS = ("currency", "moneda", "tipo_moneda", "divisa", "currency_code", "codigo_moneda", "tpomoneda")
-# A currency value is pesos when every word in it is one of these ("CLP", "$", "PESO CL", "clp $").
-CLP_TOKENS = frozenset({"clp", "$", "peso", "pesos", "chileno", "chilenos", "chilena", "cl", "chile", "de"})
-_CURRENCY_TOKEN = re.compile(r"[a-z]+|\$")
+# Currency fields and the pesos test are shared with the tax review (``app.tax_cl``).
+CURRENCY_FIELDS = tax_cl.CURRENCY_FIELDS
+CLP_TOKENS = tax_cl.CLP_TOKENS
+is_clp_text = tax_cl.is_clp_text
 # An amount field whose name has one of these as a whole "_" part is in another currency.
 FOREIGN_NAME_TOKENS = frozenset({
-    "usd", "us", "dolar", "dolares", "dollar", "dollars", "eur", "euro", "euros", "uf", "utm", "gbp",
+    "usd", "us", "dolar", "dolares", "dollar", "dollars", "eur", "euro", "euros", "uf", "clf", "utm", "gbp",
     "ars", "pen", "mxn", "brl", "cop",
 })
+# The same, written together at the end of the name ("totalusd", "montouf"). Only codes and words that
+# no usual Spanish or English field name ends with ("us", "pen", "cop", "ars" do: "bonus", "open").
+FOREIGN_NAME_SUFFIXES = (
+    "usd", "dolar", "dolares", "dollar", "dollars", "eur", "euro", "euros", "uf", "clf", "utm", "gbp",
+    "mxn", "brl",
+)
+# A field that counts things (items, lines, units) is not an amount even when its name says "total".
+COUNT_TOKENS = frozenset({
+    "items", "lineas", "lines", "unidades", "units", "qty", "quantity", "count", "cantidad", "cant", "num",
+    "nro", "numero", "number",
+})
+COUNT_CONTAINS = ("items", "cantidad", "quantity")
 # Credit notes (see the module docstring).
 TYPE_FIELDS = ("tipo_dte", "tipodte", "tipo_documento", "document_type", "doc_type")
 CREDIT_NOTE_TYPES = tax_cl.CREDIT_NOTE_TYPES
@@ -167,8 +185,15 @@ def normalize_field(name: str | None) -> str | None:
     return cleaned or None
 
 
+def is_count_field(name: str) -> bool:
+    """A number of things (``total_items``, ``cantidad_items``, ``num_items``), never an amount."""
+    return field_index.name_matches(name, COUNT_CONTAINS, tuple(sorted(COUNT_TOKENS)))
+
+
 def is_amount_field(name: str) -> bool:
-    return field_index.name_matches(name, field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS)
+    return field_index.name_matches(name, field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS) and not (
+        is_count_field(name)
+    )
 
 
 def amount_rank(name: str) -> int:
@@ -197,20 +222,26 @@ def _contains_any(column: Any, hints: tuple[str, ...]) -> Any:
     return or_(*[column.contains(h, autoescape=True) for h in hints])
 
 
+def _name_sql(column: Any, contains: Sequence[str], tokens: Sequence[str]) -> Any:
+    """SQL twin of ``field_index.name_matches``: a "contains" hint anywhere, a token only as a whole
+    "_"-separated part (same rule as ``routers.documents``)."""
+    tests = [column.contains(h, autoescape=True) for h in contains]
+    for token in tokens:
+        tests += [
+            column == token,
+            column.startswith(f"{token}_", autoescape=True),
+            column.endswith(f"_{token}", autoescape=True),
+            column.contains(f"_{token}_", autoescape=True),
+        ]
+    return or_(*tests)
+
+
 def _amount_name_sql(index: Any, name: str | None) -> Any:
     if name:
         return index.field_name == name
-    # Same rule as field_index.name_matches (and routers.documents): a "contains" hint anywhere, a
-    # token only as a whole "_"-separated part.
-    tests = [index.field_name.contains(h, autoescape=True) for h in field_index.AMOUNT_CONTAINS]
-    for token in field_index.AMOUNT_TOKENS:
-        tests += [
-            index.field_name == token,
-            index.field_name.startswith(f"{token}_", autoescape=True),
-            index.field_name.endswith(f"_{token}", autoescape=True),
-            index.field_name.contains(f"_{token}_", autoescape=True),
-        ]
-    return or_(*tests)
+    amount = _name_sql(index.field_name, field_index.AMOUNT_CONTAINS, field_index.AMOUNT_TOKENS)
+    count = _name_sql(index.field_name, COUNT_CONTAINS, sorted(COUNT_TOKENS))
+    return and_(amount, ~count)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -369,7 +400,8 @@ def _read_whole_documents(
     """Rows of ``docs`` (newest first) up to ``MAX_ROWS`` of each kind, stopping at whole documents.
 
     Rows are read ``_CHUNK`` documents at a time, so each document's rows are all in hand before it
-    is counted against the cap. Returns the documents kept (a prefix of ``docs``) and their rows."""
+    is counted against the cap. Returns the documents kept (a prefix of ``docs``, less any document that
+    alone is over the cap) and their rows."""
     kept: list[Any] = []
     by_doc: dict[uuid.UUID, list[Any]] = {}
     aux_by_doc: dict[uuid.UUID, list[Any]] = {}
@@ -381,6 +413,8 @@ def _read_whole_documents(
         aux = _group(db.execute(_aux_rows_query(q, ids)).all())
         for doc in chunk:
             rows, extra = amounts.get(doc.id, []), aux.get(doc.id, [])
+            if len(rows) > MAX_ROWS or len(extra) > MAX_ROWS:
+                continue  # alone over the cap: left out, without pushing out the documents that fit
             if used_amounts + len(rows) > MAX_ROWS or used_aux + len(extra) > MAX_ROWS:
                 return kept, by_doc, aux_by_doc
             used_amounts += len(rows)
@@ -406,12 +440,6 @@ def _in_range(value: date | None, date_from: date | None, date_to: date | None) 
     return (date_from is None or value >= date_from) and (date_to is None or value <= date_to)
 
 
-def is_clp_text(text: str) -> bool:
-    """Whether a currency field's (folded) value names Chilean pesos: "CLP", "$", "PESO CL", "clp $"."""
-    tokens = _CURRENCY_TOKEN.findall(text)
-    return bool(tokens) and set(tokens) <= CLP_TOKENS
-
-
 def _foreign_currency(rows: list[Any]) -> bool:
     return any(
         r.field_name in CURRENCY_FIELDS and r.value_text is not None and not is_clp_text(r.value_text) for r in rows
@@ -419,7 +447,12 @@ def _foreign_currency(rows: list[Any]) -> bool:
 
 
 def _foreign_name(name: str) -> bool:
-    return any(part in FOREIGN_NAME_TOKENS for part in name.split("_"))
+    """Whether an amount field's name says another currency: a whole "_" part (``total_usd``) or a code
+    written together at its end (``totalusd``, ``montouf``), never inside a word ("refuerzo")."""
+    if any(part in FOREIGN_NAME_TOKENS for part in name.split("_")):
+        return True
+    last = name.rsplit("_", 1)[-1]
+    return any(last.endswith(suffix) and len(last) > len(suffix) for suffix in FOREIGN_NAME_SUFFIXES)
 
 
 def is_credit_note(rows: list[Any], category: str | None) -> bool:
