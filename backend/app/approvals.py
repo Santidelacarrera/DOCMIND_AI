@@ -468,6 +468,61 @@ def fields_changed_since(db: Session, org_id: uuid.UUID, request: ApprovalReques
     return any(previous != new for previous, new in rows)
 
 
+def cancel_if_stale(
+    db: Session,
+    org_id: uuid.UUID,
+    document_id: uuid.UUID,
+    *,
+    actor_id: uuid.UUID | None,
+    api_key_id: uuid.UUID | None = None,
+    automation_rule_id: uuid.UUID | None = None,
+) -> uuid.UUID | None:
+    """Cancel the document's pending request when it can no longer be approved because a newer completed
+    extraction run replaced the one it signs off (the document was reprocessed) or that run is gone. Returns
+    the id of the request cancelled, or ``None`` (nothing pending, or the pending request is still current).
+
+    Such a request only answers 409 ``APPROVAL_RUN_CHANGED`` to every approval, yet it blocked a new request
+    (``APPROVAL_ALREADY_PENDING``; QA #257, reprocessing the same content). Its earlier approvals were given
+    on other data, so they are not carried over. The row is locked and moved through :func:`move` like
+    :func:`cancel_for_new_version`, and audited as ``approval_request.cancelled_as_stale`` with who opened the
+    new request (a person, an API key, or the automation rule). It does not fire ``approval.completed``."""
+    request = db.scalar(
+        select(ApprovalRequest)
+        .where(
+            ApprovalRequest.organization_id == org_id,
+            ApprovalRequest.document_id == document_id,
+            ApprovalRequest.status == PENDING,
+        )
+        .with_for_update()
+    )
+    if request is None:
+        return None
+    latest = latest_completed_run_id(db, org_id, document_id)
+    if request.extraction_run_id is not None and request.extraction_run_id == latest:
+        return None
+    step = request.current_step
+    if not move(db, request, step, status=CANCELLED):
+        return None
+    db.add(
+        AuditLog(
+            organization_id=org_id,
+            actor_id=actor_id,
+            action="approval_request.cancelled_as_stale",
+            target_type="approval_request",
+            target_id=str(request.id),
+            metadata_={
+                "document_id": str(document_id),
+                "step": step,
+                "previous_run_id": str(request.extraction_run_id) if request.extraction_run_id else None,
+                "current_run_id": str(latest) if latest else None,
+                "api_key_id": str(api_key_id) if api_key_id else None,
+                "automation_rule_id": str(automation_rule_id) if automation_rule_id else None,
+            },
+        )
+    )
+    return request.id
+
+
 def cancel_for_new_version(
     db: Session,
     org_id: uuid.UUID,

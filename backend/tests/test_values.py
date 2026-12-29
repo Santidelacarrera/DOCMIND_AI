@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app import clause_compare, field_index, timeline, values
+from app.reports import parsing
 from app.agent import tools
 from app.reports import parsing
 
@@ -247,3 +248,10 @@ def test_clause_comparison_sees_the_same_dollar_amount_written_two_ways() -> Non
     first = [kv.norm for kv in clause_compare.extract_key_values("Monto: USD 12,500.") if kv.kind == "monto"]
     second = [kv.norm for kv in clause_compare.extract_key_values("Monto: USD 12.500.") if kv.kind == "monto"]
     assert first == second == ["USD 12500"]
+
+
+@pytest.mark.parametrize("text", ["Vence el 15 ſep 2026.", "Firmado el ſeptiembre 3, 2026."])
+def test_report_date_scan_skips_a_month_that_only_folds_to_one(text: str) -> None:
+    """Seguridad #267: IGNORECASE matched "ſ" (long s) as "s", the month table had no such key and the scan
+    raised KeyError, failing reports and the legal module on a document with that character."""
+    assert parsing.find_dates(text) == []

@@ -23,6 +23,7 @@ from app.models import (
     AutomationRule,
     AutomationRun,
     Document,
+    ExtractionRun,
     JobStatus,
     OrganizationMember,
     ProcessingJob,
@@ -224,6 +225,66 @@ def test_low_confidence_condition_and_request_approval_action(client: Any, regis
     runs = _runs_of(rule["id"])
     assert sorted(r.detail or "" for r in runs) == ["request_approval:ALREADY_PENDING",
                                                     "request_approval:APPROVAL_REQUESTED"]
+
+
+def test_request_approval_replaces_a_request_left_behind_by_a_reprocess(client: Any, register: Any) -> None:
+    """QA #257 (mejora 134): reprocessing the same content left the old request pending and the rule answered
+    ALREADY_PENDING. Now the rule cancels the stale request (audited with the rule) and opens one on the new run."""
+    o = Org(client, register)
+    o.workflow()
+    rule = o.made("document.processed", [{"type": "request_approval"}])
+    document = o.process()
+    with SessionLocal() as db:
+        [old] = db.scalars(select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document)))
+    reprocess = o.client.post(
+        f"/api/v1/documents/{document}/process?organization_id={o.org}", headers=o.owner.headers
+    )
+    assert reprocess.status_code == 202, reprocess.text
+    worker.process_document.run(reprocess.json()["job_id"])  # type: ignore[attr-defined]
+    assert sorted(r.detail or "" for r in _runs_of(rule["id"])) == [
+        "request_approval:APPROVAL_REQUESTED", "request_approval:APPROVAL_REQUESTED"]
+    with SessionLocal() as db:
+        rows = db.scalars(select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document))).all()
+        by_status = {r.status: r for r in rows}
+        assert set(by_status) == {"cancelled", "pending"} and by_status["cancelled"].id == old.id
+        latest = db.scalar(
+            select(ExtractionRun.id).where(ExtractionRun.document_id == uuid.UUID(document))
+            .order_by(ExtractionRun.created_at.desc())
+        )
+        assert by_status["pending"].extraction_run_id == latest
+        [audit] = db.scalars(select(AuditLog).where(AuditLog.action == "approval_request.cancelled_as_stale"))
+        assert audit.actor_id is None and audit.metadata_["automation_rule_id"] == rule["id"]
+
+
+def test_request_approval_on_another_flow_is_audited(client: Any, register: Any) -> None:
+    """Seguridad y QA #257 (mejora 137): a rule that names a flow other than the one that applies to the
+    document (both apply) is audited as approval_request.workflow_override, with the rule; the flow that
+    applies is not audited."""
+    o = Org(client, register)
+    general = o.workflow()
+    project_flow = o.client.post(
+        f"/api/v1/approvals/workflows?organization_id={o.org}",
+        json={"name": "Proyecto", "applies_to": "any", "project_id": o.project,
+              "steps": [{"name": "Revisión", "min_role": "member", "required_approvals": 1}]},
+        headers=o.owner.headers,
+    )
+    assert project_flow.status_code == 201, project_flow.text
+    named = o.made("document.processed", [{"type": "request_approval", "workflow_id": general}])
+    first = o.process()
+    with SessionLocal() as db:
+        [request] = db.scalars(select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(first)))
+        assert str(request.workflow_id) == general
+        [audit] = db.scalars(select(AuditLog).where(AuditLog.action == "approval_request.workflow_override"))
+        assert audit.target_id == str(request.id) and audit.actor_id is None
+        assert audit.metadata_["automation_rule_id"] == named["id"]
+        assert audit.metadata_["expected_workflow_id"] == str(project_flow.json()["id"])
+    o.client.patch(f"/api/v1/automations/rules/{named['id']}?organization_id={o.org}", json={"active": False},
+                   headers=o.owner.headers)
+    o.made("document.processed", [{"type": "request_approval"}])
+    o.process(filename="otra-factura-sintetica.pdf")
+    with SessionLocal() as db:
+        assert len(db.scalars(select(AuditLog).where(
+            AuditLog.action == "approval_request.workflow_override")).all()) == 1
 
 
 def test_extraction_corrected_with_date_condition(client: Any, register: Any) -> None:
