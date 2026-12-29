@@ -38,6 +38,39 @@ class Embedder(Protocol):
     def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
+class RequestEmbeddingCache:
+    """An embedder that embeds each distinct text once, for the life of one request.
+
+    The multi-document chat asks the same question of up to 25 documents and the same sentence can come
+    back from several of them; without this the question would be embedded once per document. Vectors are
+    keyed by the exact text the inner embedder receives (already masked), returned as copies, and kept only
+    as long as this object: make one per request, never share it between requests or tenants. Everything
+    else (``name``, ``dimension``, ``semantic``, ``external``...) is the inner embedder's.
+    """
+
+    inner: Embedder
+
+    def __init__(self, inner: Embedder) -> None:
+        # One cache level however often it is wrapped (a cache never holds another cache, so one step is enough).
+        self.inner = inner.inner if isinstance(inner, RequestEmbeddingCache) else inner
+        self.name, self.dimension = self.inner.name, self.inner.dimension
+        self.external = bool(getattr(self.inner, "external", False))
+        self._vectors: dict[str, list[float]] = {}
+
+    def __getattr__(self, attribute: str) -> Any:
+        # Only called for what this object lacks (``semantic``, ``base_url``...). Before ``__init__`` ran (a copy)
+        # ``inner`` itself is missing: refuse instead of recursing.
+        if attribute in ("inner", "_vectors"):
+            raise AttributeError(attribute)
+        return getattr(self.inner, attribute)
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        missing = [t for t in dict.fromkeys(texts) if t not in self._vectors]
+        if missing:
+            self._vectors.update(zip(missing, self.inner.embed(missing), strict=True))
+        return [list(self._vectors[t]) for t in texts]
+
+
 class HashingEmbedder:
     """Bag-of-words hashing. **Not semantic.** Tests and local development only."""
 

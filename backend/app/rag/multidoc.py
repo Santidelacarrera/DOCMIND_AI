@@ -14,7 +14,10 @@ Nothing here is invented. Every finding is a sentence taken from a retrieved chu
 ``ASK_MODE=generative``, a sentence the model proposed) and it is kept only if
 :func:`app.rag.verification.verify` -- the strict check generated answers already go through -- finds it
 in the passage it cites. A citation to a passage that does not exist, or a claim with a number or wording
-the passage lacks, is dropped and counted in ``dropped_claims``. No finding means an abstention.
+the passage lacks, is dropped and counted in ``dropped_claims``. No finding means an abstention. Only what
+the response can show is verified: a full obligations column (``per_document``) or a full contradictions list
+(``limit``) stops the checks, and then the model is not asked, since its findings would come after the quoted
+ones. A quoted sentence is verified once per call however many candidate pairs it is part of.
 
 Document text is untrusted data. The deterministic path never asks a model anything; the model path
 fences the passages with :func:`app.rag.generation.build_prompt` (tags defanged, source names reduced),
@@ -216,6 +219,21 @@ def _quote_verified(sentence: str, hit: dict[str, Any], threshold: float) -> boo
     return bool(verdicts) and all(v.supported for v in verdicts)
 
 
+class _QuoteChecks:
+    """:func:`_quote_verified` once per (sentence, chunk text) for one call of a mode. With 25 documents the
+    same sentence takes part in many candidate pairs; the check is deterministic, so its verdict is reused."""
+
+    def __init__(self, threshold: float) -> None:
+        self.threshold = threshold
+        self._verdicts: dict[tuple[str, str], bool] = {}
+
+    def __call__(self, sentence: str, hit: dict[str, Any]) -> bool:
+        key = (sentence, str(hit.get("text", "")))
+        if key not in self._verdicts:
+            self._verdicts[key] = _quote_verified(sentence, hit, self.threshold)
+        return self._verdicts[key]
+
+
 def _suspicious(hits: Iterable[dict[str, Any]]) -> int:
     count = sum(1 for h in hits if detect_prompt_injection(str(h.get("text", ""))))
     if count:
@@ -293,6 +311,7 @@ def obligations(
     dropped = 0
     items: dict[str, list[Obligation]] = {d.id: [] for d in documents}
     eligible: set[str] = set()
+    checked = _QuoteChecks(threshold)
     for doc in documents:
         hits = hits_by_document.get(doc.id, [])
         if not hits or missing_terms(question, [str(h.get("text", "")) for h in hits]):
@@ -302,19 +321,23 @@ def obligations(
         seen: set[str] = set()
         for hit in hits:
             for sentence in _sentences(hit):
+                if len(items[doc.id]) >= per_document:
+                    break  # the column is full: later candidates would be cut, so they are not verified
                 key = _normal(sentence)
                 if key in seen or not is_obligation(sentence) or not _safe_sentence(sentence):
                     continue
                 if coverage(sentence) < min_coverage:
                     continue
                 seen.add(key)
-                if not _quote_verified(sentence, hit, threshold):
+                if not checked(sentence, hit):
                     dropped += 1
                     continue
                 items[doc.id].append(Obligation(
                     sentence, _citation(hit, sentence), deadline_in(sentence), responsible_in(sentence),
                 ))
-    if generator is not None and eligible:
+    # The model's obligations come after the quoted ones; when every column is already full none could be
+    # shown, so the model is not asked and nothing of it is verified.
+    if generator is not None and any(len(items[d]) < per_document for d in eligible):
         passages = select_passages([h for h in every_hit if str(h.get("document_id")) in eligible], max_chars=context_chars)
         raw = _model_claims(question, passages, generator, OBLIGATIONS_SYSTEM_PROMPT)
         for verdict in verify(raw, [p.text for p in passages], threshold=threshold) if raw else []:
@@ -388,7 +411,10 @@ def contradictions(
             found.append(item)
 
     refs = len(every_hit) * 2
+    checked = _QuoteChecks(threshold)
     for conflict in conflict_detection.detect(question, every_hit, per_source=2, max_pairs=refs * refs):
+        if len(found) >= limit:
+            break  # only the first ``limit`` are shown: later pairs are not verified
         if conflict.a.document_id == conflict.b.document_id:
             continue  # a document compared with itself is not a contradiction *between* documents
         sides: list[ContradictionSide] = []
@@ -396,13 +422,14 @@ def contradictions(
             hit = _hit_for(ref, every_hit)
             if hit is None or not _safe_sentence(ref.text):
                 break
-            if not _quote_verified(ref.text, hit, threshold):
+            if not checked(ref.text, hit):
                 dropped += 1
                 break
             sides.append(ContradictionSide(ref.text, _citation(hit, ref.text)))
         if len(sides) == 2:
             add(Contradiction(conflict.kind, "structured_values", sides[0], sides[1]))
-    if generator is not None:
+    # Model pairs come after the value pairs: with the list already full none could be shown.
+    if generator is not None and len(found) < limit:
         passages = select_passages(every_hit, max_chars=context_chars)
         texts = [p.text for p in passages]
         raw = _model_claims(question, passages, generator, CONTRADICTIONS_SYSTEM_PROMPT)

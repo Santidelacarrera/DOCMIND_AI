@@ -152,6 +152,27 @@ def test_obligations_list_duty_deadline_and_party_per_document(case: dict[str, A
             assert item["text"] in "\n".join(DOC_A if doc == "a" else DOC_B)
 
 
+def test_the_question_is_embedded_once_per_request(
+    case: dict[str, Any], env: IngestionPipeline, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acct = case["acct"]
+    texts: list[str] = []
+    real = env.embedder.embed
+
+    def counted(batch: Any) -> list[list[float]]:
+        texts.extend(batch)
+        return real(batch)
+
+    monkeypatch.setattr(env.embedder, "embed", counted)
+    ids = [case["a"], case["b"], case["c"]]
+    for mode, question in (("compare", FINE_Q), ("contradictions", FINE_Q), ("obligations", OBLIGATIONS_Q)):
+        texts.clear()
+        res = _ask(acct, {"question": question, "mode": mode, "document_ids": ids})
+        assert res.status_code == 200, (mode, res.text)
+        # Once for the three documents, not once per document.
+        assert texts.count(env.mask_query(tenant_id=acct.org, question=question)) == 1, mode
+
+
 # ------------------------------------------------------------------------------------------- abstention
 def test_each_mode_abstains_without_evidence(case: dict[str, Any]) -> None:
     acct = case["acct"]
