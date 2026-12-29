@@ -5,7 +5,7 @@ Before this module each caller had its own reader and they disagreed on the same
 below pin the Chilean-first reading and check that every caller now gives the same answer.
 """
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -57,6 +57,7 @@ from app.reports import parsing
         ("1 234 567", "1234567", None),
         ("1\u00a0234\u00a0567,50", "1234567.50", None),
         ("0.234", "0.234", None),
+        ("000.123", "0.123", None),  # a group of thousands never starts with a zero
         ("1234.567", "1234.567", None),
         ("12,500", "12.5", None),
         ("1,234,567", "1234567", None),
@@ -112,7 +113,7 @@ def test_read_number_is_the_bare_number_reader() -> None:
         ("March 3, 2025", date(2025, 3, 3)),
         ("marzo 3, 2025", date(2025, 3, 3)),
         (date(2025, 3, 3), date(2025, 3, 3)),
-        (datetime(2025, 3, 3, 10, 30), date(2025, 3, 3)),
+        (datetime(2025, 3, 3, 10, 30, tzinfo=UTC), date(2025, 3, 3)),
     ],
 )
 def test_read_date_reads_day_first_and_month_names(raw: Any, expected: date) -> None:
@@ -222,3 +223,27 @@ def test_every_caller_refuses_the_same_non_dates(raw: str) -> None:
     assert field_index.parse_date(raw) is None
     assert timeline.parse_date(raw) is None
     assert parsing.parse_date_value(raw) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("El precio es USD 12,500 al año.", "USD 12500"),
+        ("Se paga US$ 1,500 al inicio.", "USD 1500"),
+        ("Un total de 12,500 dólares.", "USD 12500"),
+        ("Pagará USD 12,5 por hora.", "USD 12.5"),
+        ("Pagará $ 12,500 en total.", "$ 12.5"),
+        ("Pagará CLP 1.250.000.", "CLP 1250000"),
+    ],
+)
+def test_clause_comparison_reads_amounts_with_their_currency(text: str, expected: str) -> None:
+    """QA #267: clause comparison read the number apart from its currency, so "USD 12,500" became 12.5 while
+    every other reader of amounts takes it as 12500 (and "USD 12,500" against "USD 12.500" looked changed)."""
+    amounts = [kv.norm for kv in clause_compare.extract_key_values(text) if kv.kind == "monto"]
+    assert amounts == [expected]
+
+
+def test_clause_comparison_sees_the_same_dollar_amount_written_two_ways() -> None:
+    first = [kv.norm for kv in clause_compare.extract_key_values("Monto: USD 12,500.") if kv.kind == "monto"]
+    second = [kv.norm for kv in clause_compare.extract_key_values("Monto: USD 12.500.") if kv.kind == "monto"]
+    assert first == second == ["USD 12500"]
