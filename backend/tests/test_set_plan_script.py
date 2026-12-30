@@ -255,7 +255,7 @@ def test_list_due_reports_and_cuts_nobody(register: Any, client: Any, capsys: An
 
     due = _run(capsys, "--list-due", "10")["due"]
     assert [(d["organization_id"], d["ended"]) for d in due] == [(ended.org, True), (soon.org, False)]
-    assert due[0]["owner_emails"] == [ended.email]
+    assert ended.email not in json.dumps(due)
     assert len(_run(capsys, "--list-due")["due"]) == 2
     assert len(_run(capsys, "--list-due", "90")["due"]) == 3
     view = client.get(f"/api/v1/billing/subscription?organization_id={ended.org}", headers=ended.headers).json()

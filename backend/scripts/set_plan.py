@@ -273,12 +273,6 @@ def list_due(days: int) -> dict[str, Any]:
             due.append({
                 "organization_id": str(org.id),
                 "organization": org.name,
-                "owner_emails": list(db.scalars(
-                    select(User.email)
-                    .join(OrganizationMember, OrganizationMember.user_id == User.id)
-                    .where(OrganizationMember.organization_id == org.id, OrganizationMember.role == Role.owner)
-                    .order_by(User.email)
-                )),
                 "plan": sub.plan,
                 "billing_cycle": sub.billing_cycle,
                 "payment_provider": sub.payment_provider,

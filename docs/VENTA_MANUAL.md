@@ -49,7 +49,7 @@ python scripts/set_plan.py --list-due        # terminan en 30 días o ya termina
 python scripts/set_plan.py --list-due 7
 ```
 
-El listado trae el correo de las personas dueñas, la fecha de término y si el cliente pidió cancelar (`customer_canceled`). DocuMind no corta a nadie al terminar el período: tú decides si esperas el pago o das de baja.
+El listado trae el nombre y el id de la organización, sin correos de personas, la fecha de término y si el cliente pidió cancelar (`customer_canceled`). DocuMind no corta a nadie al terminar el período: tú decides si esperas el pago o das de baja.
 
 Con el pago recibido, repite el paso 3 con la referencia nueva. Si el plan es el mismo y todavía no termina, el período nuevo se cuenta desde el término del actual, sin perder días. Si ya terminó, se cuenta desde hoy; usa `--until` para fijar otra fecha. En ENTERPRISE los límites pactados se mantienen si no los indicas de nuevo.
 
