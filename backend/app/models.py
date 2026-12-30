@@ -105,6 +105,9 @@ class Organization(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     plan: Mapped[Plan] = mapped_column(Enum(Plan), default=Plan.free)
+    # The organization's own RUT, canonical (``app.rut.normalize``: "76123456-7", no dots, upper-case K), or
+    # None while nobody has set it. The purchase book keeps only documents received by this RUT.
+    rut: Mapped[str | None] = mapped_column(String(12), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

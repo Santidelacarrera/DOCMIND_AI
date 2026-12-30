@@ -178,8 +178,8 @@ crean migraciones.
   similar; dos facturas de la misma plantilla con folio distinto pueden salir como casi idénticas.
 - Extracción tributaria: las pistas de folio y de «tax» se buscan con «contiene», y un RUT puede leerse dentro de otro
   RUT más largo.
-- Análisis tributario (M19): el libro de compras no filtra que el receptor sea el RUT propio, y el resumen de
-  proveedores suma montos en USD con montos en CLP.
+- Análisis tributario (M19): el resumen de proveedores y la revisión no filtran por RUT receptor (el libro de
+  compras sí, cuando la organización guardó su RUT).
 - Alertas (M12): la deduplicación agrupa montos casi iguales; la revisión de vencimientos lee hasta 5.000 filas antes
   de excluir las ya avisadas y tiene un tope de filas por corrida.
 - Jurídico (M20): la evidencia del tribunal se corta en dobles espacios, y una fecha base anterior a la resolución no
@@ -238,6 +238,7 @@ Todas solo agregan; cada tabla nueva lleva su propio `organization_id` y su pol�
 | `0023_approval_workflows` | Tablas `approval_workflows`, `approval_requests` y `approval_decisions` | #255 |
 | `0024_automation_rules` | Tablas `automation_rules` y `automation_runs` | #257 |
 | `0025_processing_job_document_version` | Columna nula `processing_jobs.document_version` (número de versión que procesa cada trabajo), con relleno | #264 |
+| `0026_organization_rut` | Columna nula `organizations.rut` (RUT propio, normalizado), sin relleno; la usa el libro de compras | (pendiente) |
 
 ### Funciones agregadas más allá del prompt
 

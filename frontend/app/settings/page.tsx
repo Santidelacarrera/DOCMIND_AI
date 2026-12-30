@@ -10,7 +10,8 @@ import { useWorkspace } from "../../lib/workspace";
 type SemanticMemoryItem = { id: string; summary: string; created_at: string };
 
 export default function SettingsPage() {
-  const { orgs, orgId, ready, authenticated, selectOrg, reload } = useWorkspace();
+  const { orgs, orgId, role, ready, authenticated, selectOrg, reload } = useWorkspace();
+  const canEditOrg = role === "OWNER" || role === "ADMIN";
   const [userEmail, setUserEmail] = useState("");
   const [mfaEnabled, setMfaEnabled] = useState(false);
 
@@ -22,6 +23,11 @@ export default function SettingsPage() {
   const [otpAuthUri, setOtpAuthUri] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
   const [disablePassword, setDisablePassword] = useState("");
+
+  const [orgRut, setOrgRut] = useState<string | null>(null);
+  const [rutInput, setRutInput] = useState("");
+  const [rutError, setRutError] = useState<string | null>(null);
+  const [rutSaving, setRutSaving] = useState(false);
 
   const [memories, setMemories] = useState<SemanticMemoryItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -42,9 +48,58 @@ export default function SettingsPage() {
     if (res.ok) setMemories((await res.json()) as SemanticMemoryItem[]);
   }, [orgId]);
 
+  const loadOrgProfile = useCallback(async () => {
+    if (!orgId) return;
+    const res = await api(`/api/v1/organizations/profile?organization_id=${encodeURIComponent(orgId)}`);
+    if (res.ok) {
+      const profile = (await res.json()) as { rut: string | null };
+      setOrgRut(profile.rut);
+      setRutInput(profile.rut ?? "");
+      setRutError(null);
+    }
+  }, [orgId]);
+
   useEffect(() => {
     void Promise.resolve().then(loadMe);
   }, [loadMe]);
+
+  useEffect(() => {
+    void Promise.resolve().then(loadOrgProfile);
+  }, [loadOrgProfile]);
+
+  async function saveOrgRut(e: FormEvent) {
+    e.preventDefault();
+    if (!orgId) return;
+    setRutError(null);
+    setNotice(null);
+    setRutSaving(true);
+    try {
+      const res = await api(`/api/v1/organizations/profile?organization_id=${encodeURIComponent(orgId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rut: rutInput.trim() || null }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        if (body.detail === "ORGANIZATION_RUT_INVALID") {
+          setRutError("El RUT no es válido: revisa el número y el dígito verificador (por ejemplo 76.123.456-0).");
+        } else if (res.status === 403) {
+          setRutError("Solo el dueño o un administrador de la organización puede cambiar su RUT.");
+        } else {
+          setRutError("No se pudo guardar el RUT de la organización.");
+        }
+        return;
+      }
+      const profile = (await res.json()) as { rut: string | null };
+      setOrgRut(profile.rut);
+      setRutInput(profile.rut ?? "");
+      setNotice(profile.rut ? `RUT de la organización guardado: ${profile.rut}.` : "RUT de la organización borrado.");
+    } catch {
+      setRutError("No se pudo conectar con el servidor.");
+    } finally {
+      setRutSaving(false);
+    }
+  }
 
   useEffect(() => {
     void Promise.resolve().then(loadMemories);
@@ -280,6 +335,46 @@ export default function SettingsPage() {
               Cerrar todas mis sesiones activas
             </button>
           </div>
+        </section>
+
+        <section className="panel stack">
+          <div className="section-head">
+            <h2>RUT de la organización</h2>
+            <Badge tone={orgRut ? "ok" : "warn"}>{orgRut ? orgRut : "Sin RUT"}</Badge>
+          </div>
+          <p style={{ fontSize: 13 }}>
+            El libro de compras de Tributario incluye solo los documentos cuyo RUT receptor es este. Sin RUT guardado,
+            incluye todos los documentos tributarios.
+          </p>
+          <form onSubmit={saveOrgRut}>
+            <label>
+              RUT (con dígito verificador)
+              <input
+                type="text"
+                value={rutInput}
+                onChange={(e) => setRutInput(e.target.value)}
+                placeholder="Ej. 76.123.456-0"
+                maxLength={32}
+                disabled={!canEditOrg || rutSaving}
+                aria-invalid={rutError ? true : undefined}
+                aria-describedby={rutError ? "org-rut-error" : undefined}
+              />
+            </label>
+            {rutError && (
+              <p id="org-rut-error" role="alert" style={{ fontSize: 13, color: "var(--danger)" }}>
+                {rutError}
+              </p>
+            )}
+            {canEditOrg ? (
+              <button type="submit" disabled={rutSaving}>
+                Guardar RUT
+              </button>
+            ) : (
+              <p style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
+                Solo el dueño o un administrador puede cambiarlo.
+              </p>
+            )}
+          </form>
         </section>
 
         <section className="panel stack">

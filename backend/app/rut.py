@@ -25,7 +25,8 @@ def check_digit(body: str) -> str:
 def normalize(value: str) -> str | None:
     """``12345678-5`` for any valid spelling of a RUT, else ``None``."""
     compact = re.sub(r"[.\s]", "", str(value)).upper()
-    match = re.fullmatch(r"(\d{7,8})-?([\dK])", compact)
+    # ASCII digits only: \d also matches other scripts' digits (full-width "１２…"), which no RUT is written in.
+    match = re.fullmatch(r"([0-9]{7,8})-?([0-9K])", compact)
     if not match:
         return None
     body, dv = match.groups()
