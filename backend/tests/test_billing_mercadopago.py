@@ -18,7 +18,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from app import billing_providers, plans
-from app.core import settings
+from app.core import Settings, settings
 from app.db import SessionLocal
 from app.models import (
     BillingTransaction,
@@ -96,7 +96,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeMercadoPago]:
     monkeypatch.setattr(cfg, "billing_live_enabled", True)
     monkeypatch.setattr(cfg, "billing_provider", "mercadopago")
     monkeypatch.setattr(cfg, "mercadopago_access_token", SecretStr("APP_USR-prueba"))
-    monkeypatch.setattr(cfg, "billing_webhook_secret", SecretStr(SECRET))
+    monkeypatch.setattr(cfg, "mercadopago_webhook_secret", SecretStr(SECRET))
     monkeypatch.setattr(billing_providers.get_payment_adapter("mercadopago"), "http_transport", httpx.MockTransport(fake))
     yield fake
 
@@ -290,7 +290,7 @@ def test_the_id_is_signed_in_lowercase() -> None:
     header = _signature("ord01m28p", "r-1", ts := str(int(time.time() * 1000)))
     adapter = billing_providers.MercadoPagoAdapter()
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(settings(), "billing_webhook_secret", SecretStr(SECRET))
+        patch.setattr(settings(), "mercadopago_webhook_secret", SecretStr(SECRET))
         assert adapter._verify_notice(header, "r-1", ["ORD01M28P"]) == "ord01m28p"
         assert adapter._verify_notice(_signature(None, "r-1", ts), "r-1", []) == ""
 
@@ -305,20 +305,33 @@ def test_the_body_decides_nothing(pending: tuple[Any, str], api: FakeMercadoPago
     assert [r.url.path.split("/")[1] for r in api.requests] == ["authorized_payments", "preapproval"]
 
 
-def test_docminds_own_format_is_not_accepted_with_live_charges(pending: tuple[Any, str]) -> None:
+@pytest.mark.parametrize("live", [True, False])
+@pytest.mark.parametrize("route", ["mercadopago", "sandbox", "stripe", "transbank"])
+def test_docminds_own_format_is_only_for_development(
+    route: str, live: bool, pending: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     acct, _ = pending
+    monkeypatch.setattr(settings(), "billing_live_enabled", live)
     raw = json.dumps({"event_id": "evt_1", "event_type": "payment.succeeded", "organization_id": acct.org,
                       "data": {"plan_code": "BUSINESS"}}).encode()
-    response = acct.client.post("/api/v1/billing/webhooks/mercadopago", content=raw, headers={
-        "X-Billing-Signature": billing_providers.sign_webhook_payload("mercadopago", raw)})
-    assert response.status_code == 400 and _view(acct) == FREE
+    for secret in ("clave-del-formato-propio", SECRET):
+        monkeypatch.setattr(settings(), "billing_webhook_secret", SecretStr(secret))
+        response = acct.client.post(f"/api/v1/billing/webhooks/{route}", content=raw, headers={
+            "X-Billing-Signature": billing_providers.sign_webhook_payload(route, raw)})
+        assert response.status_code == 400 and _view(acct) == FREE and _events() == []
+
+
+def test_each_key_has_its_own_use() -> None:
+    with pytest.raises(ValueError, match="must be different"):
+        Settings(_env_file=None, billing_webhook_secret="misma-clave", mercadopago_webhook_secret="misma-clave")
+    Settings(_env_file=None, billing_webhook_secret="una", mercadopago_webhook_secret="otra")
 
 
 # ------------------------------------------------------------------ switched off, or half configured
 @pytest.mark.parametrize(("setting", "value", "status"), [
     ("billing_live_enabled", False, 400),
-    ("billing_webhook_secret", None, 400),
-    ("billing_webhook_secret", SecretStr(""), 400),
+    ("mercadopago_webhook_secret", None, 400),
+    ("mercadopago_webhook_secret", SecretStr(""), 400),
     ("mercadopago_access_token", None, 502),
 ])
 def test_without_live_charges_or_a_credential_nothing_is_processed(
@@ -335,10 +348,10 @@ def test_in_development_the_derived_secret_is_not_enough_for_a_real_notice(
 ) -> None:
     acct, charge = pending
     monkeypatch.setattr(settings(), "environment", "development")
-    monkeypatch.setattr(settings(), "billing_webhook_secret", None)
+    monkeypatch.setattr(settings(), "mercadopago_webhook_secret", None)
     derived = billing_providers._webhook_secret("mercadopago")
     response = _notify(acct.client, "subscription_authorized_payment", charge, secret=derived)
-    assert response.json()["detail"] == "BILLING_WEBHOOK_SECRET_NOT_CONFIGURED"
+    assert response.json()["detail"] == "MERCADOPAGO_WEBHOOK_SECRET_NOT_CONFIGURED"
 
 
 # ------------------------------------------------------------------ the API's answer

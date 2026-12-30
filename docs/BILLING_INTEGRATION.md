@@ -75,13 +75,14 @@ Fuera de `development` y `test`, un plan cambia de dos maneras: con un pago conf
 ### Seguridad de Webhooks
 
 1. **Verificación criptográfica HMAC-SHA256**: cabecera `X-Billing-Signature`, `Stripe-Signature` o `X-Signature` en formato `t=<unix_ts>,v1=<hex_hmac>`. Con cobros reales, Mercado Pago usa su propio esquema (ver «Mercado Pago: qué hace DOCMIND con cada aviso»).
+   El formato propio de DOCMIND solo se acepta en `development` y `test`: fuera de ahí todas las rutas lo rechazan con `400 WEBHOOK_FORMAT_NOT_ACCEPTED`. El plan de una venta directa lo activa `set_plan.py`, que no usa estas rutas.
 2. **Protección contra Replay**: rechaza con `400 WEBHOOK_TIMESTAMP_OUT_OF_RANGE` cualquier evento fuera de la ventana `BILLING_WEBHOOK_TOLERANCE_SECONDS` (300 s por defecto).
 3. **Idempotencia**: si `(provider, event_id)` ya existe en `billing_webhook_events`, devuelve `200 {"received": true, "duplicate": true}` sin volver a aplicar efectos.
 4. **El frontend nunca confirma pagos**: la redirección del navegador tras el checkout es meramente informativa; solo el webhook firmado activa o renueva la suscripción en producción.
 
 ### Formato de los eventos: qué falta traducir (antes de `BILLING_LIVE_ENABLED=true`)
 
-`POST /api/v1/billing/webhooks/{provider}` lee el formato propio de DOCMIND: `event_id`, `event_type` (uno de los ocho de arriba), `organization_id` y `data.amount_cents`, firmado con `BILLING_WEBHOOK_SECRET` sobre `<ts>.<cuerpo>`. Ninguna pasarela manda ese formato. **Mercado Pago ya tiene traducción** y, con cobros reales encendidos, su ruta acepta solo avisos de Mercado Pago. Un evento real de Stripe se rechaza con `400 UNSUPPORTED_WEBHOOK_EVENT` aunque la firma sea válida: falla cerrado, pero con cobros reales ninguna suscripción de esa pasarela se activaría.
+`POST /api/v1/billing/webhooks/{provider}` lee el formato propio de DOCMIND: `event_id`, `event_type` (uno de los ocho de arriba), `organization_id` y `data.amount_cents`, firmado con `BILLING_WEBHOOK_SECRET` sobre `<ts>.<cuerpo>`. Ninguna pasarela manda ese formato. **Mercado Pago ya tiene traducción** y, con cobros reales encendidos, su ruta acepta solo avisos de Mercado Pago. Un evento real de Stripe se rechaza (`400 UNSUPPORTED_WEBHOOK_EVENT` en desarrollo, `400 WEBHOOK_FORMAT_NOT_ACCEPTED` fuera): falla cerrado, pero con cobros reales ninguna suscripción de esa pasarela se activaría.
 
 | Pasarela | Qué manda | Qué hay que hacer |
 |---|---|---|
@@ -93,7 +94,7 @@ En DOCMIND, `amount_cents` es siempre la unidad menor de la moneda: centavos en 
 
 ### Mercado Pago: qué hace DOCMIND con cada aviso
 
-Solo con `BILLING_LIVE_ENABLED=true`, `MERCADOPAGO_ACCESS_TOKEN` y `BILLING_WEBHOOK_SECRET`. Si falta algo, no se procesa nada y se responde un error.
+Solo con `BILLING_LIVE_ENABLED=true`, `MERCADOPAGO_ACCESS_TOKEN` y `MERCADOPAGO_WEBHOOK_SECRET`. Si falta algo, no se procesa nada y se responde un error.
 
 1. **Firma.** HMAC-SHA256 en hexadecimal de `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` con la clave secreta de la aplicación. El `data.id` es el de la URL, en minúsculas, y una parte ausente se omite. La documentación dice que `ts` va en milisegundos, pero varios de sus ejemplos vienen en segundos: se aceptan los dos.
 2. **Lectura por API.** El cuerpo no está firmado y no decide nada. Con el id firmado se pide el recurso a `api.mercadopago.com`; de ahí salen organización, monto, moneda y estado.
@@ -132,10 +133,11 @@ FROM billing_webhook_events WHERE status = 'review' ORDER BY created_at DESC;
 ```env
 BILLING_PROVIDER=mercadopago             # sandbox | stripe | mercadopago | transbank
 BILLING_LIVE_ENABLED=false               # Cambiar a true SOLO con credenciales reales en producción
-BILLING_WEBHOOK_SECRET=<secreto-hmac>    # Obligatorio cuando BILLING_LIVE_ENABLED=true. Mercado Pago: la clave secreta de Webhooks
+BILLING_WEBHOOK_SECRET=<secreto-hmac>    # Firma el formato propio de DOCMIND. Obligatorio con cobros reales, salvo en Mercado Pago
 BILLING_WEBHOOK_TOLERANCE_SECONDS=300    # Entre 30 y 3600. Mercado Pago: ver la sección 5
 STRIPE_SECRET_KEY=<sk_live_...>          # Obligatorio si BILLING_PROVIDER=stripe
 MERCADOPAGO_ACCESS_TOKEN=<APP_USR-...>   # Obligatorio si BILLING_PROVIDER=mercadopago
+MERCADOPAGO_WEBHOOK_SECRET=<clave>       # Obligatorio si BILLING_PROVIDER=mercadopago: la clave secreta de Webhooks. Distinta de BILLING_WEBHOOK_SECRET
 TRANSBANK_API_KEY=<tbk-api-key>          # Obligatorio si BILLING_PROVIDER=transbank
 TRANSBANK_COMMERCE_CODE=<codigo-comercio> # Código de comercio Transbank (producción)
 PLANS_CONFIG_JSON=                       # JSON opcional para sobrescribir precios/límites sin redesplegar
@@ -159,7 +161,7 @@ Todo esto va en una instalación de staging con su propia base de datos. Las cue
 BILLING_PROVIDER=mercadopago
 BILLING_LIVE_ENABLED=true
 MERCADOPAGO_ACCESS_TOKEN=<Access Token de la cuenta vendedora de prueba>
-BILLING_WEBHOOK_SECRET=<clave secreta de Webhooks de esa aplicación>
+MERCADOPAGO_WEBHOOK_SECRET=<clave secreta de Webhooks de esa aplicación>
 BILLING_WEBHOOK_TOLERANCE_SECONDS=3600
 ```
 

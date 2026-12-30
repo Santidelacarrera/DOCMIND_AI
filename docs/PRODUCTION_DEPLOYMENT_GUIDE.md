@@ -18,7 +18,7 @@ El sistema falla de forma explícita e inmediata al arrancar (`ValueError`) si d
 - `QDRANT_URL` sin `https://` o sin `QDRANT_API_KEY`.
 - **`EMBEDDING_PROVIDER=hashing` prohibido tajantemente en staging y producción** (`ValueError: EMBEDDING_PROVIDER=hashing is for development only`).
 - `RLS_ENFORCED=true` sin `DATABASE_SYSTEM_URL`.
-- `BILLING_LIVE_ENABLED=true` con `BILLING_PROVIDER=sandbox` o sin `BILLING_WEBHOOK_SECRET` y la credencial del proveedor activo.
+- `BILLING_LIVE_ENABLED=true` con `BILLING_PROVIDER=sandbox` o sin el secreto de webhooks (`MERCADOPAGO_WEBHOOK_SECRET` o `BILLING_WEBHOOK_SECRET`) y la credencial del proveedor activo.
 
 ---
 

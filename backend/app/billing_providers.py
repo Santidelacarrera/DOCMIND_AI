@@ -512,6 +512,10 @@ class _BaseAdapter:
     def verify_and_parse_webhook(
         self, payload: bytes, signature_header: str, *, timestamp_header: str | None = None
     ) -> NormalizedWebhookEvent:
+        """DOCMIND's own event format, for development and tests: no provider sends it, so outside them no
+        route accepts it."""
+        if settings().is_production:
+            raise WebhookSignatureError("WEBHOOK_FORMAT_NOT_ACCEPTED")
         verify_hmac_signature(
             self.name,
             payload,
@@ -841,9 +845,9 @@ class MercadoPagoAdapter(_BaseAdapter):
 
         Signed text: ``id:<data.id of the URL, lowercase>;request-id:<x-request-id>;ts:<ts>;``, without the parts
         that are not present. ``ts`` is documented in milliseconds but also seen in seconds: both are read."""
-        secret = settings().billing_webhook_secret
-        if secret is None or not secret.get_secret_value():  # never the derived development secret
-            raise WebhookSignatureError("BILLING_WEBHOOK_SECRET_NOT_CONFIGURED")
+        secret = settings().mercadopago_webhook_secret  # its own key: it signs nothing else
+        if secret is None or not secret.get_secret_value():
+            raise WebhookSignatureError("MERCADOPAGO_WEBHOOK_SECRET_NOT_CONFIGURED")
         match = _MP_SIGNATURE.fullmatch(signature_header.replace(" ", "")) if len(signature_header) <= 128 else None
         if match is None:
             raise WebhookSignatureError("MISSING_OR_MALFORMED_SIGNATURE")
