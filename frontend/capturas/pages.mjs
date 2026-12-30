@@ -1,0 +1,32 @@
+const org = (id) => async (p) => {
+  await p.evaluate((v) => sessionStorage.setItem("docmind_active_org", v), id);
+  await p.reload({ waitUntil: "networkidle" });
+};
+const cors = { "access-control-allow-origin": "http://localhost:3000", "access-control-allow-credentials": "true" };
+const responde = (p, glob, status, body) =>
+  p.route(glob, (r) => (r.request().method() === "OPTIONS" ? r.fallback() : r.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) })));
+export const pages = [
+  { name: "ajustes", path: "/settings" },
+  { name: "ajustes-codigo", path: "/settings", do: async (p) => { await p.getByRole("button", { name: "Activar la verificación" }).click(); await p.getByText("La app me pide una dirección").click(); await p.getByText("Cambiar contraseña").click(); } },
+  { name: "ajustes-vacio", path: "/settings", do: async (p) => { await org("o2")(p); await p.getByRole("button", { name: "Cerrar todas mis sesiones" }).click(); } },
+  { name: "ajustes-lector", path: "/settings", do: org("o3"), only: "pc" },
+  { name: "ajustes-activada", path: "/settings", only: "cel", do: async (p) => { await responde(p, "**/auth/me", 200, { email: "camila@estudio.example", mfa_enabled: true, csrf_token: "x" }); await p.reload({ waitUntil: "networkidle" }); await p.locator("summary", { hasText: "Desactivar" }).click(); } },
+  { name: "conexiones", path: "/webhooks", do: org("o1") },
+  { name: "conexiones-vacio", path: "/webhooks", do: org("o2") },
+  { name: "conexiones-clave", path: "/webhooks", full: false, do: async (p) => { await org("o1")(p); await p.getByLabel("Dirección que recibe el aviso").fill("https://contable.estudio.example/avisos"); await p.getByRole("button", { name: "Crear conexión" }).click(); await p.getByText("Copia ahora").waitFor(); await p.evaluate(() => window.scrollTo(0, 0)); } },
+  { name: "conexiones-sin-permiso", path: "/webhooks", full: false, do: async (p) => { await responde(p, "**/api/v1/webhooks?*", 403, { detail: "FORBIDDEN" }); await org("o3")(p); } },
+  { name: "pasos-nuevo", path: "/onboarding", do: org("o2") },
+  { name: "pasos", path: "/onboarding", do: async (p) => { await org("o1")(p); await p.getByRole("button", { name: "Buscar estos datos" }).click(); await p.getByLabel("Archivo", { exact: true }).setInputFiles([{ name: "factura-1846-maderas-del-sur.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(184320) }]); }, wait: 1200 },
+  { name: "entrar", path: "/login" },
+  { name: "entrar-codigo", path: "/login", do: async (p) => { await responde(p, "**/auth/login", 401, { detail: "MFA_REQUIRED" }); await responde(p, "**/sso/providers", 200, { oidc_enabled: true }); await p.reload({ waitUntil: "networkidle" }); await p.getByLabel("Correo electrónico").fill("camila@estudio.example"); await p.getByLabel("Contraseña").fill("no-es-una-clave"); await p.getByRole("button", { name: "Entrar al panel" }).click(); await p.getByLabel("Código de la app").waitFor(); } },
+  { name: "entrar-error", path: "/login", full: false, only: "cel", do: async (p) => { await responde(p, "**/auth/login", 401, { detail: "INVALID_CREDENTIALS" }); await p.getByLabel("Correo electrónico").fill("camila@estudio.example"); await p.getByLabel("Contraseña").fill("no-es-una-clave"); await p.getByRole("button", { name: "Entrar al panel" }).click(); await p.getByText("incorrectos").waitFor(); } },
+  { name: "clave", path: "/forgot-password" },
+  { name: "clave-enviada", path: "/forgot-password", do: async (p) => { await p.getByLabel("El correo con que entras").fill("camila@estudio.example"); await p.getByRole("button", { name: "Enviar enlace" }).click(); await p.getByText("Revisa tu correo").waitFor(); } },
+  { name: "clave-enlace", path: "/forgot-password?token=ejemplo-ejemplo-ejemplo" },
+  { name: "clave-codigo", path: "/forgot-password", only: "cel", do: async (p) => { await p.getByRole("button", { name: "Tengo el correo" }).click(); } },
+  { name: "invitacion", path: "/invitations/accept?token=ejemplo-ejemplo-ejemplo" },
+  { name: "invitacion-codigo", path: "/invitations/accept", do: async (p) => { await responde(p, "**/invitations/accept?*", 403, { detail: "INVITATION_EMAIL_MISMATCH" }); await p.getByLabel("Código de la invitación").fill("ejemplo-ejemplo"); await p.getByRole("button", { name: "Unirme" }).click(); await p.getByText("otro correo").waitFor(); } },
+  { name: "privacidad", path: "/privacy", do: org("o1") },
+  { name: "privacidad-borrar", path: "/privacy", full: false, do: async (p) => { await org("o1")(p); await p.getByRole("button", { name: "Borrar mi historial" }).click(); } },
+  { name: "privacidad-publica", path: "/privacy", do: async (p) => { await responde(p, "**/api/v1/organizations", 401, { detail: "NOT_AUTHENTICATED" }); await p.reload({ waitUntil: "networkidle" }); } },
+];

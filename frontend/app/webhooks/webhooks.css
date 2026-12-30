@@ -1,0 +1,82 @@
+/* Conexiones: what already exists, then the form with the notes for whoever programs the other side. */
+.webhooks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.webhooks-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px 24px;
+  align-items: start;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.webhooks-list li > div {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.webhooks-url {
+  overflow-wrap: anywhere;
+}
+
+.webhooks-new {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
+  gap: 40px 64px;
+}
+
+.webhooks-new h2 {
+  margin-bottom: 14px;
+  font-size: 21px;
+}
+
+.webhooks-form button {
+  justify-self: start;
+}
+
+.webhooks-tech {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.webhooks-tech h2 {
+  margin-bottom: 2px;
+}
+
+.webhooks-tech pre {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--surface-subtle);
+  white-space: pre-wrap;
+}
+
+.webhooks-tech code {
+  overflow-wrap: anywhere;
+}
+
+.webhooks-secret {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--paper);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .webhooks-list li,
+  .webhooks-new {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .webhooks-list li > button {
+    justify-self: start;
+    margin-left: -6px;
+  }
+}

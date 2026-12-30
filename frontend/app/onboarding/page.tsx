@@ -3,9 +3,14 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, PageHeader } from "../../components/ui";
+import FilePicker from "../../components/FilePicker";
+import { PenTick } from "../../components/PenMark";
+import { AlertBanner, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count } from "../../lib/fieldLabels";
+import { formatBytesCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import "./onboarding.css";
 
 type ProjectRow = { id: string; name: string };
 type SchemaTemplate = {
@@ -13,6 +18,30 @@ type SchemaTemplate = {
   name: string;
   description?: string;
   json_schema: Record<string, unknown>;
+};
+
+// The built-in templates, as an office calls them. The API names them in English.
+const TEMPLATES: Record<string, { name: string; reads: string }> = {
+  dte_cl: {
+    name: "Facturas y boletas chilenas",
+    reads: "Tipo de documento, folio, fecha, emisor y receptor con su RUT, neto, IVA y total.",
+  },
+  invoice: {
+    name: "Facturas de otros países",
+    reads: "Número, fechas, quién emite, quién compra, moneda, subtotal, impuesto y total.",
+  },
+  contract: {
+    name: "Contratos",
+    reads: "Título, inicio y término, la otra parte, monto, forma de pago, aviso de término y ley que lo rige.",
+  },
+  policy: {
+    name: "Pólizas de seguro",
+    reads: "Número, aseguradora, asegurado, vigencia, cobertura, deducible y prima.",
+  },
+  receipt: {
+    name: "Comprobantes de gasto",
+    reads: "Número, fecha, comercio, medio de pago, moneda y total.",
+  },
 };
 
 export default function OnboardingPage() {
@@ -23,15 +52,18 @@ export default function OnboardingPage() {
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [templates, setTemplates] = useState<SchemaTemplate[]>([]);
   const [docsCount, setDocsCount] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [templateSet, setTemplateSet] = useState<string | null>(null);
 
-  const [projectName, setProjectName] = useState("Expediente inicial");
+  const [projectName, setProjectName] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [selectedTemplateId, setSelectedTemplateId] = useState("dte_cl");
   const [file, setFile] = useState<File | null>(null);
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // What happened, shown inside the step it belongs to.
+  const [error, setError] = useState<{ step: number; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ step: number; text: string } | null>(null);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -64,6 +96,7 @@ export default function OnboardingPage() {
       const list = (await docRes.json()) as unknown[];
       setDocsCount(list.length);
     }
+    setLoaded(true);
   }, [orgId, selectedProjectId]);
 
   useEffect(() => {
@@ -82,12 +115,13 @@ export default function OnboardingPage() {
         { method: "POST" },
       );
       if (!res.ok) {
-        setError("No se pudo crear el proyecto inicial.");
+        setError({ step: 1, text: "No se pudo crear el proyecto. Prueba de nuevo en un momento." });
         return;
       }
       const created = (await res.json()) as ProjectRow;
       setSelectedProjectId(created.id);
-      setNotice(`Proyecto "${created.name}" creado correctamente.`);
+      setProjectName("");
+      setNotice({ step: 1, text: `Proyecto "${created.name}" creado.` });
       await loadWorkspace();
     } finally {
       setBusy(false);
@@ -99,7 +133,7 @@ export default function OnboardingPage() {
     if (!orgId) return;
     const tpl = templates.find((t) => t.id === selectedTemplateId);
     if (!tpl) {
-      setError("Selecciona una plantilla válida.");
+      setError({ step: 2, text: "Elige qué papeles te llegan más." });
       return;
     }
     setBusy(true);
@@ -116,10 +150,11 @@ export default function OnboardingPage() {
         body: JSON.stringify(tpl.json_schema),
       });
       if (!res.ok) {
-        setError("No se pudo activar la plantilla de esquema.");
+        setError({ step: 2, text: "No se pudo guardar. Prueba de nuevo en un momento." });
         return;
       }
-      setNotice(`Esquema "${tpl.name}" creado y asignado al proyecto.`);
+      setTemplateSet(TEMPLATES[tpl.id]?.name ?? tpl.name);
+      setNotice({ step: 2, text: "Anotado. Desde ahora sacamos esos datos." });
     } finally {
       setBusy(false);
     }
@@ -143,10 +178,14 @@ export default function OnboardingPage() {
       );
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || "No se pudo cargar el documento.");
+        setError({
+          step: 3,
+          text: body.detail ? `No se pudo subir (${body.detail}).` : "No se pudo subir. Prueba de nuevo en un momento.",
+        });
         return;
       }
-      setNotice("Documento cargado y encolado para procesamiento automático.");
+      setFile(null);
+      setNotice({ step: 3, text: "Subido. Ya se está leyendo." });
       await loadWorkspace();
     } finally {
       setBusy(false);
@@ -158,7 +197,7 @@ export default function OnboardingPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Inicia sesión para completar la configuración inicial de tu organización.</p>
+          <p>Inicia sesión para seguir con tus primeros pasos.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -167,137 +206,185 @@ export default function OnboardingPage() {
     );
   }
 
+  const says = (step: number) => (
+    <>
+      {error?.step === step && <AlertBanner tone="danger" role="alert">{error.text}</AlertBanner>}
+      {notice?.step === step && <AlertBanner tone="ok">{notice.text}</AlertBanner>}
+    </>
+  );
+  const chosen = templates.find((t) => t.id === selectedTemplateId);
+  const project = projects.find((p) => p.id === selectedProjectId);
+
+  const projectForm = (
+    <form onSubmit={createProject}>
+      <label>
+        Nombre del proyecto
+        <input
+          type="text"
+          value={projectName}
+          onChange={(e) => setProjectName(e.target.value)}
+          placeholder="Ferretería El Roble"
+          required
+        />
+      </label>
+      <button type="submit" disabled={busy || !orgId}>
+        Crear proyecto
+      </button>
+    </form>
+  );
+
   return (
     <AppShell current="dashboard" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Incorporación guiada"
-        title="Puesta en marcha de tu espacio"
-        description="Configura tu seguridad, crea un expediente inicial, activa un esquema de extracción y procesa tu primer documento."
-        actions={
-          <Link href="/dashboard" className="btn btn-secondary">
-            Volver al panel
-          </Link>
-        }
+        title="Primeros pasos"
+        description="Son tres cosas y las hacemos juntos. Si te interrumpen, vuelve cuando puedas: lo que ya hiciste queda guardado."
       />
 
-      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
-
-      <div className="grid-2" style={{ marginTop: 12 }}>
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>1. Organización y verificación en dos pasos</h2>
-            <Badge tone={mfaEnabled ? "ok" : "warn"}>
-              {mfaEnabled ? "MFA activo" : "Opcional"}
-            </Badge>
-          </div>
-          <p style={{ fontSize: 13 }}>
-            Tu espacio opera aislado por organización. Recomendamos activar MFA TOTP en cuentas con permisos de administración.
-          </p>
-          <div className="toolbar">
-            <Link href="/settings" className="btn btn-secondary btn-sm">
-              Configurar MFA y organizaciones
-            </Link>
-            <Link href="/members" className="btn btn-ghost btn-sm">
-              Invitar miembros
-            </Link>
-          </div>
-        </section>
-
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>2. Crear proyecto o expediente</h2>
-            <Badge tone={projects.length > 0 ? "ok" : "neutral"}>
-              {projects.length} proyecto(s)
-            </Badge>
-          </div>
-          <form onSubmit={createProject} className="stack">
-            <label>
-              Nombre del proyecto
-              <input
-                type="text"
-                value={projectName}
-                onChange={(e) => setProjectName(e.target.value)}
-                required
-              />
-            </label>
-            <button type="submit" disabled={busy || !orgId}>
-              Crear proyecto
-            </button>
-          </form>
-        </section>
-
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>3. Activar esquema JSON de extracción</h2>
-            <Badge tone="neutral">Plantillas base</Badge>
-          </div>
-          <form onSubmit={applyTemplate} className="stack">
-            <label>
-              Plantilla recomendada
-              <select
-                value={selectedTemplateId}
-                onChange={(e) => setSelectedTemplateId(e.target.value)}
-              >
-                {templates.length === 0 ? (
-                  <option value="dte_cl">Factura / DTE Chile (dte_cl)</option>
-                ) : (
-                  templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.id})
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-            <button type="submit" className="btn-secondary" disabled={busy || templates.length === 0}>
-              Activar esquema en proyecto
-            </button>
-          </form>
-        </section>
-
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>4. Subir primer documento</h2>
-            <Badge tone={docsCount > 0 ? "ok" : "neutral"}>
-              {docsCount} documento(s)
-            </Badge>
-          </div>
-          <form onSubmit={uploadFirstDocument} className="stack">
-            <label>
-              Proyecto destino
-              <select
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                required
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Archivo (PDF, Word, Excel, PowerPoint, CSV o imagen)
-              <input
-                type="file"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                required
-              />
-            </label>
-            <div className="toolbar">
-              <button type="submit" disabled={busy || !selectedProjectId || !file}>
-                Subir y procesar
-              </button>
-              {docsCount > 0 && (
-                <Link href="/assistant" className="btn btn-secondary">
-                  Consultar en DocMind Assistant
-                </Link>
+      <div className="onboarding">
+        <ol className="onboarding-steps">
+          <li>
+            <span className="onboarding-mark">{projects.length > 0 ? <PenTick seed="proyecto" draw /> : "1"}</span>
+            <section aria-labelledby="paso-proyecto">
+              <h2 id="paso-proyecto">Abre un proyecto</h2>
+              <p>
+                Es la carpeta donde van a quedar los documentos. Hay quienes abren una por cliente, otros por causa o por
+                mes. Parte por la que más te apure.
+              </p>
+              {says(1)}
+              {projects.length > 0 ? (
+                <>
+                  <p>
+                    {projects.length === 1
+                      ? `Ya tienes uno: ${projects[0].name}.`
+                      : `Ya tienes ${projects.length}, entre ellos ${projects[0].name}.`}
+                  </p>
+                  <details className="onboarding-fold">
+                    <summary>Abrir otro proyecto</summary>
+                    {projectForm}
+                  </details>
+                </>
+              ) : (
+                loaded && projectForm
               )}
-            </div>
-          </form>
-        </section>
+            </section>
+          </li>
+
+          <li>
+            <span className="onboarding-mark">{templateSet ? <PenTick seed="papeles" draw /> : "2"}</span>
+            <section aria-labelledby="paso-papeles">
+              <h2 id="paso-papeles">Cuéntanos qué papeles te llegan más</h2>
+              <p>
+                Así sabemos qué datos buscar en los documentos de{" "}
+                {project ? <strong>{project.name}</strong> : "tu proyecto"}. Después puedes cambiarlo en Datos a extraer.
+              </p>
+              {says(2)}
+              <form onSubmit={applyTemplate}>
+                <label>
+                  Lo que más llega
+                  <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)}>
+                    {templates.length === 0 ? (
+                      <option value="dte_cl">{TEMPLATES.dte_cl.name}</option>
+                    ) : (
+                      templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {TEMPLATES[t.id]?.name ?? t.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </label>
+                {chosen && TEMPLATES[chosen.id] && <p className="quiet">{TEMPLATES[chosen.id].reads}</p>}
+                <button type="submit" className="btn-secondary" disabled={busy || templates.length === 0}>
+                  Buscar estos datos
+                </button>
+              </form>
+            </section>
+          </li>
+
+          <li>
+            <span className="onboarding-mark">{docsCount > 0 ? <PenTick seed="documento" draw /> : "3"}</span>
+            <section aria-labelledby="paso-documento">
+              <h2 id="paso-documento">Sube uno de verdad</h2>
+              <p>
+                Uno que conozcas bien, para comparar lo que leímos con lo que dice el papel. Lo dudoso te lo marcamos en
+                amarillo.
+              </p>
+              {says(3)}
+              {docsCount > 0 && (
+                <p>
+                  {docsCount === 1 ? "Ya hay un documento" : `Ya hay ${count(docsCount, "documento", "documentos")}`}.{" "}
+                  <Link href="/documents" className="back-link">
+                    Míralo en Documentos
+                  </Link>{" "}
+                  o{" "}
+                  <Link href="/assistant" className="back-link">
+                    hazle una pregunta
+                  </Link>
+                  .
+                </p>
+              )}
+              {loaded && projects.length === 0 ? (
+                <p className="quiet">Primero abre un proyecto, en el paso 1.</p>
+              ) : (
+                <form onSubmit={uploadFirstDocument}>
+                  {projects.length > 1 && (
+                    <label>
+                      Guardar en
+                      <select value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)} required>
+                        {projects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <FilePicker
+                    label="Archivo"
+                    button={file ? "Cambiar archivo" : "Elegir archivo"}
+                    onPick={(files) => setFile(files?.[0] ?? null)}
+                  >
+                    {file ? (
+                      <span className="onboarding-file">
+                        <span className="printed">{file.name}</span>, {formatBytesCL(file.size)}
+                      </span>
+                    ) : (
+                      <span>PDF, Word, Excel, PowerPoint, CSV o una foto</span>
+                    )}
+                  </FilePicker>
+                  <button type="submit" disabled={busy || !selectedProjectId || !file}>
+                    {busy ? "Un momento" : "Subir documento"}
+                  </button>
+                </form>
+              )}
+            </section>
+          </li>
+        </ol>
+
+        <aside className="onboarding-later">
+          <h2>Cuando tengas un rato</h2>
+          <p>
+            <Link href="/members" className="back-link">
+              Invita a quien trabaja contigo
+            </Link>
+            . Cada persona entra con su propia cuenta y ve los proyectos que le abras.
+          </p>
+          {mfaEnabled ? (
+            <p>Ya tienes la verificación en dos pasos activada. Bien ahí.</p>
+          ) : (
+            <p>
+              <Link href="/settings" className="back-link">
+                Activa la verificación en dos pasos
+              </Link>
+              . Es opcional, pero la recomendamos si administras la cuenta.
+            </p>
+          )}
+          <p>
+            <Link href="/dashboard" className="back-link">
+              Ir al inicio
+            </Link>
+          </p>
+        </aside>
       </div>
     </AppShell>
   );
