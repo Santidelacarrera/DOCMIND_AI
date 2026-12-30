@@ -1,0 +1,24 @@
+PALABRAS inicio-lector {"todas":55,"interfaz":49}
+PALABRAS inicio {"todas":76,"interfaz":64}
+PALABRAS inicio-vacio {"todas":36,"interfaz":36}
+PALABRAS revisar {"todas":23,"interfaz":20}
+PALABRAS revisar-vacio {"todas":17,"interfaz":17}
+PALABRAS preguntar {"todas":227,"interfaz":63}
+PALABRAS preguntar-vacio {"todas":36,"interfaz":36}
+PALABRAS preguntar-opciones {"todas":261,"interfaz":89}
+PALABRAS preguntar-plan {"todas":339,"interfaz":167}
+PALABRAS consulta {"todas":103,"interfaz":31}
+PALABRAS consulta-comparar {"todas":166,"interfaz":56}
+PALABRAS consulta-contradicen {"todas":146,"interfaz":60}
+PALABRAS consulta-obligaciones {"todas":106,"interfaz":57}
+PALABRAS conversaciones {"todas":192,"interfaz":38}
+PALABRAS inicio-abierto {"todas":222,"interfaz":140}
+PALABRAS preguntar-cita {"todas":227,"interfaz":63}
+PALABRAS consulta-inicial {"todas":28,"interfaz":28}
+PALABRAS conversaciones-menu {"todas":193,"interfaz":39}
+FOCO Cancelar
+SIN DATOS /api/v1/conversations/c2
+PALABRAS conversaciones-borrar {"todas":206,"interfaz":52}
+PALABRAS conversaciones-vacio {"todas":22,"interfaz":22}
+FOCO Cancelar
+SIN DATOS /api/v1/conversations/c2
