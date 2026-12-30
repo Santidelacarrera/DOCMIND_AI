@@ -1,0 +1,177 @@
+/* Consulta rápida: one question, four things you can want from it. */
+.ask-form {
+  max-width: 860px;
+  gap: 24px;
+}
+
+.ask-question textarea {
+  margin-top: 2px;
+  font-size: 18px;
+}
+
+.ask-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 32px;
+}
+
+.ask-modes legend,
+.ask-form legend {
+  margin-bottom: 10px;
+}
+
+.ask-modes .inline-check {
+  align-items: flex-start;
+}
+
+.ask-modes input {
+  margin-top: 2px;
+}
+
+.ask-modes strong {
+  display: block;
+  font-size: 16px;
+}
+
+.ask-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 32px;
+}
+
+.ask-picks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 32px;
+  max-height: 232px;
+  overflow-y: auto;
+  padding: 3px;
+}
+
+.ask-picks span {
+  overflow-wrap: anywhere;
+}
+
+.ask-sources-title {
+  margin-bottom: 10px;
+  font-size: 16px;
+}
+
+/* One column per document; past three they scroll sideways inside their own frame. */
+.ask-columns {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(260px, 1fr);
+  gap: 32px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.ask-columns article {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  justify-items: start;
+}
+
+.ask-columns h3,
+.ask-duties h3 {
+  font-size: 16.5px;
+  overflow-wrap: anywhere;
+}
+
+.ask-columns article > p {
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+}
+
+.ask-columns .assistant-slip {
+  height: auto;
+  width: 100%;
+}
+
+.ask-clashes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 32px;
+}
+
+.ask-clashes li {
+  display: grid;
+  gap: 8px;
+}
+
+.ask-clashes h3 {
+  font-size: 18px;
+}
+
+.ask-clashes mark {
+  padding: 1px 5px 3px;
+}
+
+.ask-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 4px;
+}
+
+.ask-duties ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.ask-duties li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 10px 36px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ask-duties li > p {
+  color: var(--ink-primary);
+}
+
+.ask-duties dl {
+  margin: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.ask-duties dl > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.ask-duties dt {
+  color: var(--ink-tertiary);
+}
+
+.ask-duties dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-duties .assistant-source-link {
+  font-weight: 700;
+  color: var(--pen);
+}
+
+@media (max-width: 760px) {
+  .ask-modes,
+  .ask-scope,
+  .ask-picks,
+  .ask-sides,
+  .ask-duties li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ask-columns {
+    grid-auto-flow: row;
+  }
+}

@@ -1,0 +1,87 @@
+/* Conversaciones: the list by date on the left, the open one on the sheet. */
+.conversations-desk {
+  display: grid;
+  grid-template-columns: 262px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+.conversations-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.conversations-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.conversations-list li.open {
+  background: var(--pen-soft);
+}
+
+.conversations-list li > :first-child {
+  flex: 1;
+  display: grid;
+  justify-content: start;
+  gap: 1px;
+  justify-items: start;
+  padding: 9px 8px;
+  font-weight: 500;
+}
+
+.conversations-list li.open > :first-child {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.conversations-list .quiet {
+  font-weight: 400;
+}
+
+.conversations-sheet {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.conversations-sheet > p {
+  padding-bottom: 18px;
+}
+
+.conversations-sheet .assistant-answer {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  gap: 18px 32px;
+}
+
+.conversations-send {
+  justify-content: flex-end;
+}
+
+@media (max-width: 1240px) {
+  .conversations-sheet .assistant-answer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .conversations-desk {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  /* A long history does not push the open conversation off the phone. */
+  .conversations-list {
+    max-height: 212px;
+    overflow-y: auto;
+  }
+
+  .conversations-sheet .assistant-ask {
+    margin-inline: -16px;
+  }
+}

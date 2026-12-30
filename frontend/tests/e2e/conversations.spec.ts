@@ -42,10 +42,10 @@ test("a private conversation answers with a citation, keeps its turns and can be
 
   await page.goto("/conversations");
   await page.getByRole("button", { name: "Nueva conversación" }).click();
-  await page.getByPlaceholder("Escribe tu consulta de seguimiento...").fill(question);
-  await page.getByRole("button", { name: "Enviar" }).click();
+  await page.getByLabel("Sigue preguntando en esta conversación").fill(question);
+  await page.getByRole("button", { name: "Preguntar", exact: true }).click();
   await expect(page.getByText("23 dias laborables").first()).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("link", { name: "politica_conv.pdf, p.2" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "politica_conv.pdf, página 2" })).toBeVisible();
   await expect(page.getByRole("button", { name: /2 mensajes/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Borrar" }).first().click();
