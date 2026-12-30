@@ -103,6 +103,8 @@ class IngestionPipeline:
         if needs_ocr("\n".join(pages), len(pages)):
             try:
                 ocr = TesseractProvider().extract_pages(clean)
+            except ProcessingError as exc:
+                raise IngestionRefused(exc.code) from None
             except Exception:
                 raise IngestionRefused("OCR_FAILED") from None
             pages = [ocr[i] if i < len(ocr) else "" for i in range(len(pages))]
@@ -110,6 +112,8 @@ class IngestionPipeline:
         elif mixed_pages and len(mixed_pages) < len(pages):
             try:
                 ocr = TesseractProvider().extract_pages(clean, page_numbers=mixed_pages)
+            except ProcessingError as exc:
+                raise IngestionRefused(exc.code) from None
             except Exception:
                 raise IngestionRefused("OCR_FAILED") from None
             for idx, page_no in enumerate(mixed_pages):
@@ -174,6 +178,8 @@ class IngestionPipeline:
             if extracted.ocr_images:
                 try:
                     pages = TesseractProvider().extract_images(extracted.ocr_images)
+                except ProcessingError as exc:
+                    raise IngestionRefused(exc.code) from None
                 except Exception:
                     raise IngestionRefused("OCR_FAILED") from None
                 report.ocr_used = True

@@ -50,6 +50,7 @@ FAILURE_MESSAGES = {
     "STORAGE_OBJECT_MISSING": "The stored file is missing.",
     "STORAGE_UNAVAILABLE": "File storage is temporarily unavailable.",
     "OCR_FAILED": "Text recognition (OCR) failed.",
+    "OCR_LANGUAGE_MISSING": "A configured text recognition (OCR) language is not installed on the server.",
     "LLM_UNAVAILABLE": "The extraction service is temporarily unavailable.",
     "LLM_REQUEST_FAILED": "The extraction service rejected the request.",
     "LLM_SCHEMA_INVALID": "The extraction answer did not match the required structure and was rejected.",
