@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import RowMenu from "../../components/RowMenu";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { count } from "../../lib/fieldLabels";
-import { formatDateCL, translateStatus } from "../../lib/format";
+import { formatDateCL, translateFailure, translateStatus } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import { actionText, documentOf } from "./actions";
 import "./audit.css";
@@ -35,6 +35,8 @@ function byDay<T extends { created_at: string }>(rows: T[]): Array<{ day: string
   }
   return days;
 }
+
+const failed = (job: JobItem) => job.status.toUpperCase() === "FAILED";
 
 export default function AuditPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
@@ -92,33 +94,38 @@ export default function AuditPage() {
     <AppShell current="audit" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Registro"
-        description="Lo que se ha hecho en esta oficina. No se puede editar ni borrar, y aquí no aparece lo que dicen los documentos ni las contraseñas."
-        actions={
-          <button type="button" className="btn-secondary" onClick={() => void load()}>
-            Actualizar
-          </button>
-        }
+        description="No se puede editar ni borrar. No muestra contraseñas ni lo que dicen los documentos."
       />
 
       {error && <AlertBanner tone="warn">{error}</AlertBanner>}
 
-      <div className="tabs" role="group" aria-label="Qué ver del registro">
-        <button
-          type="button"
-          className={tab === "audit" ? "active" : ""}
-          aria-pressed={tab === "audit"}
-          onClick={() => setTab("audit")}
-        >
-          Lo que se hizo ({logs.length})
-        </button>
-        <button
-          type="button"
-          className={tab === "jobs" ? "active" : ""}
-          aria-pressed={tab === "jobs"}
-          onClick={() => setTab("jobs")}
-        >
-          Lectura de documentos ({jobs.length})
-        </button>
+      <div className="audit-bar">
+        <div className="tabs" role="group" aria-label="Qué ver del registro">
+          <button
+            type="button"
+            className={tab === "audit" ? "active" : ""}
+            aria-pressed={tab === "audit"}
+            onClick={() => setTab("audit")}
+          >
+            Lo que se hizo
+          </button>
+          <button
+            type="button"
+            className={tab === "jobs" ? "active" : ""}
+            aria-pressed={tab === "jobs"}
+            onClick={() => setTab("jobs")}
+          >
+            Lectura de documentos
+          </button>
+        </div>
+        <RowMenu label="Opciones del registro">
+          <button type="button" className="btn-ghost" onClick={() => void load()}>
+            Actualizar
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => setShowCodes((shown) => !shown)}>
+            {showCodes ? "Ocultar los códigos" : "Mostrar los códigos"}
+          </button>
+        </RowMenu>
       </div>
 
       {!loaded && <p className="quiet audit-note">Abriendo el registro</p>}
@@ -126,20 +133,11 @@ export default function AuditPage() {
       {loaded && tab === "audit" && logs.length === 0 && !error && (
         <EmptyState
           title="El registro está en blanco"
-          description="Cada vez que alguien entre, suba, descargue, corrija o elimine algo, va a quedar anotado aquí."
+          description="Aquí queda anotado cuando alguien entra, sube, descarga, corrige o elimina algo."
         />
       )}
       {tab === "audit" && logs.length > 0 && (
         <>
-          <div className="section-head audit-note">
-            <span className="quiet">
-              {logs.length >= 100 ? "Las 100 anotaciones más nuevas" : count(logs.length, "anotación", "anotaciones")}
-            </span>
-            <label className="inline-check">
-              <input type="checkbox" checked={showCodes} onChange={(e) => setShowCodes(e.target.checked)} />
-              Mostrar los códigos
-            </label>
-          </div>
           {byDay(logs).map(({ day, rows }) => (
             <section key={day} className="audit-day" aria-label={day}>
               <h2 className="tabular">{day}</h2>
@@ -152,34 +150,35 @@ export default function AuditPage() {
                         {TIME.format(new Date(row.created_at))}
                       </time>
                       <span className="audit-what">
-                        {actionText(row.action)}
+                        {documentId ? (
+                          <Link href={`/documents/${documentId}`}>{actionText(row.action)}</Link>
+                        ) : (
+                          actionText(row.action)
+                        )}
                         {showCodes && (
                           <span className="audit-code">
                             {row.action}, {row.target_type} {row.target_id}
                           </span>
                         )}
                       </span>
-                      {documentId && <Link href={`/documents/${documentId}`}>Ver el documento</Link>}
                     </li>
                   );
                 })}
               </ul>
             </section>
           ))}
+          {logs.length >= 100 && <p className="quiet">Se muestran las 100 anotaciones más nuevas.</p>}
         </>
       )}
 
       {loaded && tab === "jobs" && jobs.length === 0 && !error && (
         <EmptyState
           title="Todavía no se lee ningún documento"
-          description="Cuando subas uno en Documentos, aquí vas a ver si se leyó bien o qué lo detuvo."
+          description="Aquí vas a ver si se leyó bien o qué lo detuvo."
         />
       )}
       {tab === "jobs" && jobs.length > 0 && (
         <>
-          <p className="quiet audit-note">
-            {jobs.length >= 50 ? "Las 50 lecturas más nuevas" : count(jobs.length, "lectura", "lecturas")}
-          </p>
           {byDay(jobs).map(({ day, rows }) => (
             <section key={day} className="audit-day" aria-label={day}>
               <h2 className="tabular">{day}</h2>
@@ -191,21 +190,28 @@ export default function AuditPage() {
                     </time>
                     <span className="audit-what">
                       <Link href={`/documents/${j.document_id}`}>{j.filename}</Link>
-                      {j.attempt > 1 && <span className="quiet">Intento {j.attempt}</span>}
-                      {j.failure_code && <span className="audit-failure">No se pudo leer ({j.failure_code}).</span>}
-                    </span>
-                    <span>
-                      {j.status.toUpperCase() === "FAILED" ? (
-                        <Badge tone="danger">{translateStatus(j.status)}</Badge>
-                      ) : (
-                        translateStatus(j.status)
+                      {(j.failure_code || failed(j)) && (
+                        <span className="audit-failure">
+                          {j.failure_code ? translateFailure(j.failure_code) : translateStatus(j.status)}
+                        </span>
                       )}
+                      {showCodes && j.failure_code && <span className="audit-code">{j.failure_code}</span>}
+                    </span>
+                    {/* A finished reading says nothing: only what is under way or was tried again. */}
+                    <span className="quiet">
+                      {[
+                        !failed(j) && j.status.toUpperCase() !== "COMPLETED" ? translateStatus(j.status) : "",
+                        j.attempt > 1 ? `Intento ${j.attempt}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
                     </span>
                   </li>
                 ))}
               </ul>
             </section>
           ))}
+          {jobs.length >= 50 && <p className="quiet">Se muestran las 50 lecturas más nuevas.</p>}
         </>
       )}
     </AppShell>

@@ -41,10 +41,13 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   date: "Fecha",
   rut: "RUT",
   boolean: "Sí / No",
-  choice: "Una de varias opciones",
-  list: "Tabla con varias filas",
+  choice: "Opciones",
+  list: "Tabla",
   custom: "Definido en JSON",
 };
+
+/** Un dato que nadie ha nombrado: se corrige en su misma fila, sin abrir los detalles. */
+export const NAMELESS = "Falta el nombre.";
 
 export const NORMALIZER_LABELS: Record<Normalizer, string> = {
   "": "Como viene en el documento",
@@ -438,8 +441,10 @@ function validateList(fields: EditorField[], prefix: string, topLevel: boolean, 
     const root = topLevel ? field.name : prefix.split(".")[0];
     const path = prefix ? `${prefix}.${field.name || "?"}` : field.name;
     const add = (message: string) => errors.push({ field: root || null, path, message });
-    if (!NAME_RE.test(field.name)) {
-      add("El nombre interno empieza con letra y lleva solo letras sin tilde, números y _ (hasta 64), por ejemplo monto_total.");
+    if (!field.name) {
+      add(NAMELESS);
+    } else if (!NAME_RE.test(field.name)) {
+      add("El nombre interno empieza con letra y lleva solo letras sin tilde, números y _, como monto_total.");
     } else if (seen.has(field.name)) {
       add("Ya hay otro dato con este nombre interno.");
     }

@@ -125,7 +125,7 @@ describe("describe", () => {
         },
         names,
       ),
-      "Cuando se termine de leer un documento en el proyecto «Ferretería», si el tipo es «Factura / DTE» y el total es mayor que 500.000, etiquetar el documento como «grande» y pedir aprobación con el flujo que corresponda.",
+      "Cuando se termine de leer un documento en el proyecto «Ferretería», si el tipo es «Factura» y el total es mayor que 500.000, etiquetar el documento como «grande» y pedir aprobación con el flujo que corresponda.",
     );
     assert.equal(
       ruleSentence({ event: "document.failed", project_id: null, conditions: [], actions: [{ type: "add_tag", tag: "x" }] }, names),

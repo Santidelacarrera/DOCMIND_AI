@@ -1,22 +1,8 @@
 .members-invite {
-  display: grid;
-  gap: 14px;
-  background: var(--desk);
-}
-
-.members-invite h2 {
-  font-size: 21px;
-}
-
-.members-invite form {
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
   align-items: end;
-}
-
-.members-invite summary {
-  width: fit-content;
-  color: var(--pen);
-  font-weight: 700;
+  padding: 18px 20px 20px;
+  background: var(--desk);
 }
 
 .members-roles {
@@ -55,9 +41,18 @@
   font-size: 16.5px;
 }
 
+.members-invitations li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.members-past {
+  margin-top: 12px;
+}
+
 @media (max-width: 700px) {
-  .members-invite form {
+  .members-invite {
     grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
   }
 
   .members-list li {

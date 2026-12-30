@@ -130,7 +130,7 @@ export function sourceLabel(source: string | null | undefined): string {
 const REASON_LABELS: Record<string, string> = {
   org_rule: "Lo decidió una de tus reglas.",
   tie: "Empataron tus dos mejores reglas: queda para revisión.",
-  builtin: "Ninguna de tus reglas encontró suficientes palabras, así que decidieron las reglas que trae DocuMind.",
+  builtin: "Ninguna de tus reglas calzó: decidieron las que trae DocuMind.",
   no_match: "Ninguna regla encontró sus palabras: queda para revisión.",
 };
 

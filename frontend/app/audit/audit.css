@@ -3,11 +3,24 @@
   margin: 18px 0 22px;
 }
 
-.audit-note.section-head {
+.audit-bar {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-default);
 }
 
-.tabs + .empty-state {
+.audit-bar .tabs {
+  margin-bottom: -1px;
+  border-bottom: 0;
+}
+
+.audit-bar + .empty-state {
+  margin-top: 22px;
+}
+
+.audit-day:first-of-type {
   margin-top: 22px;
 }
 

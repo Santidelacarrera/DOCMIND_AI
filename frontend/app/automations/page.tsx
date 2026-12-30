@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
@@ -12,6 +13,7 @@ import {
   type ActionType,
   type AutomationEvent,
   type AutomationRule,
+  type AutomationRun,
   CONDITION_LABELS,
   type ConditionRow,
   type ConditionType,
@@ -35,8 +37,9 @@ import {
   runsPath,
 } from "../../lib/automations";
 import { count, fieldLabel } from "../../lib/fieldLabels";
-import { formatDateTimeCL, translateCategory } from "../../lib/format";
+import { formatDateCL, formatDateTimeCL, translateCategory } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import ConfirmInRow from "../members/ConfirmInRow";
 import "./automations.css";
 
 type Project = { id: string; name: string };
@@ -124,6 +127,14 @@ function Line({ word, children }: { word: string; children: ReactNode }) {
   );
 }
 
+/** What a run did in one line; that it worked goes without saying. */
+function runText(run: AutomationRun): string {
+  if (!run.detail) return STATUS_LABELS[run.status];
+  const detail = describeRunDetail(run.detail);
+  if (run.status === "ok") return detail;
+  return `${STATUS_LABELS[run.status]}: ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`;
+}
+
 async function errorText(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   return apiErrorMessage(body.detail, fallback);
@@ -150,6 +161,9 @@ export default function AutomationsPage() {
   const [testDocument, setTestDocument] = useState("");
   const [testOutcome, setTestOutcome] = useState("");
   const [dryRun, setDryRun] = useState<{ ruleId: string; result: DryRun } | null>(null);
+  // The rule whose test, or whose question before deleting it, is open under its sentence.
+  const [trying, setTrying] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -280,18 +294,18 @@ export default function AutomationsPage() {
     await loadRules();
   }
 
-  async function deleteRule(rule: AutomationRule) {
-    if (!orgId) return;
-    if (!window.confirm(`¿Eliminar la regla «${rule.name}»? También se borra la lista de lo que hizo.`)) return;
+  /** Null when it worked, or why it did not. */
+  async function deleteRule(rule: AutomationRule): Promise<string | null> {
+    if (!orgId) return null;
     setError(null);
+    setNotice(null);
     const res = await api(`/api/v1/automations/rules/${rule.id}?organization_id=${orgId}`, { method: "DELETE" });
-    if (!res.ok) {
-      setError(await errorText(res, "No se pudo eliminar la regla."));
-      return;
-    }
+    if (!res.ok) return errorText(res, "No se pudo eliminar la regla.");
+    setDeleting(null);
     setNotice("Regla eliminada.");
     setOffset(0);
     await Promise.all([loadRules(), loadRuns()]);
+    return null;
   }
 
   async function testRule(rule: AutomationRule) {
@@ -325,20 +339,21 @@ export default function AutomationsPage() {
   }
 
   const activeCount = rules.filter((r) => r.active).length;
+  const filtersOn = [runFilter.ruleId, runFilter.status].filter(Boolean).length;
   const draft = buildRule(event, conditions, actions);
 
   function dryRunText(result: DryRun): string {
-    if (!result.in_scope) return "Ese documento está en un proyecto donde esta regla no corre.";
-    if (result.would_run) return "Con ese documento la regla se aplicaría. Fue solo una prueba: no se cambió nada.";
+    if (!result.in_scope) return "Esta regla no corre en el proyecto de ese documento.";
+    if (result.would_run) return "Se aplicaría. Fue una prueba: no se cambió nada.";
     const reasons = result.conditions.filter((c) => !c.matched).map((c) => reasonText(c.reason));
-    return `Con ese documento la regla no se aplicaría: ${reasons.join("; ")}.`;
+    return `No se aplicaría: ${reasons.join("; ")}.`;
   }
 
   return (
     <AppShell current="automations" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Reglas"
-        description="Lo que DocuMind hace solo cuando pasa algo con un documento. Lo que diga un documento nunca decide qué se hace: eso se escribe aquí."
+        description="Lo que diga un documento nunca decide qué se hace."
       />
 
       <div className="automations-messages">
@@ -360,15 +375,13 @@ export default function AutomationsPage() {
                   ? "Todavía no hay reglas"
                   : count(activeCount, "regla corriendo", "reglas corriendo")}
             </h2>
-            {rules.length > 0 && (
-              <span className="quiet">Pueden correr hasta {limits?.active_rules ?? 20} a la vez</span>
-            )}
+            {limits && activeCount >= limits.active_rules && <span className="quiet">Es el máximo a la vez</span>}
           </div>
           {loaded && rules.length === 0 && (
             <p>
               {isAdmin
-                ? "Escribe la primera aquí abajo. Sirve para lo que haces igual todas las semanas, como pedir aprobación para las facturas grandes."
-                : "Un administrador puede escribirlas. Cuando haya una, aquí vas a ver qué hace."}
+                ? "Sirven para lo que siempre haces igual, como pedir aprobación para las facturas grandes."
+                : "Las escribe un administrador."}
             </p>
           )}
           {rules.length > 0 && (
@@ -377,16 +390,24 @@ export default function AutomationsPage() {
                 <li key={r.id} className={r.active ? undefined : "off"}>
                   <div className="automations-rule">
                     <p className="automations-sentence">{ruleSentence(r, names)}</p>
-                    <span className="quiet">
-                      {r.name}
-                      {!r.active && " (en pausa)"}
-                    </span>
                   </div>
+                  {!r.active && <Badge>En pausa</Badge>}
                   {isAdmin && (
-                    <div className="toolbar">
+                    <RowMenu label={`Opciones de la regla ${r.name}`}>
                       <button
                         type="button"
-                        className="btn-ghost btn-sm"
+                        className="btn-ghost"
+                        aria-label={`Probar la regla ${r.name}`}
+                        onClick={() => {
+                          setDeleting(null);
+                          setTrying(r.id);
+                        }}
+                      >
+                        Probar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
                         aria-label={`${r.active ? "Pausar" : "Activar"} la regla ${r.name}`}
                         onClick={() => void toggleRule(r)}
                       >
@@ -394,19 +415,30 @@ export default function AutomationsPage() {
                       </button>
                       <button
                         type="button"
-                        className="btn-ghost btn-sm danger"
+                        className="btn-ghost danger"
                         aria-label={`Eliminar la regla ${r.name}`}
-                        onClick={() => void deleteRule(r)}
+                        onClick={() => {
+                          setTrying(null);
+                          setDeleting(r.id);
+                        }}
                       >
                         Eliminar
                       </button>
-                    </div>
+                    </RowMenu>
                   )}
-                  {isAdmin && (
-                    <details className="automations-try">
-                      <summary>Probarla con un documento</summary>
+                  {deleting === r.id && (
+                    <ConfirmInRow
+                      question="¿Eliminar esta regla? También se borra la lista de lo que hizo."
+                      action="Eliminar"
+                      onConfirm={() => deleteRule(r)}
+                      onCancel={() => setDeleting(null)}
+                    />
+                  )}
+                  {trying === r.id && (
+                    <div className="automations-try">
                       <div className="toolbar">
                         <select
+                          autoFocus
                           aria-label={`Documento para probar la regla ${r.name}`}
                           value={testDocument}
                           onChange={(e) => setTestDocument(e.target.value)}
@@ -437,9 +469,12 @@ export default function AutomationsPage() {
                         >
                           Probar
                         </button>
+                        <button type="button" className="btn-ghost" onClick={() => setTrying(null)}>
+                          Cerrar
+                        </button>
                       </div>
                       {dryRun && dryRun.ruleId === r.id && <p role="status">{dryRunText(dryRun.result)}</p>}
-                    </details>
+                    </div>
                   )}
                 </li>
               ))}
@@ -448,7 +483,7 @@ export default function AutomationsPage() {
 
           {isAdmin && (
             <details
-              className="automations-new"
+              className="more-filters"
               key={loaded && rules.length === 0 ? "first" : "more"}
               open={loaded && rules.length === 0}
             >
@@ -527,7 +562,7 @@ export default function AutomationsPage() {
                     {row.type === "low_confidence" && (
                       <>
                         <label className="short">
-                          Datos dudosos, al menos
+                          datos dudosos, al menos
                           <input
                             type="number"
                             min={1}
@@ -537,16 +572,15 @@ export default function AutomationsPage() {
                           />
                         </label>
                         <label className="short">
-                          Dudoso si baja de
+                          confianza menor que
                           <input
                             type="text"
                             inputMode="decimal"
                             value={row.threshold}
                             onChange={(e) => updateCondition(i, { threshold: e.target.value })}
-                            placeholder="0,7"
+                            placeholder="de 0 a 1, o la de siempre"
                           />
                         </label>
-                        <span className="quiet note">La confianza va de 0 a 1. Si lo dejas vacío, se usa la de siempre.</span>
                       </>
                     )}
                     {row.type === "field" && (
@@ -657,7 +691,7 @@ export default function AutomationsPage() {
                           other="Otro, por su código"
                           placeholder="orden_compra"
                         />
-                        <span className="quiet note">Si una persona ya eligió el tipo, no se cambia.</span>
+                        <span className="quiet note">No cambia el tipo que eligió una persona.</span>
                       </>
                     )}
                     {row.type === "request_approval" && (
@@ -691,7 +725,7 @@ export default function AutomationsPage() {
                         </select>
                         {hooks.length === 0 && (
                           <p className="quiet">
-                            Todavía no hay ninguno. Se registran en <Link href="/webhooks">Conexiones</Link>.
+                            No hay ninguno. Se registran en <Link href="/webhooks">Conexiones</Link>.
                           </p>
                         )}
                       </>
@@ -722,11 +756,11 @@ export default function AutomationsPage() {
                 <div className="automations-save">
                   <p className="automations-sentence" aria-live="polite">
                     {"error" in draft
-                      ? "Cuando esté completa, aquí vas a leer la regla entera."
+                      ? ""
                       : ruleSentence({ event, project_id: projectId || null, ...draft }, names)}
                   </p>
                   <label>
-                    Nombre corto para reconocerla (opcional)
+                    Nombre corto (opcional)
                     <input
                       type="text"
                       value={name}
@@ -743,47 +777,53 @@ export default function AutomationsPage() {
         </section>
 
         <section className="panel stack" aria-labelledby="runs-title">
-          <div className="section-head">
-            <h2 id="runs-title">Lo que han hecho</h2>
-            <div className="toolbar automations-filters">
-              <select
-                aria-label="Ver solo una regla"
-                value={runFilter.ruleId}
-                onChange={(e) => {
-                  setOffset(0);
-                  setRunFilter((prev) => ({ ...prev, ruleId: e.target.value }));
-                }}
-              >
-                <option value="">Todas las reglas</option>
-                {rules.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Ver solo un resultado"
-                value={runFilter.status}
-                onChange={(e) => {
-                  setOffset(0);
-                  setRunFilter((prev) => ({ ...prev, status: e.target.value }));
-                }}
-              >
-                <option value="">Cualquier resultado</option>
-                <option value="ok">{STATUS_LABELS.ok}</option>
-                <option value="skipped">{STATUS_LABELS.skipped}</option>
-                <option value="failed">{STATUS_LABELS.failed}</option>
-              </select>
-            </div>
-          </div>
-          {!runs && <p className="quiet">Buscando lo que han hecho las reglas</p>}
+          <h2 id="runs-title">Lo que han hecho</h2>
+          {(filtersOn > 0 || (runs?.items.length ?? 0) > 0) && (
+            <details className="more-filters">
+              <summary>
+                Filtrar
+                {filtersOn > 0 && <Badge tone="accent">{count(filtersOn, "filtro puesto", "filtros puestos")}</Badge>}
+              </summary>
+              <div className="toolbar automations-filters">
+                <select
+                  aria-label="Ver solo una regla"
+                  value={runFilter.ruleId}
+                  onChange={(e) => {
+                    setOffset(0);
+                    setRunFilter((prev) => ({ ...prev, ruleId: e.target.value }));
+                  }}
+                >
+                  <option value="">Todas las reglas</option>
+                  {rules.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Ver solo un resultado"
+                  value={runFilter.status}
+                  onChange={(e) => {
+                    setOffset(0);
+                    setRunFilter((prev) => ({ ...prev, status: e.target.value }));
+                  }}
+                >
+                  <option value="">Cualquier resultado</option>
+                  <option value="ok">{STATUS_LABELS.ok}</option>
+                  <option value="skipped">{STATUS_LABELS.skipped}</option>
+                  <option value="failed">{STATUS_LABELS.failed}</option>
+                </select>
+              </div>
+            </details>
+          )}
+          {!runs && <p className="quiet">Buscando</p>}
           {runs && runs.items.length === 0 && (
             <EmptyState
-              title={runFilter.ruleId || runFilter.status ? "Nada con ese filtro" : "Ninguna regla ha corrido todavía"}
+              title={filtersOn > 0 ? "Nada con ese filtro" : "Todavía nada"}
               description={
-                runFilter.ruleId || runFilter.status
+                filtersOn > 0
                   ? "Elige otra regla u otro resultado."
-                  : "Cada vez que una regla mire un documento que puedes ver, aquí queda anotado qué hizo o por qué no se aplicó."
+                  : "Aquí queda qué hizo cada regla, o por qué no se aplicó."
               }
             />
           )}
@@ -791,26 +831,17 @@ export default function AutomationsPage() {
             <ul className="clean-list automations-runs">
               {runs.items.map((run) => (
                 <li key={run.id}>
-                  <div>
-                    <strong>{run.rule_name}</strong>
-                    {run.document_id && (
-                      <>
-                        {" "}
-                        en <Link href={`/documents/${run.document_id}`}>{run.filename}</Link>
-                      </>
-                    )}
-                    {run.detail && <div>{describeRunDetail(run.detail)}</div>}
-                    <div className="quiet">
-                      {EVENT_LABELS[run.event] ?? run.event}
-                      {run.created_at && `, ${formatDateTimeCL(run.created_at)}`}
-                    </div>
-                  </div>
-                  <span>
-                    {run.status === "failed" ? (
-                      <Badge tone="danger">{STATUS_LABELS.failed}</Badge>
-                    ) : (
-                      STATUS_LABELS[run.status]
-                    )}
+                  {run.created_at ? (
+                    <time className="tabular quiet" dateTime={run.created_at} title={formatDateTimeCL(run.created_at)}>
+                      {formatDateCL(run.created_at)}
+                    </time>
+                  ) : (
+                    <span />
+                  )}
+                  <span>{run.rule_name}</span>
+                  {run.document_id ? <Link href={`/documents/${run.document_id}`}>{run.filename}</Link> : <span />}
+                  <span className={run.status === "failed" ? "automations-failed" : undefined}>
+                    {runText(run)}
                   </span>
                 </li>
               ))}

@@ -20,7 +20,7 @@
 
 .classification-review li {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 210px 104px;
+  grid-template-columns: minmax(0, 1fr) 260px 104px;
   border-top: 0;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -35,16 +35,42 @@
   color: var(--pen);
 }
 
-.classification-how {
-  max-width: 74ch;
+/* What DocuMind guessed and nobody has confirmed yet. */
+.classification-review .doubt {
+  background-color: var(--highlight-soft);
+}
+
+/* Lo que se hace de vez en cuando, plegado: una línea por cosa. */
+.classification-folds {
+  border-top: 1px solid var(--border-default);
+}
+
+.classification-folds > details {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.classification-folds > details > :not(summary) {
+  margin-top: 14px;
+}
+
+.classification-folds details:not(.row-menu) > summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.classification-folds .card p {
+  max-width: 80ch;
+}
+
+.classification-folds .card details p {
+  margin-top: 8px;
 }
 
 .classification-rules li {
-  align-items: flex-start;
-}
-
-.classification-rules li > :first-child {
-  flex: 1 1 340px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .classification-rules strong {
@@ -53,12 +79,6 @@
 
 .classification-rules .off strong {
   color: var(--ink-tertiary);
-}
-
-.classification-more summary {
-  width: fit-content;
-  color: var(--pen);
-  font-weight: 700;
 }
 
 .classification-form {
@@ -90,8 +110,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .classification-review li > :nth-child(1),
-  .classification-review li > :nth-child(2) {
+  .classification-review li > :first-child {
     grid-column: 1 / -1;
   }
 }

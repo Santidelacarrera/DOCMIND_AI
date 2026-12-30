@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { translateRole } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import ConfirmInRow from "../members/ConfirmInRow";
 import "./projects.css";
 
 type Project = { id: string; name: string; description: string | null };
@@ -22,7 +24,9 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [orgMembers, setOrgMembers] = useState<Member[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [projectAccess, setProjectAccess] = useState<ProjectAccess[]>([]);
+  // Which project the list belongs to: null until the list of the open one has arrived.
+  const [accessList, setAccessList] = useState<{ projectId: string; rows: ProjectAccess[] } | null>(null);
+  const [revoking, setRevoking] = useState<string | null>(null);
   const [summaryOut, setSummaryOut] = useState<string | null>(null);
 
   const [name, setName] = useState("");
@@ -67,12 +71,12 @@ export default function ProjectsPage() {
 
   const loadAccess = useCallback(async () => {
     if (!orgId || !selectedProjectId) {
-      setProjectAccess([]);
+      setAccessList(null);
       return;
     }
     const res = await api(`/api/v1/projects/${selectedProjectId}/members?organization_id=${orgId}`);
     if (res.ok) {
-      setProjectAccess((await res.json()) as ProjectAccess[]);
+      setAccessList({ projectId: selectedProjectId, rows: (await res.json()) as ProjectAccess[] });
     }
   }, [orgId, selectedProjectId]);
 
@@ -124,16 +128,20 @@ export default function ProjectsPage() {
     await loadAccess();
   }
 
-  async function revokeAccess(userId: string) {
-    if (!orgId || !selectedProjectId) return;
+  /** Null when it worked, or why it did not. */
+  async function revokeAccess(userId: string): Promise<string | null> {
+    if (!orgId || !selectedProjectId) return null;
+    setError(null);
+    setNotice(null);
     const res = await api(
       `/api/v1/projects/${selectedProjectId}/members/${userId}?organization_id=${orgId}`,
       { method: "DELETE" },
     );
-    if (res.ok) {
-      setNotice("Acceso quitado.");
-      await loadAccess();
-    }
+    if (!res.ok) return "No se pudo quitar el acceso. Solo un administrador puede hacerlo.";
+    setRevoking(null);
+    setNotice("Acceso quitado.");
+    await loadAccess();
+    return null;
   }
 
   async function summarizeSelected() {
@@ -165,12 +173,13 @@ export default function ProjectsPage() {
   }
 
   const selected = projects.find((p) => p.id === selectedProjectId);
+  const access = accessList?.projectId === selectedProjectId ? accessList.rows : null;
   const emailOf = (a: ProjectAccess) =>
     a.email ?? orgMembers.find((m) => m.user_id === a.user_id)?.email ?? "Una persona que ya no está en la lista";
 
   return (
     <AppShell current="projects" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader title="Proyectos" description="Un proyecto por cliente, causa o mes. En cada uno eliges qué miembros y lectores pueden verlo." />
+      <PageHeader title="Proyectos" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
       {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
@@ -188,6 +197,7 @@ export default function ProjectsPage() {
                     onClick={() => {
                       setSelectedProjectId(p.id);
                       setSummaryOut(null);
+                      setRevoking(null);
                     }}
                   >
                     {p.name}
@@ -236,7 +246,7 @@ export default function ProjectsPage() {
           loaded && (
             <EmptyState
               title="Todavía no hay proyectos"
-              description="Crea el primero y guarda ahí los documentos que subas. Si en tu oficina ya hay proyectos y no los ves, pídele acceso a un administrador."
+              description="Crea el primero. Si ya hay y no los ves, pídele acceso a un administrador."
             />
           )
         ) : (
@@ -246,76 +256,91 @@ export default function ProjectsPage() {
                 <h2>{selected.name}</h2>
                 {selected.description && <p>{selected.description}</p>}
               </div>
-              <Link href={`/documents?project_id=${selected.id}`} className="btn">
-                Ver sus documentos
-              </Link>
+              <div className="toolbar">
+                <button type="button" className="btn-ghost" onClick={() => void summarizeSelected()}>
+                  Resumir
+                </button>
+                <Link href={`/documents?project_id=${selected.id}`} className="btn">
+                  Ver sus documentos
+                </Link>
+              </div>
             </div>
+
+            {summaryOut && (
+              <div className="projects-summary" role="status">
+                <p>{summaryOut}</p>
+                <p className="quiet">Toma hasta los 25 documentos más nuevos.</p>
+              </div>
+            )}
 
             <div className="panel stack">
               <h3>Quién lo ve</h3>
-              <p>
-                Los propietarios y administradores ven todos los proyectos. Un miembro o un lector ve este solo si está en
-                la lista.
-              </p>
-              {projectAccess.length > 0 && (
-                <ul className="clean-list projects-access">
-                  {projectAccess.map((a) => (
-                    <li key={a.user_id}>
-                      <div>
-                        <strong>{emailOf(a)}</strong>
-                        <div className="quiet">{ACCESS_LABELS[a.access] ?? a.access}</div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm danger"
-                        aria-label={`Quitar acceso a ${emailOf(a)}`}
-                        onClick={() => void revokeAccess(a.user_id)}
-                      >
-                        Quitar acceso
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {/* Only an administrator gets this list; the rest are not told who is on it. */}
               {orgMembers.length === 0 ? (
-                loaded && <p className="quiet">Para dar o quitar acceso, pídeselo a un administrador.</p>
+                loaded && <p>Para dar o quitar acceso, pídeselo a un administrador.</p>
               ) : (
-                <form onSubmit={saveMemberAccess} className="projects-grant">
-                  <label>
-                    Dar acceso a
-                    <select value={grantUserId} onChange={(e) => setGrantUserId(e.target.value)}>
-                      {orgMembers.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {m.email} ({translateRole(m.role).toLowerCase()})
-                        </option>
+                <>
+                  {access && (
+                    <p>
+                      {access.length > 0
+                        ? "Además de los propietarios y administradores:"
+                        : "Solo los propietarios y administradores."}
+                    </p>
+                  )}
+                  {access && access.length > 0 && (
+                    <ul className="clean-list projects-access">
+                      {access.map((a) => (
+                        <li key={a.user_id}>
+                          <strong>{emailOf(a)}</strong>
+                          <span className="quiet">{ACCESS_LABELS[a.access] ?? a.access}</span>
+                          <RowMenu label={`Opciones de ${emailOf(a)}`}>
+                            <button
+                              type="button"
+                              className="btn-ghost danger"
+                              aria-label={`Quitar acceso a ${emailOf(a)}`}
+                              onClick={() => setRevoking(a.user_id)}
+                            >
+                              Quitar acceso
+                            </button>
+                          </RowMenu>
+                          {revoking === a.user_id && (
+                            <ConfirmInRow
+                              question={`¿Quitar a ${emailOf(a)} el acceso a este proyecto?`}
+                              action="Quitar acceso"
+                              onConfirm={() => revokeAccess(a.user_id)}
+                              onCancel={() => setRevoking(null)}
+                            />
+                          )}
+                        </li>
                       ))}
-                    </select>
-                  </label>
-                  <label>
-                    Para
-                    <select value={grantAccess} onChange={(e) => setGrantAccess(e.target.value as "read" | "write")}>
-                      <option value="read">Leer y preguntar</option>
-                      <option value="write">Leer, preguntar y subir documentos</option>
-                    </select>
-                  </label>
-                  <button type="submit" className="btn-secondary">
-                    Dar acceso
-                  </button>
-                </form>
-              )}
-            </div>
-
-            <div className="panel stack">
-              <div className="section-head">
-                <h3>De qué hablan sus documentos</h3>
-                <button type="button" className="btn-secondary" onClick={() => void summarizeSelected()}>
-                  Resumir el proyecto
-                </button>
-              </div>
-              {summaryOut ? (
-                <div className="projects-summary">{summaryOut}</div>
-              ) : (
-                <p>Un resumen corto con los 25 documentos más nuevos del proyecto.</p>
+                    </ul>
+                  )}
+                  <details className="more-filters">
+                    <summary>Dar acceso</summary>
+                    <form onSubmit={saveMemberAccess} className="projects-grant">
+                      <label>
+                        Persona
+                        <select value={grantUserId} onChange={(e) => setGrantUserId(e.target.value)}>
+                          {orgMembers.map((m) => (
+                            <option key={m.user_id} value={m.user_id}>
+                              {m.email} ({translateRole(m.role).toLowerCase()})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Puede
+                        <select value={grantAccess} onChange={(e) => setGrantAccess(e.target.value as "read" | "write")}>
+                          <option value="read">Leer y preguntar</option>
+                          <option value="write">Leer, preguntar y subir</option>
+                        </select>
+                      </label>
+                      <button type="submit" className="btn-secondary">
+                        Dar acceso
+                      </button>
+                    </form>
+                  </details>
+                </>
               )}
             </div>
           </section>
