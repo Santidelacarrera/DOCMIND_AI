@@ -216,5 +216,5 @@ def test_conversation_export_md_json_and_withdrawn_redaction(
         headers=owner.headers,
     )
     assert redacted_md.status_code == 200
-    assert "4500" not in redacted_md.text
+    assert "4500 UF" not in redacted_md.text  # with the unit: the export prints microseconds
     assert "Contenido retirado" in redacted_md.text
