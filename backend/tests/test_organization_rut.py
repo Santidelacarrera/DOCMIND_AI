@@ -17,10 +17,19 @@ from sqlalchemy import create_engine, inspect, select
 
 from alembic import command
 from app import rut, tax_cl
-from app.db import SessionLocal
+from app.db import SessionLocal, SystemSessionLocal
 from app.models import AuditLog, Base, Organization, OrganizationMember, Role
-from tests.conftest import Account
+from tests import test_tax_cl
+from tests.conftest import RLS_ENFORCED, Account
 from tests.test_tax_cl import EMISOR_B, add_document, dte, get, invalid_rut, valid_rut, value
+
+
+@pytest.fixture(autouse=True)
+def _arrange_as_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    """add_document (from test_tax_cl) writes rows of an organization directly. Under RLS_ENFORCED the
+    conftest switches only this module's SessionLocal to docmind_system, so switch the helper's too."""
+    if RLS_ENFORCED:
+        monkeypatch.setattr(test_tax_cl, "SessionLocal", SystemSessionLocal)
 
 OWN = valid_rut("76123456")
 OTHER = valid_rut("78999999")
@@ -146,7 +155,7 @@ def test_k_check_digit_is_stored_upper_case(client: Any, register: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "raw", [invalid_rut("76123456"), "76123456", "no es un rut", "1-9", "123456789-0", "00000000-0"]
+    "raw", [invalid_rut("76123456"), "76123456", "no es un rut", "1-9", "123456789-0", "00000000-0", "１２３４５６７８-5"]
 )
 def test_invalid_rut_is_rejected_and_changes_nothing(client: Any, register: Any, raw: str) -> None:
     acct = register("rutmalo")
