@@ -47,7 +47,7 @@ export const KIND_LABELS: Record<FieldKind, string> = {
 };
 
 /** Un dato que nadie ha nombrado: se corrige en su misma fila, sin abrir los detalles. */
-export const NAMELESS = "Ponle un nombre a este dato.";
+export const NAMELESS = "Falta el nombre.";
 
 export const NORMALIZER_LABELS: Record<Normalizer, string> = {
   "": "Como viene en el documento",

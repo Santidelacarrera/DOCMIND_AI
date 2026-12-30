@@ -54,7 +54,7 @@
   margin-top: 14px;
 }
 
-.classification-folds summary {
+.classification-folds details:not(.row-menu) > summary {
   width: fit-content;
   color: var(--pen);
   font-weight: 700;

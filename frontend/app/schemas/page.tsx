@@ -436,57 +436,60 @@ export default function SchemasPage() {
       </div>
 
       <div className="stack">
-        <section className="stack" aria-label="Tus listas">
-          {!loaded && <p className="quiet">Buscando tus listas</p>}
-          {loaded && schemas.length === 0 && !editing && (
-            <EmptyState
-              title="Elige qué datos sacar"
-              description="Mientras no tengas una lista, DocuMind saca los que reconoce."
-              action={
-                <button type="button" onClick={() => openEditor(modelToSchema(starterModel()), "")}>
-                  Nueva lista
-                </button>
-              }
-            />
-          )}
-          {schemas.length > 0 && (
-            <ul className="clean-list schemas-list">
-              {schemas.map((s) => (
-                <li key={s.id}>
-                  <div>
-                    <strong>{s.name}</strong>
-                    <p>{dataNames(s.versions?.[0]?.json_schema)}</p>
-                  </div>
-                  {s.versions?.[0] && (
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      aria-label={`Abrir ${s.name}`}
-                      onClick={() => openEditor(s.versions![0].json_schema, s.id)}
-                    >
-                      Abrir
-                    </button>
-                  )}
-                  {(s.versions?.length ?? 0) > 1 && (
-                    <RowMenu label={`Versiones anteriores de ${s.name}`}>
-                      {s.versions!.slice(1).map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          className="btn-ghost"
-                          aria-label={`Abrir la versión ${v.version} de ${s.name}`}
-                          onClick={() => openEditor(v.json_schema, s.id)}
-                        >
-                          Abrir la versión {v.version}
-                        </button>
-                      ))}
-                    </RowMenu>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        {/* One thing at a time: the lists, or the one that is open. */}
+        {!editing && (
+          <section className="stack" aria-label="Tus listas">
+            {!loaded && <p className="quiet">Buscando tus listas</p>}
+            {loaded && schemas.length === 0 && (
+              <EmptyState
+                title="Elige qué datos sacar"
+                description="Mientras no tengas una lista, DocuMind saca los que reconoce."
+                action={
+                  <button type="button" onClick={() => openEditor(modelToSchema(starterModel()), "")}>
+                    Nueva lista
+                  </button>
+                }
+              />
+            )}
+            {schemas.length > 0 && (
+              <ul className="clean-list schemas-list">
+                {schemas.map((s) => (
+                  <li key={s.id}>
+                    <div>
+                      <strong>{s.name}</strong>
+                      <p>{dataNames(s.versions?.[0]?.json_schema)}</p>
+                    </div>
+                    {s.versions?.[0] && (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        aria-label={`Abrir ${s.name}`}
+                        onClick={() => openEditor(s.versions![0].json_schema, s.id)}
+                      >
+                        Abrir
+                      </button>
+                    )}
+                    {(s.versions?.length ?? 0) > 1 && (
+                      <RowMenu label={`Versiones anteriores de ${s.name}`}>
+                        {s.versions!.slice(1).map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            className="btn-ghost"
+                            aria-label={`Abrir la versión ${v.version} de ${s.name}`}
+                            onClick={() => openEditor(v.json_schema, s.id)}
+                          >
+                            Abrir la versión {v.version}
+                          </button>
+                        ))}
+                      </RowMenu>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
 
         {editing && (
           <section className="panel stack" aria-labelledby="schemas-editor-title">

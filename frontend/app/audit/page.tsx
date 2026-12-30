@@ -95,37 +95,37 @@ export default function AuditPage() {
       <PageHeader
         title="Registro"
         description="No se puede editar ni borrar. No muestra contraseñas ni lo que dicen los documentos."
-        actions={
-          <RowMenu label="Opciones del registro">
-            <button type="button" className="btn-ghost" onClick={() => void load()}>
-              Actualizar
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setShowCodes((shown) => !shown)}>
-              {showCodes ? "Ocultar los códigos" : "Mostrar los códigos"}
-            </button>
-          </RowMenu>
-        }
       />
 
       {error && <AlertBanner tone="warn">{error}</AlertBanner>}
 
-      <div className="tabs" role="group" aria-label="Qué ver del registro">
-        <button
-          type="button"
-          className={tab === "audit" ? "active" : ""}
-          aria-pressed={tab === "audit"}
-          onClick={() => setTab("audit")}
-        >
-          Lo que se hizo
-        </button>
-        <button
-          type="button"
-          className={tab === "jobs" ? "active" : ""}
-          aria-pressed={tab === "jobs"}
-          onClick={() => setTab("jobs")}
-        >
-          Lectura de documentos
-        </button>
+      <div className="audit-bar">
+        <div className="tabs" role="group" aria-label="Qué ver del registro">
+          <button
+            type="button"
+            className={tab === "audit" ? "active" : ""}
+            aria-pressed={tab === "audit"}
+            onClick={() => setTab("audit")}
+          >
+            Lo que se hizo
+          </button>
+          <button
+            type="button"
+            className={tab === "jobs" ? "active" : ""}
+            aria-pressed={tab === "jobs"}
+            onClick={() => setTab("jobs")}
+          >
+            Lectura de documentos
+          </button>
+        </div>
+        <RowMenu label="Opciones del registro">
+          <button type="button" className="btn-ghost" onClick={() => void load()}>
+            Actualizar
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => setShowCodes((shown) => !shown)}>
+            {showCodes ? "Ocultar los códigos" : "Mostrar los códigos"}
+          </button>
+        </RowMenu>
       </div>
 
       {!loaded && <p className="quiet audit-note">Abriendo el registro</p>}

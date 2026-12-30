@@ -353,7 +353,7 @@ export default function AutomationsPage() {
     <AppShell current="automations" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Reglas"
-        description="Qué se hace se escribe aquí: nunca lo decide lo que diga un documento."
+        description="Lo que diga un documento nunca decide qué se hace."
       />
 
       <div className="automations-messages">
@@ -562,7 +562,7 @@ export default function AutomationsPage() {
                     {row.type === "low_confidence" && (
                       <>
                         <label className="short">
-                          datos, al menos
+                          datos dudosos, al menos
                           <input
                             type="number"
                             min={1}
@@ -572,7 +572,7 @@ export default function AutomationsPage() {
                           />
                         </label>
                         <label className="short">
-                          con confianza bajo
+                          confianza menor que
                           <input
                             type="text"
                             inputMode="decimal"
