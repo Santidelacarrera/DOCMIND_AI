@@ -28,7 +28,7 @@ test("owner can manage billing plans, sandbox checkout, and project-scoped webho
   await expect(page.getByRole("heading", { name: "Historial de transacciones" })).toBeVisible();
 
   await page.goto("/documents");
-  await page.getByLabel("Crear nuevo proyecto o expediente").fill("Webhook Scope Alpha");
+  await page.getByLabel("Nombre del cliente, la causa o el mes").fill("Webhook Scope Alpha");
   await page.getByRole("button", { name: "Crear proyecto" }).click();
   await expect(page.getByRole("status")).toContainText('Proyecto "Webhook Scope Alpha" creado');
 

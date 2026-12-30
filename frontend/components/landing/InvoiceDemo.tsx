@@ -18,6 +18,20 @@ const FIELDS: Array<{ id: FieldId; label: string; value: string }> = [
   { id: "total", label: "Total", value: "$592.073" },
 ];
 
+// The last digit is a 6, under the ink of the stamp.
+const FOLIO = (
+  <>
+    184
+    <span className="inv-covered">
+      <span className="inv-digit">6</span>
+      <span className="inv-stamp" aria-hidden="true">
+        <b>Recibido</b>
+        29 dic 2026
+      </span>
+    </span>
+  </>
+);
+
 const LINES = [
   ["40", "Pino cepillado 2x4, 3,20 m", "3.890", "155.600"],
   ["12", "Terciado estructural 15 mm", "24.500", "294.000"],
@@ -48,11 +62,7 @@ export default function InvoiceDemo({ children }: { children: ReactNode }) {
           <div className="inv-box">
             <span>R.U.T.: {spot("rut", "77.777.777-7")}</span>
             <span>Factura electrónica</span>
-            <span>Nº {spot("folio", <>184<span className="inv-worn">8</span></>)}</span>
-            <span className="inv-stamp" aria-hidden="true">
-              <b>Recibido</b>
-              29 dic 2026
-            </span>
+            <span>Nº {spot("folio", FOLIO)}</span>
           </div>
         </div>
 

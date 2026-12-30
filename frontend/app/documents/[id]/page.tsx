@@ -16,7 +16,7 @@ import { errorMessage as classificationErrorMessage, sourceLabel } from "../../.
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
-import { count, fieldLabel } from "../../../lib/fieldLabels";
+import { count, fieldLabel, toShown, toStored } from "../../../lib/fieldLabels";
 import { useWorkspace } from "../../../lib/workspace";
 
 // Excel first: it is what people take away. JSON is for whoever connects another system.
@@ -74,7 +74,12 @@ type FieldHistory = {
 
 function shownValue(value: unknown): string {
   if (value === null || value === undefined) return "(vacío)";
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
+  return typeof value === "object" ? JSON.stringify(value) : toShown(String(value));
+}
+
+/** The stored value as text, before it is put the way people read it. */
+function storedText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value ?? "");
 }
 
 type DuplicateCandidate = {
@@ -256,7 +261,7 @@ function DocumentViewerInner() {
       setExtraction(exData);
       const nextEdits: Record<string, string> = {};
       for (const f of exData.fields) {
-        nextEdits[f.id] = typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? "");
+        nextEdits[f.id] = toShown(storedText(f.value));
       }
       setEdits(nextEdits);
     }
@@ -324,7 +329,7 @@ function DocumentViewerInner() {
     if (!orgId) return;
     setError(null);
     setNotice(null);
-    const raw = edits[field.id] ?? "";
+    const raw = toStored(edits[field.id] ?? "", storedText(field.value));
     const q = new URLSearchParams({ organization_id: orgId });
     const r = (reasons[field.id] ?? "").trim();
     if (r) q.set("reason", r);
@@ -651,8 +656,7 @@ function DocumentViewerInner() {
                 extraction.fields.map((field) => {
                   const label = fieldLabel(field.name);
                   const waiting = doubtful.includes(field);
-                  const saved = typeof field.value === "string" ? field.value : JSON.stringify(field.value ?? "");
-                  const changed = (edits[field.id] ?? "") !== saved;
+                  const changed = (edits[field.id] ?? "") !== toShown(storedText(field.value));
                   const history = histories[field.id];
                   return (
                     <div key={field.id} className={`field${waiting ? " low-confidence" : ""}`}>

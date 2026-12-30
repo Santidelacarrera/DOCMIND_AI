@@ -1,8 +1,7 @@
 export const pages = [
   { name: "portada", path: "/" },
-  { name: "portada-folio", path: "/", full: false, do: async (p) => { await p.getByRole("button", { name: "1846" }).click(); await p.waitForTimeout(700); } },
+  { name: "documentos", path: "/documents" },
+  { name: "documentos-carga", path: "/documents", full: false, do: async (p) => { await p.getByLabel("Seleccionar archivos").setInputFiles([{ name: "factura-201.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(90000) }, { name: "contrato-aseo-2026.docx", mimeType: "application/msword", buffer: Buffer.alloc(40000) }]); await p.getByText("Por RUT, folio").click(); await p.getByText("Crear un proyecto").click(); } },
   { name: "documento", path: "/documents/d1" },
-  { name: "documento-campos", path: "/documents/d1", only: "cel", full: false, do: async (p) => { await p.getByText("por confirmar").scrollIntoViewIfNeeded(); await p.evaluate(() => window.scrollBy(0, 560)); } },
-  { name: "menu", path: "/documents", only: "cel", full: false, do: async (p) => { await p.getByRole("button", { name: /^Más/ }).click(); } },
-  { name: "buscador", path: "/documents", only: "pc", full: false, do: async (p) => { await p.keyboard.press("Control+k"); } },
+  { name: "entrar", path: "/login" },
 ];

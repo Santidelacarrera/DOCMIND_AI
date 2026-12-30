@@ -33,8 +33,8 @@ test("upload, extraction edit, and XLSX export use the real processing pipeline"
   });
   await page.locator("#upload-project-select").selectOption({ label: "E2E" });
   await page.getByLabel("Seleccionar archivos").setInputFiles({ name: "test-document.pdf", mimeType: "application/pdf", buffer: pdf });
-  await page.getByRole("button", { name: "Subir y procesar" }).click();
-  await expect(page.getByRole("status")).toContainText("Carga finalizada: 1 archivo(s) ingresados");
+  await page.getByRole("button", { name: "Subir", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("1 archivo subido");
 
   const documentLink = page.getByRole("link", { name: "test-document.pdf" });
   await expect(documentLink).toBeVisible();

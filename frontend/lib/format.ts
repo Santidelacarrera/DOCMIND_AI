@@ -121,11 +121,11 @@ export function validateRutCL(raw: string): boolean {
 const STATUS_LABELS: Record<string, string> = {
   UPLOADED: "Subido",
   QUEUED: "En cola",
-  PROCESSING: "Procesando",
-  OCR_PROCESSING: "OCR en curso",
-  EXTRACTING: "Extrayendo",
-  VALIDATING: "Validando",
-  COMPLETED: "Completado",
+  PROCESSING: "Leyendo",
+  OCR_PROCESSING: "Leyendo la imagen",
+  EXTRACTING: "Sacando los datos",
+  VALIDATING: "Comprobando",
+  COMPLETED: "Listo",
   FAILED: "Con error",
   CANCELLED: "Cancelado",
 };

@@ -473,6 +473,10 @@ legend {
   gap: 8px;
 }
 
+.app-main > .alert {
+  margin-bottom: 18px;
+}
+
 .alert.ok {
   background: var(--ok-bg);
   color: var(--ok);
@@ -550,6 +554,51 @@ p.error {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--border-default);
+}
+
+details.nav-group + details.nav-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 0;
+}
+
+.nav-group summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 6px 0 0 6px;
+  font-size: 15.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  list-style: none;
+}
+
+.nav-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-group summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: -3px 14px 0 auto;
+  border: solid var(--ink-tertiary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.nav-group[open] summary::after {
+  margin-top: 3px;
+  transform: rotate(-135deg);
+}
+
+.nav-group summary:hover {
+  background: var(--desk-deep);
+}
+
+.nav-group[open] .nav-link {
+  padding-left: 24px;
 }
 
 .nav-group-label {
@@ -875,6 +924,186 @@ p.error {
 
 .table-wrap tbody tr:hover td {
   background: var(--surface-hover);
+}
+
+/* ---- Documents ----------------------------------------------------------- */
+.upload {
+  display: grid;
+  gap: 12px;
+}
+
+.upload-form {
+  padding: 20px 22px 22px;
+  background: var(--desk);
+  border-radius: var(--radius-lg);
+  outline: 2px dashed transparent;
+  outline-offset: -8px;
+}
+
+.upload-form.active {
+  background: var(--pen-soft);
+  outline-color: var(--pen);
+}
+
+.upload-pick {
+  gap: 2px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.upload-pick strong {
+  font-size: 21px;
+  color: var(--ink-primary);
+}
+
+.upload-pick input {
+  margin-top: 12px;
+}
+
+.upload-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: end;
+}
+
+.new-project summary,
+.more-filters summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.new-project form {
+  max-width: 520px;
+  margin-top: 10px;
+  gap: 6px;
+}
+
+.new-project input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.more-filters summary .badge {
+  margin-left: 10px;
+}
+
+.more-filters fieldset {
+  margin-top: 14px;
+  gap: 18px 24px;
+}
+
+.range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.doc-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.doc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.doc-list li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 2.4fr) minmax(0, 1.1fr) 168px 104px auto;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.doc-list li:hover {
+  background: var(--surface-hover);
+}
+
+.doc-name {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.doc-list .doc-name a {
+  justify-self: start;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--pen);
+  text-decoration-color: transparent;
+}
+
+.doc-list .doc-name a:hover {
+  text-decoration-color: currentcolor;
+}
+
+.doc-date {
+  color: var(--ink-tertiary);
+}
+
+.doc-failure {
+  color: var(--danger);
+}
+
+.doc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.btn-ghost.danger {
+  color: var(--danger);
+}
+
+.btn-ghost.danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+@media (max-width: 1180px) {
+  .doc-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .doc-filters .wide {
+    grid-column: 1 / -1;
+  }
+
+  .doc-list li {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+
+  .doc-list li > :not(.paper-icon, .doc-name, .doc-status) {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+
+  .doc-list .doc-status {
+    grid-area: 1 / 3;
+  }
+
+  .doc-actions {
+    margin-left: -6px;
+  }
+}
+
+@media (max-width: 700px) {
+  .upload-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .upload-form {
+    padding: 18px 16px;
+  }
+
+  .doc-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* ---- Meters and dropzone ------------------------------------------------- */

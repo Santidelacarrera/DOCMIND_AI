@@ -82,7 +82,7 @@ test("a new version of a document is uploaded from its page and reprocessed", as
   await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto(`/documents/${documentId}`);
-  await page.getByRole("button", { name: "Metadatos" }).click();
+  await page.getByRole("button", { name: "Tipo y etiquetas" }).click();
 
   await page.getByLabel(/Subir nueva versión/).setInputFiles({ name: "politica_v1.pdf", mimeType: "application/pdf", buffer: policy });
   await expect(page.getByText("Este archivo ya corresponde a la versión actual.")).toBeVisible({ timeout: 15_000 });
