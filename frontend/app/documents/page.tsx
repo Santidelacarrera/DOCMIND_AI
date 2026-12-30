@@ -646,7 +646,7 @@ export default function DocumentsPage() {
                     {d.deleted_at ? (
                       <Badge>Eliminado</Badge>
                     ) : statusTone(d.status) === "ok" ? (
-                      translateStatus(d.status)
+                      <span className="sr-only">{translateStatus(d.status)}</span>
                     ) : (
                       <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
                     )}
