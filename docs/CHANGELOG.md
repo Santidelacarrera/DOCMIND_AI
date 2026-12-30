@@ -24,6 +24,11 @@
 ### Comparar modelos en Google Colab (#289)
 - `notebooks/documind_modelos_colab.ipynb` mide otros modelos solo con el corpus sintético, y `backend/scripts/compare_models.py` dice cuáles vale la pena medir después con documentos reales.
 
+### Archivos de texto: el corte de líneas largas no parte datos personales
+
+- Una línea de un TXT o Markdown más larga que una página se sigue cortando, pero ahora el corte va justo después del separador más cercano (espacio, `,`, `;` o `|`) dentro de los 200 caracteres anteriores al límite, y nunca dentro de un correo, RUT, tarjeta u otro valor que reconocen las reglas de datos personales: ese valor pasa entero a la página siguiente, o queda entero en la suya si la empieza. Así se enmascara completo. Para encontrar esos valores la línea se lee como la lee el enmascarado (forma normal de cada carácter, sin caracteres invisibles, y cada grupo de espacios o tabuladores seguidos como un solo espacio), así que un valor escrito con espacios dobles entre sus grupos tampoco se parte; un carácter cuya forma normal es mucho más larga que él se deja como está en esa lectura. Sin separadores ni valores reconocidos, el corte sigue siendo a los 3.000 caracteres. No se pierde texto: solo los espacios del borde del corte.
+- Las páginas de un TXT con líneas largas pueden quedar con otros límites que antes, y lo mismo pasa en un CSV con encabezado de más de unos 200 caracteres desde el cambio del encabezado repetido: si se reprocesa, el número de páginas puede cambiar y una cita de página guardada antes puede apuntar a otra página.
+
 ### Rendimiento de patrones con textos largos y encabezado repetido en CSV
 - Patrón de correo acotado: el del enmascarado de datos personales y el de extracción de entidades es ahora uno solo (`pii.EMAIL_PATTERN`) con cada parte acotada (parte local hasta 64, cada etiqueta del dominio hasta 63, hasta 30 etiquetas antes del TLD, TLD hasta 63), así que el tiempo crece en línea con el largo del texto. Un correo que empieza justo donde termina otro se sigue encontrando.
 - `pii.detect()` más rápido: la elección entre hallazgos que se solapan busca con bisección en vez de comparar cada uno con todos los ya elegidos; el resultado es el mismo.

@@ -1,5 +1,6 @@
 """Configurable SaaS commercial plans, monthly usage metering, quota enforcement and alerts."""
 
+import calendar
 import json
 import logging
 import uuid
@@ -21,12 +22,17 @@ from app.models import (
     OrganizationSubscription,
     Plan,
     UsageRecord,
+    as_aware_utc,
+    utcnow,
 )
 
 logger = logging.getLogger("docmind.plans")
 
 PLAN_ORDER = ("FREE", "STARTER", "PROFESSIONAL", "BUSINESS", "ENTERPRISE")
 LEGACY_PLAN_ALIASES = {"PRO": "PROFESSIONAL"}
+# ``payment_provider`` of a plan sold directly and activated by the operator (scripts/set_plan.py).
+MANUAL_PROVIDER = "manual"
+_WITHOUT_SERVICE = ("unpaid", "canceled", "expired")
 
 
 @dataclass(frozen=True)
@@ -210,6 +216,30 @@ def billing_period(now: datetime | None = None) -> tuple[str, datetime, datetime
     return start.strftime("%Y-%m"), start, end
 
 
+def paid_period_end(billing_cycle: str, start: datetime) -> datetime:
+    """End of the period one payment covers: a month (or a year) after ``start``, the same day of the month,
+    or the last one when that month is shorter."""
+    months = start.month - 1 + (12 if billing_cycle == "annual" else 1)
+    year, month = start.year + months // 12, months % 12 + 1
+    return start.replace(year=year, month=month, day=min(start.day, calendar.monthrange(year, month)[1]))
+
+
+def effective_status(sub: OrganizationSubscription) -> str:
+    """The stored status, or ``canceled`` once a cancellation "at period end" reaches that end. Read on the
+    fly: no job has to run for the cancellation to take effect."""
+    ended = (
+        sub.cancel_at_period_end
+        and sub.current_period_end is not None
+        and as_aware_utc(sub.current_period_end) <= utcnow()
+    )
+    return "canceled" if ended and sub.status not in _WITHOUT_SERVICE else sub.status
+
+
+def has_service(sub: OrganizationSubscription) -> bool:
+    """Whether the contracted plan applies; without service the limits are the FREE plan's."""
+    return effective_status(sub) not in _WITHOUT_SERVICE
+
+
 def get_or_build_subscription(db: Session, org: Organization) -> OrganizationSubscription | None:
     return db.scalar(
         select(OrganizationSubscription).where(OrganizationSubscription.organization_id == org.id)
@@ -218,7 +248,7 @@ def get_or_build_subscription(db: Session, org: Organization) -> OrganizationSub
 
 def effective_plan(db: Session, org: Organization) -> tuple[PlanSpec, OrganizationSubscription | None]:
     sub = get_or_build_subscription(db, org)
-    if sub is not None and sub.status in ("unpaid", "canceled", "expired"):
+    if sub is not None and not has_service(sub):
         return plan_spec("FREE"), sub
     code = sub.plan if sub is not None else org.plan
     custom = sub.custom_limits if sub is not None else None
@@ -241,6 +271,7 @@ def _period_metric_sum(db: Session, org_id: uuid.UUID, metric: str, period_start
 def usage_snapshot(db: Session, org: Organization, now: datetime | None = None) -> dict[str, Any]:
     period_label, period_start, period_end = billing_period(now)
     spec, sub = effective_plan(db, org)
+    status = effective_status(sub) if sub is not None else "active"
     alert_threshold = sub.alert_threshold_pct if sub is not None else 80
 
     pages_reserved = _period_metric_sum(db, org.id, "pages_reserved", period_start)
@@ -306,15 +337,15 @@ def usage_snapshot(db: Session, org: Organization, now: datetime | None = None) 
         consumption[name] = {"used": used, "limit": limit, "percent": pct if limit is not None else None, "status": state}
         if state in ("warning", "exceeded"):
             alerts.append({"resource": name, "status": state, "used": used, "limit": limit, "percent": pct})
-    if sub is not None and sub.status in ("past_due", "unpaid", "canceled", "expired"):
+    if sub is not None and status in ("past_due", "unpaid", "canceled", "expired"):
         alerts.append(
             {
                 "resource": "subscription_status",
-                "status": "exceeded" if sub.status in ("unpaid", "expired") else "warning",
+                "status": "exceeded" if status in ("unpaid", "expired") else "warning",
                 "used": sub.failed_payment_count,
                 "limit": 3,
                 "percent": 100.0,
-                "detail": f"subscription_{sub.status}",
+                "detail": f"subscription_{status}",
             }
         )
 
@@ -323,7 +354,7 @@ def usage_snapshot(db: Session, org: Organization, now: datetime | None = None) 
         "period_start": period_start.isoformat(),
         "period_end": period_end.isoformat(),
         "plan": spec.to_dict(),
-        "subscription_status": sub.status if sub is not None else "active",
+        "subscription_status": status,
         "billing_cycle": sub.billing_cycle if sub is not None else "monthly",
         "alert_threshold_pct": alert_threshold,
         "consumption": consumption,

@@ -36,7 +36,7 @@ Todos los estados externos de cada pasarela se normalizan a los 7 estados canón
 ### Tablas con Row-Level Security (migración `0012_saas_plans_intelligence`)
 
 1. `organization_subscriptions`: estado normalizado, ciclo (`monthly`/`annual`), `payment_provider`, `external_customer_id`, `external_subscription_id`, `failed_payment_count`, `cancel_at_period_end`, `trial_ends_at`, `custom_limits`.
-2. `billing_transactions`: historial de transacciones (`checkout`, `renewal`, `plan_change`, `refund`, `payment_succeeded`, `payment_failed`) con restricción única `(organization_id, idempotency_key)`.
+2. `billing_transactions`: historial de transacciones (`checkout`, `renewal`, `plan_change`, `refund`, `payment_succeeded`, `payment_failed`, `manual_sale`) con restricción única `(organization_id, idempotency_key)`.
 3. `billing_webhook_events`: registro inmutable de eventos recibidos con restricción única `(provider, event_id)` para deduplicación estricta.
 
 ---
@@ -46,16 +46,31 @@ Todos los estados externos de cada pasarela se normalizan a los 7 estados canón
 | Método y Ruta | Permiso | Función |
 |---|---|---|
 | `GET /api/v1/plans` | Público | Catálogo de planes configurables (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`) |
-| `GET /api/v1/billing/providers` | `usage:read` / miembro | Catálogo de pasarelas, monedas y estado (`live_charges_enabled`) |
+| `GET /api/v1/billing/providers` | `usage:read` / miembro | Catálogo de pasarelas y monedas; `self_service_plan_changes` y `online_payments_enabled` dicen qué puede ofrecer la pantalla |
 | `GET /api/v1/billing/subscription` | `Role.admin` | Estado detallado de la suscripción de la organización |
-| `PATCH /api/v1/billing/subscription` | `Role.owner` | Actualización administrativa/sandbox de plan, ciclo o umbral de alerta |
+| `PATCH /api/v1/billing/subscription` | `Role.owner` | Umbral de alerta. El plan y el ciclo, solo en `development`/`test`; fuera de ahí `403 PLAN_CHANGE_NOT_SELF_SERVICE` |
 | `POST /api/v1/billing/checkout-preview` | `Role.owner` | Simulación de importe y límites antes de iniciar checkout |
-| `POST /api/v1/billing/checkout` | `Role.owner` | Creación idempotente de cliente + sesión de checkout en la pasarela |
+| `POST /api/v1/billing/checkout` | `Role.owner` | Creación idempotente de cliente + sesión de checkout en la pasarela configurada (ver «Checkout») |
 | `POST /api/v1/billing/subscription/cancel` | `Role.owner` | Cancelación inmediata o al final del periodo (`cancel_at_period_end`) |
-| `POST /api/v1/billing/refund` | `Role.owner` | Reembolso total o parcial de una transacción `succeeded` |
+| `POST /api/v1/billing/refund` | `Role.owner` | Reembolso de una transacción `succeeded`, solo en `development`/`test`; fuera de ahí `403 REFUND_REQUIRES_OPERATOR` (se hace en el panel de la pasarela) |
 | `GET /api/v1/billing/transactions` | `Role.admin` | Historial de transacciones y eventos de webhook del tenant |
 | `POST /api/v1/billing/reconcile` | `Role.owner` | Conciliación entre `OrganizationSubscription` y `Organization.plan` |
 | `POST /api/v1/billing/webhooks/{provider}` | Firma HMAC | Recepción autenticada de eventos (`payment.succeeded`, `payment.failed`, `subscription.created`, `subscription.renewed`, `subscription.canceled`, `subscription.plan_changed`, `payment.refunded`, `payment_method.updated`) |
+
+### Quién puede cambiar un plan
+
+Fuera de `development` y `test`, un plan cambia de dos maneras: con un pago confirmado por webhook firmado, o cuando lo activa el operador tras una venta directa (`backend/scripts/set_plan.py`, guía en [VENTA_MANUAL.md](VENTA_MANUAL.md)). Una venta directa queda con `payment_provider = "manual"`: se cancela sin llamar a ninguna pasarela, no se reembolsa desde la API y solo un pago confirmado la reemplaza (los demás eventos de una pasarela anterior se registran sin tocar la suscripción).
+
+### Checkout
+
+- Fuera de `development` y `test` exige `BILLING_LIVE_ENABLED=true` (`409 ONLINE_PAYMENTS_DISABLED`) y solo acepta `BILLING_PROVIDER` (`422 PAYMENT_PROVIDER_NOT_AVAILABLE`).
+- Un plan sin precio o con precio 0 (`ENTERPRISE`, `FREE`) no tiene checkout: `422 PLAN_NOT_PURCHASABLE_ONLINE`.
+- **Idempotencia.** Con `idempotency_key` propia, la misma clave devuelve siempre la misma sesión. Sin ella, repetir la solicitud (mismo plan, ciclo, pasarela, moneda y precio) devuelve la sesión abierta durante 5 minutos: cubre el doble clic, la recarga y el reintento de red. Después, o tras un pago o una cancelación, se abre una sesión nueva con otra clave, porque las de la pasarela caducan.
+- Un intento fallido nunca se devuelve como respuesta: se intenta de nuevo. Con clave propia se completa la misma fila, ya que `(organization_id, idempotency_key)` es única.
+
+### Fin del período
+
+`current_period_end` se cuenta desde el pago: un mes o un año, según el ciclo. Una cancelación al final del período (`cancel_at_period_end`) se aplica sola al llegar esa fecha: la suscripción se lee como `canceled` con los límites de `FREE`, sin tarea programada. Un período terminado sin cancelación no corta a nadie; `set_plan.py --list-due` los lista.
 
 ### Seguridad de Webhooks
 
