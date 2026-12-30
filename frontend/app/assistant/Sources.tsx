@@ -36,9 +36,19 @@ export function SourceLink({ source, short = false }: { source: Source; short?: 
 
 /**
  * Where it says so, and the words it quotes: two lines, and the rest when someone asks for it. `whole` is
- * for the places where the quote is what people came to read.
+ * for the places where the quote is what people came to read; `short`, for a link under its document's name.
  */
-export function SourceSlip({ source, number, whole = false }: { source: Source; number?: number; whole?: boolean }) {
+export function SourceSlip({
+  source,
+  number,
+  whole = false,
+  short = false,
+}: {
+  source: Source;
+  number?: number;
+  whole?: boolean;
+  short?: boolean;
+}) {
   const excerpt = source.excerpt || source.snippet || "";
   const quote = useRef<HTMLQuoteElement>(null);
   const [open, setOpen] = useState(whole);
@@ -56,7 +66,7 @@ export function SourceSlip({ source, number, whole = false }: { source: Source; 
   return (
     <div className="assistant-slip">
       <p>
-        {number !== undefined && <span className="tabular">[{number}]</span>} <SourceLink source={source} />
+        {number !== undefined && <span className="tabular">[{number}]</span>} <SourceLink source={source} short={short} />
         {source.document_version ? (
           // The first version is the normal case: said, not shown.
           <span className={source.document_version > 1 ? "quiet" : "sr-only"}> versión {source.document_version}</span>

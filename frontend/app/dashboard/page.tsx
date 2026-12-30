@@ -251,14 +251,17 @@ export default function DashboardPage() {
       <PageHeader
         title="Inicio"
         actions={
-          <>
-            <Link href="/assistant" className="btn btn-secondary">
-              Preguntar
-            </Link>
-            <Link href="/documents" className="btn">
-              Subir documentos
-            </Link>
-          </>
+          // On the first day the steps below are the same buttons, in order.
+          !firstDay && (
+            <>
+              <Link href="/assistant" className="btn btn-secondary">
+                Preguntar
+              </Link>
+              <Link href="/documents" className="btn">
+                Subir documentos
+              </Link>
+            </>
+          )
         }
       />
 

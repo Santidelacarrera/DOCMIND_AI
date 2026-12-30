@@ -83,7 +83,7 @@ function CompareView({ result }: { result: MultiDocResponse }) {
           {col.abstained && <Badge tone="warn">Este no lo dice</Badge>}
           <p>{col.answer}</p>
           {col.citations.map((c, idx) => (
-            <SourceSlip key={`${col.document_id}-${idx}`} source={c} />
+            <SourceSlip key={`${col.document_id}-${idx}`} source={c} short />
           ))}
         </article>
       ))}

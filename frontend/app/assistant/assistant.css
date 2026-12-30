@@ -183,6 +183,15 @@
   white-space: nowrap;
 }
 
+/* «Página 4», alone under the name of its document */
+.sr-only + .assistant-page {
+  display: inline-block;
+}
+
+.sr-only + .assistant-page::first-letter {
+  text-transform: uppercase;
+}
+
 .assistant-slip .assistant-source-link {
   font-weight: 700;
   color: var(--pen);
