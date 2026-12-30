@@ -625,7 +625,6 @@ export default function AssistantPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Entra a tu cuenta para preguntarles a tus documentos.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -657,7 +656,7 @@ export default function AssistantPage() {
           <>
             {turns.length > 0 && (
               <button type="button" className="btn-ghost assistant-download" onClick={exportMarkdown}>
-                Descargar conversación
+                Descargar<span className="sr-only"> conversación</span>
               </button>
             )}
             <button type="button" className="btn-secondary" onClick={() => void startNewConversation()}>
@@ -685,9 +684,9 @@ export default function AssistantPage() {
               </li>
             ))}
           </ul>
-          <p className="quiet">
-            Para borrar alguna, ve a <Link href="/conversations">Conversaciones</Link>.
-          </p>
+          <Link href="/conversations" className="back-link">
+            Ver o borrar conversaciones
+          </Link>
         </details>
       )}
 
@@ -696,11 +695,8 @@ export default function AssistantPage() {
           <p>Abriendo la conversación</p>
         ) : turns.length === 0 && !streamingText ? (
           <div className="assistant-blank">
-            <h2>Pregunta como se lo preguntarías a alguien de la oficina</h2>
-            <p>
-              Por ejemplo, qué día vence el arriendo del local o cuánto le compraron a un proveedor en diciembre. La
-              respuesta viene con el documento y la página, para que lo leas tú antes de confiar.
-            </p>
+            <h2>¿Qué quieres saber?</h2>
+            <p>Cada respuesta trae su documento y su página. Léelos antes de confiar.</p>
           </div>
         ) : (
           <>
@@ -712,7 +708,7 @@ export default function AssistantPage() {
                   ref={idx === lastQuestion ? lastQuestionRef : undefined}
                 >
                   {t.text}
-                  {t.via_voice && <span className="quiet">La dijiste en voz alta</span>}
+                  {t.via_voice && <span className="quiet">En voz alta</span>}
                 </h2>
               ) : (
                 <div key={`${t.seq}-${idx}`} className="assistant-answer">
@@ -720,7 +716,7 @@ export default function AssistantPage() {
                     <p className="assistant-text">{t.text}</p>
                     {t.abstained && (
                       <p className="assistant-unsure">
-                        Tus documentos no lo dicen con claridad. Prueba con otras palabras o elige en cuáles buscar.
+                        Prueba con otras palabras o elige en cuáles buscar.
                       </p>
                     )}
 
@@ -754,7 +750,7 @@ export default function AssistantPage() {
 
                     {t.conflicts && t.conflicts.length > 0 && (
                       <AlertBanner tone="warn">
-                        Los documentos citados se contradicen en esto. Ábrelos y compáralos antes de decidir.
+                        Los documentos citados se contradicen. Compáralos antes de decidir.
                       </AlertBanner>
                     )}
 
@@ -938,14 +934,12 @@ export default function AssistantPage() {
         </form>
       </div>
 
-      <div className="assistant-orders">
-        <h2>Encargarle algo</h2>
+      <section className="assistant-orders" aria-label="Encargarle algo">
         <details className="assistant-order">
           <summary>Dar una orden hablando</summary>
           <div className="stack">
             <p>
-              Graba lo que necesitas y {APP_NAME} lo hace como si lo hubieras escrito. Lo delicado, como eliminar un
-              documento, siempre te pide confirmar con un botón.
+              Lo delicado, como eliminar un documento, siempre te pide confirmar con un botón.
             </p>
             {voiceError && (
               <AlertBanner tone="danger" role="alert">
@@ -972,7 +966,7 @@ export default function AssistantPage() {
                   checked={speakAnswers}
                   onChange={(e) => setSpeakAnswers(e.target.checked)}
                 />
-                <span>Responder también en voz alta, en corto</span>
+                <span>Responder también en voz alta</span>
               </label>
             </div>
             <p role="status" aria-live="polite">
@@ -984,7 +978,7 @@ export default function AssistantPage() {
           </div>
         </details>
         {orgId && <AgentPlanPanel orgId={orgId} projectScope={projectScope} selectedDocIds={selectedDocIds} />}
-      </div>
+      </section>
     </AppShell>
   );
 }

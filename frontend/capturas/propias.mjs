@@ -38,6 +38,7 @@ const answers = {
 export function fixtures(path, q, method) {
   const is = (re) => re.test(path);
   const empty = globalThis.__vacio === true;
+  if (is(/\/conversations\/c\d$/) && method === "DELETE") return undefined; // 404: así se ve la falla al borrar
   if (is(/\/conversations$/)) return method === "POST" ? { id: "c9", project_id: null, messages: 0, updated_at: "2026-12-29T16:00:00Z" } : empty ? [] : convs;
   if (is(/\/conversations\/c1$/)) return { ...convs[0], turns };
   if (is(/\/conversations\/c[239]$/)) return { ...convs[1], turns: [] };

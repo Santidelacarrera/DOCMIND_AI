@@ -13,9 +13,8 @@ import {
   shouldPoll,
   stepStatusLabel,
 } from "../lib/agentPlans";
-import { APP_NAME } from "../lib/brand";
 import { count, fieldLabel, toShown } from "../lib/fieldLabels";
-import { formatDateTimeCL } from "../lib/format";
+import { formatDateCL } from "../lib/format";
 import { AlertBanner, Badge } from "./ui";
 
 type PlanSummary = {
@@ -43,11 +42,12 @@ const STEP_NAMES: Record<string, string> = {
   delete_document: "Eliminar un documento",
 };
 
-/** Plain text while things go as expected; a mark only when it waits for someone or went wrong. */
+/** Said but not shown while things go as expected; a mark only when it waits for someone or went wrong. */
 function Status({ status, label }: { status: string; label: string }) {
   if (status === "awaiting_confirmation") return <Badge tone="warn">{label}</Badge>;
   if (status === "failed" || status === "rejected") return <Badge tone="danger">{label}</Badge>;
   if (status === "completed") return <Badge tone="ok">{label}</Badge>;
+  if (["proposed", "pending", "done"].includes(status)) return <span className="sr-only">{label}</span>;
   return <span className="quiet">{label}</span>;
 }
 
@@ -192,11 +192,7 @@ export default function AgentPlanPanel({
     <details className="assistant-order">
       <summary>Pedir un trabajo de varios pasos</summary>
       <div className="stack">
-        <p>
-          Por ejemplo, resumir los contratos de un proyecto, sumar sus montos y dejarlo en Excel. {APP_NAME} arma un
-          plan, tú lo revisas y recién cuando lo ejecutas empieza. Trabaja con los mismos documentos que elegiste
-          arriba, en «Buscar en».
-        </p>
+        <p>Nada empieza hasta que revises y ejecutes el plan. Usa los documentos de «Buscar en».</p>
 
         {error && (
           <AlertBanner tone="danger" role="alert">
@@ -207,7 +203,7 @@ export default function AgentPlanPanel({
 
         <form onSubmit={propose} className="assistant-plan-form">
           <label htmlFor="agent-plan-order">
-            Qué necesitas
+            <span className="sr-only">Qué necesitas</span>
             <textarea
               id="agent-plan-order"
               rows={2}
@@ -232,17 +228,14 @@ export default function AgentPlanPanel({
               <AlertBanner tone="warn">
                 {plan.warnings.includes("DELETE_NEEDS_ONE_DOCUMENT")
                   ? "Para eliminar, elige un solo documento en «Buscar en». Ese paso no quedó en el plan."
-                  : "Este plan se armó con reglas fijas, porque la propuesta del modelo no era válida. Míralo bien antes de ejecutarlo."}
+                  : "Se armó con reglas fijas: la propuesta del modelo no era válida. Míralo bien antes de ejecutarlo."}
               </AlertBanner>
             )}
             <div className="meter">
-              <div className="meter-head">
-                <span>
-                  {plan.progress.done} de {count(plan.progress.total, "paso listo", "pasos listos")}
-                  {plan.mode === "async" && ", se hace en segundo plano"}
-                </span>
-                {shouldPoll(plan.status) && <span>Se actualiza solo</span>}
-              </div>
+              <span>
+                {plan.progress.done} de {count(plan.progress.total, "paso listo", "pasos listos")}
+                {plan.mode === "async" && ", en segundo plano"}
+              </span>
               <div
                 className="progress"
                 role="progressbar"
@@ -261,10 +254,12 @@ export default function AgentPlanPanel({
                 <li key={step.index}>
                   <div className="section-head">
                     <strong>{STEP_NAMES[step.tool] ?? step.label}</strong>
-                    <Status status={step.status} label={stepStatusLabel(step.status)} />
+                    {step.pending_action?.status !== "pending" && (
+                      <Status status={step.status} label={stepStatusLabel(step.status)} />
+                    )}
                   </div>
                   {step.sensitive && step.status === "pending" && (
-                    <p className="quiet">Antes de hacerlo te pide confirmación.</p>
+                    <p className="quiet">Te va a pedir confirmación.</p>
                   )}
                   {step.summary && <p>{step.summary}</p>}
                   {step.error && <p className="doc-failure">{planCodeMessage(step.error)}</p>}
@@ -352,8 +347,11 @@ export default function AgentPlanPanel({
         )}
 
         {recent.length > 0 && (
-          <div>
-            <h3>Planes recientes</h3>
+          <details
+            className="assistant-plan-older"
+            open={!plan && recent.some((p) => p.status === "awaiting_confirmation")}
+          >
+            <summary>Planes anteriores</summary>
             <ul className="assistant-plan-recent">
               {recent.slice(0, 8).map((p) => (
                 <li key={p.id}>
@@ -361,13 +359,13 @@ export default function AgentPlanPanel({
                     {p.order_preview || "Plan sin nombre"}
                   </button>
                   <span className="quiet">
-                    {planStatusLabel(p.status)}, {p.progress.done} de {count(p.progress.total, "paso", "pasos")}, del{" "}
-                    {formatDateTimeCL(p.created_at)}
+                    {p.status !== "completed" && `${planStatusLabel(p.status)}, `}
+                    {formatDateCL(p.created_at)}
                   </span>
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
         )}
       </div>
     </details>

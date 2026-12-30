@@ -6,7 +6,7 @@ import AppShell from "../../components/AppShell";
 import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { count } from "../../lib/fieldLabels";
-import { formatDateTimeCL } from "../../lib/format";
+import { formatDateCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import DoubtfulFields from "./DoubtfulFields";
 import "./review.css";
@@ -64,7 +64,6 @@ export default function ReviewPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Entra a tu cuenta para ver lo que falta por revisar.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -81,14 +80,7 @@ export default function ReviewPage() {
 
   return (
     <AppShell current="review" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Por revisar"
-        description={
-          items.length > 0
-            ? "DocuMind no quedó seguro de estos datos. Abre cada documento, compáralos con la página, corrige lo que esté mal y apruébalo."
-            : undefined
-        }
-      />
+      <PageHeader title="Por revisar" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
@@ -100,15 +92,8 @@ export default function ReviewPage() {
         ) : (
           <EmptyState
             title="No queda nada por revisar"
-            description="Cuando llegue un documento con un dato que no se leyó bien, va a aparecer aquí."
-            action={
-              <div className="toolbar review-empty">
-                <Link href="/documents" className="btn btn-secondary">
-                  Ver los documentos
-                </Link>
-                {refresh}
-              </div>
-            }
+            description="Aquí llegan los datos que no se leyeron bien."
+            action={refresh}
           />
         )
       ) : (
@@ -116,14 +101,11 @@ export default function ReviewPage() {
           <div className="section-head">
             <h2>
               {items.length >= QUEUE_LIMIT
-                ? `Los ${QUEUE_LIMIT} que llevan más tiempo esperando`
+                ? `Los ${QUEUE_LIMIT} más antiguos`
                 : count(items.length, "documento", "documentos")}
             </h2>
             {refresh}
           </div>
-          {items.length > 1 && items.length < QUEUE_LIMIT && (
-            <p className="quiet">El primero es el que lleva más tiempo esperando.</p>
-          )}
           <ul className="review-rows">
             {items.map((item) => (
               <li key={item.document_id}>
@@ -131,14 +113,7 @@ export default function ReviewPage() {
                   {item.filename}
                 </Link>
                 <DoubtfulFields fields={item.flagged_fields} issues={item.issue_count} />
-                <span className="review-since">Leído el {formatDateTimeCL(item.created_at)}</span>
-                <Link
-                  href={`/documents/${item.document_id}`}
-                  className="btn btn-secondary btn-sm"
-                  aria-label={`Revisar ${item.filename}`}
-                >
-                  Revisar
-                </Link>
+                <span className="review-since">{formatDateCL(item.created_at)}</span>
               </li>
             ))}
           </ul>

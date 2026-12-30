@@ -29,6 +29,11 @@ export const pages = [
   { name: "consulta-contradicen", path: "/ask", do: pregunta("contradictions", "Ver si se contradicen") },
   { name: "consulta-obligaciones", path: "/ask", do: pregunta("obligations", "Sacar las obligaciones") },
   { name: "conversaciones", path: "/conversations" },
+  { name: "inicio-abierto", path: "/dashboard", do: async (p) => { for (const t of [/^Últimas preguntas/, /^Actividad/, /^Plan /]) await p.locator("summary").filter({ hasText: t }).click(); } },
+  { name: "preguntar-cita", path: "/assistant", do: async (p) => { await p.getByRole("button", { name: /^Ver más/ }).first().click(); } },
+  { name: "consulta-inicial", path: "/ask" },
+  { name: "conversaciones-menu", path: "/conversations", full: false, do: async (p) => { await p.getByLabel(/^Opciones de la conversación/).nth(2).click(); } },
+  { name: "conversaciones-borrar", path: "/conversations", do: async (p) => { await p.getByLabel(/^Opciones de la conversación/).nth(1).click(); await p.getByRole("button", { name: /^Borrar la conversación/ }).click(); console.log("FOCO", await p.evaluate(() => document.activeElement?.textContent)); await p.getByRole("button", { name: "Borrar", exact: true }).click(); await p.waitForTimeout(300); } },
   { name: "conversaciones-vacio", path: "/conversations", do: vacio },
 ];
 

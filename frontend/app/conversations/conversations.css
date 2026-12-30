@@ -25,7 +25,7 @@
   background: var(--pen-soft);
 }
 
-.conversations-list li > :first-child {
+.conversations-list li > button {
   flex: 1;
   display: grid;
   justify-content: start;
@@ -35,9 +35,22 @@
   font-weight: 500;
 }
 
-.conversations-list li.open > :first-child {
+.conversations-list li.open > button {
   font-weight: 700;
   color: var(--ink-primary);
+}
+
+/* Beside the dots and inside the row, so the scrolling list of the phone does not cut it. */
+.conversations-list .row-menu > div {
+  top: -5px;
+  right: 100%;
+  min-width: 0;
+}
+
+.conversations-list li.deleting {
+  display: grid;
+  padding: 12px 10px 14px;
+  background: var(--surface-subtle);
 }
 
 .conversations-list .quiet {

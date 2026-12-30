@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { count } from "../../lib/fieldLabels";
@@ -38,6 +39,10 @@ export default function ConversationsPage() {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Deleting is asked on the row itself, and a failure is told there too.
+  const [deletingId, setDeletingId] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -121,12 +126,35 @@ export default function ConversationsPage() {
   }
 
   async function removeConversation(id: string) {
-    if (!orgId) return;
-    const res = await api(`/api/v1/conversations/${id}?organization_id=${orgId}`, { method: "DELETE" });
-    if (res.ok) {
+    if (!orgId || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      const res = await api(`/api/v1/conversations/${id}?organization_id=${orgId}`, { method: "DELETE" });
+      if (!res.ok) {
+        setDeleteError("No se pudo borrar. Prueba de nuevo.");
+        return;
+      }
+      setDeletingId("");
       if (selectedId === id) setSelectedId("");
       await loadList();
+    } catch {
+      setDeleteError("No hubo conexión y no se borró. Prueba de nuevo.");
+    } finally {
+      setDeleteBusy(false);
     }
+  }
+
+  function askToDelete(id: string) {
+    setDeleteError(null);
+    setDeletingId(id);
+  }
+
+  function keepConversation(row: Element | null) {
+    setDeletingId("");
+    setDeleteError(null);
+    // Back to where the person was: the menu of that row.
+    requestAnimationFrame(() => row?.querySelector<HTMLElement>("summary")?.focus());
   }
 
   if (ready && !authenticated) {
@@ -134,7 +162,6 @@ export default function ConversationsPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Entra a tu cuenta para ver tus conversaciones.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -147,7 +174,7 @@ export default function ConversationsPage() {
     <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Conversaciones"
-        description="Lo que ya preguntaste. Solo tú ves tus conversaciones, y se guardan cifradas (AES-GCM, por organización y usuario)."
+        description="Solo tú las ves, y se guardan cifradas."
         actions={
           <button type="button" className="btn-secondary" onClick={() => void createConversation()}>
             Nueva conversación
@@ -163,7 +190,7 @@ export default function ConversationsPage() {
         !error && (
           <EmptyState
             title="Aquí quedan tus conversaciones"
-            description="Empieza una y podrás volver a leer cada respuesta, con el documento y la página de donde salió."
+            description="Todavía no tienes ninguna."
             action={
               <Link href="/assistant" className="btn">
                 Ir a Preguntar
@@ -174,32 +201,63 @@ export default function ConversationsPage() {
       ) : (
         <div className="conversations-desk">
           <ul className="conversations-list" aria-label="Tus conversaciones">
-            {convs.map((c) => (
-              <li key={c.id} className={selectedId === c.id ? "open" : undefined}>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  aria-current={selectedId === c.id ? "true" : undefined}
-                  onClick={() => setSelectedId(c.id)}
-                >
-                  <span>{formatDateTimeCL(c.updated_at)}</span>
-                  <span className="quiet">{c.messages === 0 ? "vacía" : count(c.messages, "mensaje", "mensajes")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm danger"
-                  aria-label={`Borrar la conversación del ${formatDateTimeCL(c.updated_at)}`}
-                  onClick={() => void removeConversation(c.id)}
-                >
-                  Borrar
-                </button>
-              </li>
-            ))}
+            {convs.map((c) =>
+              c.id === deletingId ? (
+                <li key={c.id} className="deleting">
+                  <p id="deleting-question">¿Borrar la del {formatDateTimeCL(c.updated_at)}? No se puede recuperar.</p>
+                  {deleteError && <p role="alert" className="doc-failure">{deleteError}</p>}
+                  <div className="toolbar">
+                    <button
+                      type="button"
+                      className="btn-danger btn-sm"
+                      aria-describedby="deleting-question"
+                      disabled={deleteBusy}
+                      onClick={() => void removeConversation(c.id)}
+                    >
+                      {deleteBusy ? "Borrando" : "Borrar"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      aria-describedby="deleting-question"
+                      // The menu that had the focus is gone; start on the harmless answer.
+                      autoFocus
+                      disabled={deleteBusy}
+                      onClick={(e) => keepConversation(e.currentTarget.closest("li"))}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </li>
+              ) : (
+                <li key={c.id} className={selectedId === c.id ? "open" : undefined}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    aria-current={selectedId === c.id ? "true" : undefined}
+                    onClick={() => setSelectedId(c.id)}
+                  >
+                    <span>{formatDateTimeCL(c.updated_at)}</span>
+                    <span className="quiet">{c.messages === 0 ? "vacía" : count(c.messages, "mensaje", "mensajes")}</span>
+                  </button>
+                  <RowMenu label={`Opciones de la conversación del ${formatDateTimeCL(c.updated_at)}`}>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm danger"
+                      aria-label={`Borrar la conversación del ${formatDateTimeCL(c.updated_at)}`}
+                      onClick={() => askToDelete(c.id)}
+                    >
+                      Borrar
+                    </button>
+                  </RowMenu>
+                </li>
+              ),
+            )}
           </ul>
 
           <section className="conversations-sheet" aria-label="Conversación abierta">
             {turns.length === 0 ? (
-              <p>Esta conversación está vacía. Escribe abajo la primera pregunta.</p>
+              <p>Escribe abajo la primera pregunta.</p>
             ) : (
               turns.map((t) =>
                 t.role === "user" ? (
@@ -210,9 +268,7 @@ export default function ConversationsPage() {
                   <div key={t.seq} className="assistant-answer">
                     <div className="assistant-said">
                       <p className="assistant-text">{t.text}</p>
-                      {t.abstained && (
-                        <p className="assistant-unsure">Tus documentos no lo dicen con claridad. Prueba con otras palabras.</p>
-                      )}
+                      {t.abstained && <p className="assistant-unsure">Prueba con otras palabras.</p>}
                     </div>
                     <Sources sources={t.citations ?? []} />
                   </div>
@@ -221,10 +277,11 @@ export default function ConversationsPage() {
             )}
 
             <form onSubmit={ask} className="assistant-ask">
-              <label htmlFor="conversation-question">Sigue preguntando en esta conversación</label>
+              <label className="sr-only" htmlFor="conversation-question">Sigue preguntando en esta conversación</label>
               <textarea
                 id="conversation-question"
                 rows={2}
+                placeholder="Sigue preguntando"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 disabled={!selectedId}

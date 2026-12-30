@@ -129,13 +129,13 @@
   margin-left: -6px;
 }
 
-/* A slip of the document */
+/* What the document says: the link first, its words in two quiet lines */
 .assistant-sources {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 10px;
+  gap: 14px;
 }
 
 .assistant-evidence {
@@ -148,19 +148,31 @@
 }
 
 .assistant-slip {
-  height: 100%;
-  padding: 14px 16px 12px;
-  border: 1px solid var(--border-default);
-  background: var(--paper);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
 }
 
 .assistant-slip blockquote {
-  margin: 0 0 10px;
+  margin: 0;
   font-family: var(--font-printed);
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--ink-primary);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-tertiary);
   overflow-wrap: anywhere;
+}
+
+.assistant-slip blockquote.short {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.assistant-slip button {
+  justify-self: start;
+  min-height: 28px;
+  margin-left: -6px;
 }
 
 .assistant-slip p {
@@ -314,13 +326,8 @@
 .assistant-orders {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  padding-top: 34px;
-}
-
-.assistant-orders > h2 {
-  font-size: 21px;
-  padding-bottom: 10px;
-  border-bottom: 1.5px solid var(--ink-primary);
+  margin-top: 18px;
+  border-top: 1px solid var(--border-default);
 }
 
 .assistant-order {
@@ -393,6 +400,11 @@
 
 .assistant-plan-steps button {
   justify-self: start;
+}
+
+.assistant-plan-older summary {
+  width: fit-content;
+  color: var(--pen);
 }
 
 .assistant-plan-recent {
