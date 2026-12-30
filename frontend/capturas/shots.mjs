@@ -29,7 +29,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
       await page.evaluate(() => document.fonts.ready);
       if (p.do) await p.do(page, size);
       await page.waitForTimeout(p.wait ?? 500);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      const overflow = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);
       if (overflow > 1) console.log("DESBORDE", p.name, size, overflow);
       await page.screenshot({ path: `${out}/${p.name}-${size}.png` });
       if (p.full !== false) await page.screenshot({ path: `${out}/${p.name}-${size}-completa.png`, fullPage: true });

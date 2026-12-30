@@ -7,8 +7,8 @@ export type ExtractionExportFormat = "json" | ListExportFormat;
 
 export const LIST_EXPORT_FORMATS: Array<{ format: ListExportFormat; label: string }> = [
   { format: "csv", label: "CSV" },
-  { format: "xlsx", label: "XLSX (Excel)" },
-  { format: "docx", label: "DOCX (Word)" },
+  { format: "xlsx", label: "Excel" },
+  { format: "docx", label: "Word" },
   { format: "pdf", label: "PDF" },
 ];
 
