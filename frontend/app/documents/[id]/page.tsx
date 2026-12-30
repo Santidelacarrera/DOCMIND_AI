@@ -13,6 +13,7 @@ import {
   fieldSavedNotice,
   PENDING_REQUEST_CORRECTION_WARNING,
 } from "../../../lib/approvals";
+import { planFeatureMessage } from "../../../lib/billing";
 import { errorMessage as classificationErrorMessage } from "../../../lib/classification";
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
@@ -176,6 +177,7 @@ function DocumentViewerInner() {
   const [pages, setPages] = useState<PreviewPage[]>([]);
   const [extraction, setExtraction] = useState<ExtractionPayload | null>(null);
   const [entities, setEntities] = useState<EntitiesPayload | null>(null);
+  const [entitiesError, setEntitiesError] = useState<string | null>(null);
   const [versions, setVersions] = useState<VersionItem[]>([]);
   const [versionDiff, setVersionDiff] = useState<VersionDiffPayload | null>(null);
   const [diffBusy, setDiffBusy] = useState(false);
@@ -279,6 +281,13 @@ function DocumentViewerInner() {
     if (entRes.ok) {
       const entWrap = (await entRes.json()) as { entities?: EntitiesPayload };
       setEntities(entWrap.entities ?? {});
+      setEntitiesError(null);
+    } else {
+      const body = (await entRes.json().catch(() => ({}))) as { detail?: unknown };
+      setEntitiesError(
+        planFeatureMessage(body.detail, "las entidades de cada documento") ??
+          "No se pudieron cargar los montos y las fechas. Recarga la página.",
+      );
     }
     if (vRes.ok) {
       setVersions((await vRes.json()) as VersionItem[]);
@@ -386,6 +395,9 @@ function DocumentViewerInner() {
     if (res.ok) {
       const data = (await res.json()) as { summary?: string };
       setSummaryText(data.summary || "No hay texto suficiente para un resumen.");
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      setSummaryText(planFeatureMessage(body.detail, "los resúmenes de documentos") ?? "No se pudo hacer el resumen. Prueba de nuevo.");
     }
   }
 
@@ -646,6 +658,8 @@ function DocumentViewerInner() {
                 </ul>
               )}
 
+              {extraction?.method.kind === "rules" && <p className="quiet">Extraído por reglas, sin IA</p>}
+
               {pendingRequest && extraction && extraction.fields.length > 0 && (
                 <div>
                   <AlertBanner tone="warn">{PENDING_REQUEST_CORRECTION_WARNING}</AlertBanner>
@@ -766,7 +780,11 @@ function DocumentViewerInner() {
                     {showScores ? "Ocultar porcentajes" : "Ver porcentajes de lectura"}
                   </button>
                   {showScores && !extraction.method.confidence_calibrated && (
-                    <p className="quiet">Son una pista de un modelo no calibrado, no una garantía.</p>
+                    <p className="quiet">
+                      {extraction.method.kind === "rules"
+                        ? "Son una pista de la lectura por reglas, no una garantía."
+                        : "Son una pista de un modelo no calibrado, no una garantía."}
+                    </p>
                   )}
                 </div>
               )}
@@ -776,7 +794,7 @@ function DocumentViewerInner() {
           {rightTab === "entities" && (
             <div className="stack tab-body">
               {!entities ? (
-                <p>Buscando</p>
+                <p>{entitiesError ?? "Buscando"}</p>
               ) : (
                 (
                   [

@@ -13,6 +13,8 @@ import {
   canCancel,
   checkoutRedirect,
   periodText,
+  planFeatureMessage,
+  planFeatures,
   providerLabel,
   selectedProvider,
 } from "../../lib/billing";
@@ -34,6 +36,7 @@ type PlanItem = {
   max_users: number | null;
   max_documents: number | null;
   max_pages_per_month: number | null;
+  feature_labels?: Record<string, string>;
 };
 
 type SubscriptionInfo = {
@@ -79,6 +82,7 @@ export default function BillingPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [plansList, setPlansList] = useState<PlanItem[]>([]);
+  const [featuresEnforced, setFeaturesEnforced] = useState(false);
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [transactions, setTransactions] = useState<TxRow[]>([]);
   // null hasta saber qué permite esta instalación: mientras tanto no se ofrece ni el sandbox ni el contacto.
@@ -116,8 +120,9 @@ export default function BillingPage() {
       api(`/api/v1/api-keys?organization_id=${orgId}`),
     ]);
     if (pRes.ok) {
-      const data = (await pRes.json()) as { plans?: PlanItem[] };
+      const data = (await pRes.json()) as { plans?: PlanItem[]; features_enforced?: boolean };
       setPlansList(data.plans ?? []);
+      setFeaturesEnforced(data.features_enforced === true);
     }
     if (subRes.ok) setSubscription((await subRes.json()) as SubscriptionInfo);
     if (txRes.ok) {
@@ -133,6 +138,7 @@ export default function BillingPage() {
   }, [load]);
 
   const provider = options ? selectedProvider(options, chosenProvider) : "";
+  const features = planFeatures(plansList, featuresEnforced);
 
   async function startCheckout(e: FormEvent) {
     e.preventDefault();
@@ -228,7 +234,7 @@ export default function BillingPage() {
     );
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo emitir la API key.");
+      setError(planFeatureMessage(body.detail, "las API keys") ?? (body.detail || "No se pudo emitir la API key."));
       return;
     }
     const created = (await res.json()) as { key?: string };
@@ -336,6 +342,17 @@ export default function BillingPage() {
 
           {options && !options.selfService && <p>{CONTACT_TO_CONTRACT}</p>}
 
+          {features.shared.length > 0 && (
+            <div>
+              <p style={{ fontSize: 13 }}>
+                {featuresEnforced
+                  ? "Todos los planes incluyen:"
+                  : "Todos los planes incluyen las mismas funciones; lo que cambia son los límites:"}
+              </p>
+              <p style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>{features.shared.join(" · ")}</p>
+            </div>
+          )}
+
           <div className="grid-3">
             {plansList.map((plan) => {
               const usd =
@@ -364,6 +381,9 @@ export default function BillingPage() {
                     {plan.max_documents ? `${formatNumberCL(plan.max_documents)} docs` : "Docs ilimitados"} ·{" "}
                     {plan.max_pages_per_month ? `${formatNumberCL(plan.max_pages_per_month)} págs/mes` : "Páginas a medida"}
                   </div>
+                  {features.byPlan[plan.code]?.length > 0 && (
+                    <p style={{ fontSize: 12.5 }}>{features.byPlan[plan.code].join(" · ")}</p>
+                  )}
                   {options?.selfService && !isCurrent && plan.code !== "ENTERPRISE" && (
                     <button
                       type="button"

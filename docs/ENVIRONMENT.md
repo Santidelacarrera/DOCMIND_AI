@@ -33,7 +33,7 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 |---|---|
 | `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES` | Límites de subida y de páginas con OCR |
 | `OCR_LANGUAGES` | Idiomas de Tesseract separados por `+`. `spa+eng` en la imagen del backend y en `.env.example`; sin la variable y fuera de la imagen, `eng`. Cada idioma debe estar instalado (`tesseract --list-langs`): si falta uno, el documento escaneado falla con `OCR_LANGUAGE_MISSING`, sin reintentos, y el log del worker dice cuál |
-| `LLM_PROVIDER` | `mock` (desarrollo), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
+| `LLM_PROVIDER` | `mock` (desarrollo: valores fijos que no salen del documento), `rules` (desarrollo y demos: reglas que leen el documento, sin red, sin clave y sin IA; rechazado en staging/producción), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
 | `VERTEX_PROJECT`, `VERTEX_LOCATION`, `VERTEX_MODEL` | Proyecto de Google Cloud, región (`southamerica-east1` deja los datos en São Paulo; `global` usa el endpoint global) y modelo (vacío = `GEMINI_MODEL`). Credenciales: Application Default Credentials de una cuenta de servicio, nunca una clave en `.env` |
 | `GEMINI_INPUT_PRICE_PER_1M`, `GEMINI_OUTPUT_PRICE_PER_1M` | Precios vigentes, también para `vertex`: alimentan `estimated_cost` y la métrica `docmind_llm_estimated_cost_total` |
 | `CONFIDENCE_REVIEW_THRESHOLD` | Campos con confianza menor van a revisión |
@@ -68,8 +68,9 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `CONVERSATION_RETENTION_DAYS` | Una conversación sin actividad durante estos días se borra (90) |
 | `CONVERSATION_MEMORY_TURNS` | Turnos previos que se pasan al modelo como contexto no citable en modo generativo (3) |
 | `PII_MASKING_KEY`, `PII_DETECTORS` | Enmascarado de PII antes de indexar (incluye RUT chileno con dígito verificador) |
-| `PLANS_CONFIG_JSON` | JSON opcional para sobrescribir límites y precios del catálogo de planes (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`) |
-| `BILLING_PROVIDER`, `BILLING_LIVE_ENABLED`, `BILLING_WEBHOOK_SECRET` | Pasarela comercial (`sandbox`, `stripe`, `mercadopago`, `transbank`), interruptor de cobros reales (`false` por defecto) y secreto HMAC de webhooks ([BILLING_INTEGRATION.md](BILLING_INTEGRATION.md)) |
+| `PLANS_CONFIG_JSON` | JSON opcional para sobrescribir límites, precios y `features` del catálogo de planes (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`). Una función que no existe se ignora y se avisa en el log |
+| `PLAN_FEATURES_ENFORCED` | `false` (por defecto): todas las organizaciones usan todas las funciones. `true`: cada una, solo las de su plan. Va igual en la API y en el worker ([VENTA_MANUAL.md](VENTA_MANUAL.md)) |
+| `BILLING_PROVIDER`, `BILLING_LIVE_ENABLED`, `BILLING_WEBHOOK_SECRET` | Pasarela comercial (`sandbox`, `stripe`, `mercadopago`, `transbank`), interruptor de cobros reales (`false` por defecto) y secreto HMAC del formato propio de eventos. Mercado Pago usa `MERCADOPAGO_WEBHOOK_SECRET`, que debe ser distinto ([BILLING_INTEGRATION.md](BILLING_INTEGRATION.md)) |
 | `REQUIRE_EXPLICIT_DELETE_SCOPE`, `PROJECT_CREATOR_AUTO_GRANT` | Exigir `documents:delete` en claves API para borrar documentos (`false` por defecto) y auto-conceder escritura al miembro creador de un proyecto (`true` por defecto; [GRANULAR_PERMISSIONS.md](GRANULAR_PERMISSIONS.md)) |
 | `PASSWORD_RESET_EXPIRY_MINUTES` | Minutos de validez de los tokens de recuperación de contraseña (30 por defecto) |
 | `FEATURE_SSO_OIDC_ENABLED`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_ALLOWED_DOMAINS` | SSO empresarial OIDC con PKCE S256 (desactivado `false` por defecto); el secreto queda solo en servidor ([SECURITY.md](SECURITY.md)) |

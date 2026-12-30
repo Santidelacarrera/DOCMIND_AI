@@ -25,7 +25,7 @@ DocMind AI procesa documentos **en tu propia máquina o servidor**. Este documen
 | Webhooks | se envía un aviso firmado a la URL que registres | solo URLs HTTPS públicas, validadas contra SSRF |
 | `SMTP_HOST` | correos de invitación | solo si lo configuras |
 
-Con la configuración por defecto de desarrollo (`LLM_PROVIDER=mock`, sin `QDRANT_URL`, `EMBEDDING_PROVIDER=local|hashing`) **ningún dato del documento sale del equipo**.
+Con la configuración por defecto de desarrollo (`LLM_PROVIDER=mock` o `rules`, sin `QDRANT_URL`, `EMBEDDING_PROVIDER=local|hashing`) **ningún dato del documento sale del equipo**.
 
 ## Dónde quedan los datos
 

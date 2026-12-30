@@ -24,6 +24,7 @@ from app.ingestion.vectorstore import EmbeddingModelMismatch
 from app.limits import MaxBodySizeMiddleware
 from app.logging_config import configure_logging
 from app.metrics import PrometheusMiddleware, metrics_response
+from app.plans import PlanFeatureNotIncluded
 from app.telemetry import configure_tracing
 
 configure_logging()
@@ -70,6 +71,13 @@ async def _embedding_model_mismatch(request: Request, exc: Exception) -> JSONRes
     purpose: unlike EMBEDDER_UNAVAILABLE, retrying cannot help until someone reindexes."""
     logger.error("embedding model mismatch", extra={"path": request.url.path})
     return JSONResponse({"detail": "EMBEDDING_MODEL_MISMATCH"}, status_code=503)
+
+
+@app.exception_handler(PlanFeatureNotIncluded)
+async def _plan_feature_not_included(request: Request, exc: PlanFeatureNotIncluded) -> JSONResponse:
+    """The usual ``{"detail": code}`` plus which feature is missing, so the client can name it."""
+    return JSONResponse({"detail": exc.detail, "feature": exc.feature}, status_code=exc.status_code)
+
 
 app.add_middleware(
     CORSMiddleware,

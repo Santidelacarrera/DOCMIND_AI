@@ -6,6 +6,10 @@ from urllib.parse import urlsplit
 from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# LLM_PROVIDER values that run on this machine without a model: no network, no cost, and asking twice gives
+# the same answer. "mock" returns fixed test values; "rules" reads the document with label rules.
+OFFLINE_LLM_PROVIDERS = frozenset({"mock", "rules"})
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -215,9 +219,14 @@ class Settings(BaseSettings):
     storage_reconcile_max_delete_fraction: float = 0.5
     free_pages_per_month: int = 20
     plans_config_json: str | None = None
+    # Whether each organization gets only the features of its plan (app.plans.FEATURES). Off, every
+    # organization has them all: turning it on cuts features of the plans that do not include them.
+    plan_features_enforced: bool = False
     billing_provider: Literal["sandbox", "stripe", "mercadopago", "transbank"] = "sandbox"
     billing_live_enabled: bool = False
     billing_webhook_secret: SecretStr | None = None
+    # The key Mercado Pago gives for its own notices. Never the same as BILLING_WEBHOOK_SECRET.
+    mercadopago_webhook_secret: SecretStr | None = None
     billing_webhook_tolerance_seconds: int = Field(default=300, ge=30, le=3600)
     stripe_secret_key: SecretStr | None = None
     mercadopago_access_token: SecretStr | None = None
@@ -288,6 +297,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_runtime_configuration(self) -> "Settings":
+        own, notices = self.billing_webhook_secret, self.mercadopago_webhook_secret
+        if own and notices and own.get_secret_value() and own.get_secret_value() == notices.get_secret_value():
+            raise ValueError("MERCADOPAGO_WEBHOOK_SECRET and BILLING_WEBHOOK_SECRET must be different")
         production = self.is_production
         if self.rls_enforced and not self.database_system_url:
             raise ValueError("RLS_ENFORCED=true needs DATABASE_SYSTEM_URL (docmind_system) for maintenance tasks")
@@ -324,6 +336,8 @@ class Settings(BaseSettings):
                 raise ValueError("VERTEX_PROJECT is required when LLM_PROVIDER=vertex")
             if self.llm_provider == "gemini" and not self.gemini_api_key:
                 raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
+            if self.llm_provider == "rules":
+                raise ValueError("LLM_PROVIDER=rules is for development and demos only")
             if self.antivirus_provider == "disabled":
                 raise ValueError("ANTIVIRUS_PROVIDER must be configured in staging/production")
             if self.qdrant_url:
@@ -373,8 +387,13 @@ class Settings(BaseSettings):
             if self.billing_live_enabled:
                 if self.billing_provider == "sandbox":
                     raise ValueError("BILLING_LIVE_ENABLED=true cannot use BILLING_PROVIDER=sandbox")
-                if not self.billing_webhook_secret or not self.billing_webhook_secret.get_secret_value():
-                    raise ValueError("BILLING_WEBHOOK_SECRET is required when BILLING_LIVE_ENABLED=true")
+                key = "mercadopago_webhook_secret" if self.billing_provider == "mercadopago" else "billing_webhook_secret"
+                secret: SecretStr | None = getattr(self, key)
+                if not secret or not secret.get_secret_value():
+                    raise ValueError(
+                        f"{key.upper()} is required when BILLING_LIVE_ENABLED=true and "
+                        f"BILLING_PROVIDER={self.billing_provider}"
+                    )
                 if self.billing_provider == "stripe" and not self.stripe_secret_key:
                     raise ValueError("STRIPE_SECRET_KEY is required when BILLING_PROVIDER=stripe")
                 if self.billing_provider == "mercadopago" and not self.mercadopago_access_token:

@@ -10,7 +10,7 @@ For the project security policy and how to report vulnerabilities see the reposi
 - Optional TOTP MFA (RFC 6238, `app/mfa.py`): secrets are sealed with AES-256-GCM (HKDF per user) and enforced during login only after password verification succeeds (`MFA_REQUIRED` / `INVALID_MFA_CODE`).
 - Global session revocation (`POST /api/v1/auth/sessions/revoke-all`) invalidates all active JWTs immediately by bumping `session_version`.
 - Optional enterprise OIDC SSO (`app/sso.py`, `FEATURE_SSO_OIDC_ENABLED=false` by default): `GET /api/v1/auth/sso/providers`, `GET /api/v1/auth/sso/oidc/start`, and `GET /api/v1/auth/sso/oidc/callback` enforce PKCE (`S256`), HMAC-SHA256-signed HttpOnly `docmind_oidc_state` cookies (`JWT_SECRET`), verified-email claims, and optional `OIDC_ALLOWED_DOMAINS` allowlists without issuing JWTs for unverified emails.
-- Never use `LLM_PROVIDER=mock` outside development. `OPENAI_API_KEY` is server-only.
+- Never use `LLM_PROVIDER=mock` outside development (`rules` is refused at startup there). `OPENAI_API_KEY` is server-only.
 - `NEXT_PUBLIC_*` values ship to browsers; never put secrets there.
 - API keys are displayed once and stored as SHA-256 hashes; revoke compromised keys with `DELETE /api-keys/{id}`.
 

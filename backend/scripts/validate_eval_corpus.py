@@ -1,11 +1,15 @@
-"""Check a real-document evaluation corpus before running it (docs/REAL_DOCUMENT_EVALUATION.md).
+"""Check a real-document evaluation corpus before running it (docs/evaluation/REAL_DOCUMENT_EVALUATION.md).
 
-    python scripts/validate_eval_corpus.py eval_private/corpus.json
+    python scripts/validate_eval_corpus.py eval_private/corpus.json                # questions (app.evaluation.rag)
+    python scripts/validate_eval_corpus.py eval_private/extraction/manifest.json   # field extraction (app.evaluation)
 
 Reads only local files and prints only file names, counts and problems: never document text, so its
 output can be pasted into a report. Exit code 0 when there is no error (warnings are allowed).
 
-Checks:
+A file named ``manifest.json`` is an extraction corpus: its checks are in app/evaluation/private_corpus.py
+(files exist and are out of git, types and fields match the schemas, every value satisfies its schema, sizes).
+
+Checks of a question corpus:
 * structure: ``tenants``, ``documents`` and ``questions``, with the fields each category needs;
 * every document file exists, is a PDF or DOCX, opens, and is not inside the git repository's tracked tree;
 * every ``relevant`` page exists in its document;
@@ -18,6 +22,7 @@ Checks:
 import argparse
 import io
 import json
+import os
 import subprocess
 import sys
 import unicodedata
@@ -192,7 +197,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("corpus", type=Path)
     args = parser.parse_args(argv)
-    errors, warnings, summary = validate(args.corpus)
+    if args.corpus.name == "manifest.json":
+        from app.evaluation import private_corpus
+
+        errors, warnings, summary = private_corpus.validate(args.corpus.parent)
+    else:
+        errors, warnings, summary = validate(args.corpus)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     for w in warnings:
         print(f"[warning] {w}")
@@ -204,4 +214,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    # Importing the application builds a database engine. Nothing here uses it: no server, driver or
+    # production setting is needed to check local files.
+    os.environ.update(ENVIRONMENT="development", DATABASE_URL="sqlite://", DATABASE_SYSTEM_URL="", RLS_ENFORCED="false")
     sys.exit(main())

@@ -20,7 +20,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import api_support, conversations
+from app import api_support, conversations, plans
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -217,7 +217,7 @@ def ask_in_conversation(
     ])
     conv.updated_at = utcnow()
     cfg = settings()
-    if cfg.ask_mode == "generative":
+    if plans.generative_ask(db, org_id):
         try:
             consolidate_conversation_memory(
                 db, org_id, user, conv, earlier,

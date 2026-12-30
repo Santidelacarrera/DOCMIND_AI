@@ -47,7 +47,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import approvals, classification, field_index, rls
+from app import approvals, classification, field_index, plans, rls
 from app.core import settings
 from app.models import (
     ApprovalRequest,
@@ -599,6 +599,8 @@ def _send_webhook(db: Session, action: dict[str, Any], document: Document, ctx: 
         return Outcome("send_webhook", FAILED, "WEBHOOK_NOT_FOUND")
     if not webhook.active:
         return Outcome("send_webhook", SKIPPED, "WEBHOOK_INACTIVE")
+    if not plans.has_feature(db, org_id, "webhooks"):
+        return Outcome("send_webhook", SKIPPED, "PLAN_FEATURE_NOT_INCLUDED")
     assert ctx.rule is not None
     payload = webhook_payload(ctx.rule, document, ctx.event)
     webhook_id, event_name = str(webhook.id), f"{ORIGIN}.{ctx.event.name}"

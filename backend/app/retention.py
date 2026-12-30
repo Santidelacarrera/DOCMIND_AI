@@ -111,8 +111,12 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
     if cfg.retention_document_days > 0:
         cutoff = now - timedelta(days=cfg.retention_document_days)
         with SystemSessionLocal.begin() as db:
+            # Locked, skipping what another transaction holds: a document that is going away with its
+            # organization (app.offboarding) would otherwise make this whole run fail. Next run takes the rest.
             expired = db.scalars(
-                select(Document).where(Document.deleted_at.is_(None), Document.created_at < cutoff)
+                select(Document)
+                .where(Document.deleted_at.is_(None), Document.created_at < cutoff)
+                .with_for_update(skip_locked=True)
             ).all()
             for document in expired:
                 document.deleted_at = now
@@ -135,7 +139,9 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
     cutoff = now - timedelta(days=cfg.retention_deleted_days)
     with SystemSessionLocal.begin() as db:
         due = db.scalars(
-            select(Document).where(Document.deleted_at.is_not(None), Document.deleted_at <= cutoff)
+            select(Document)
+            .where(Document.deleted_at.is_not(None), Document.deleted_at <= cutoff)
+            .with_for_update(skip_locked=True)
         ).all()
         for document in due:
             summary["storage_failures"] += hard_delete_document(db, document)

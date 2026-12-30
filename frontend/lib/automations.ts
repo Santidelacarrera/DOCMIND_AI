@@ -293,6 +293,7 @@ export function apiErrorMessage(detail: unknown, fallback: string): string {
     DOCUMENT_NOT_FOUND: "No encontramos ese documento o no tienes acceso a él.",
     PROJECT_NOT_FOUND: "No encontramos ese proyecto o no tienes acceso a él.",
     FORBIDDEN: "Solo un administrador puede hacer esto.",
+    PLAN_FEATURE_NOT_INCLUDED: "Tu plan no incluye los webhooks: quita esa acción o revisa los planes en Facturación.",
   };
   return known[code] ?? fallback;
 }

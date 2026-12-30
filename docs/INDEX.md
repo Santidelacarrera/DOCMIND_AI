@@ -27,7 +27,7 @@ Qué está vigente y qué es histórico. Revisado el 2026-12-16 (DOCMIND AI 1.0)
 
 ## Uso y operación
 
-[INSTALLATION.md](INSTALLATION.md) · [ENVIRONMENT.md](ENVIRONMENT.md) · [DEVELOPMENT.md](DEVELOPMENT.md) · [TESTING.md](TESTING.md) · [DESIGN.md](DESIGN.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [PRODUCTION_DEPLOYMENT_GUIDE.md](PRODUCTION_DEPLOYMENT_GUIDE.md) · [S3_KMS_PRODUCTION_SETUP.md](S3_KMS_PRODUCTION_SETUP.md) · [LLM_PRODUCTION_SETUP.md](LLM_PRODUCTION_SETUP.md) · [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md) · [STAGING.md](STAGING.md) · [OPERATIONS.md](OPERATIONS.md) · [OBSERVABILITY.md](OBSERVABILITY.md) (alertas en `deploy/prometheus/`) · [RELIABILITY.md](RELIABILITY.md) · [API.md](API.md)
+[INSTALLATION.md](INSTALLATION.md) · [ENVIRONMENT.md](ENVIRONMENT.md) · [DEVELOPMENT.md](DEVELOPMENT.md) · [TESTING.md](TESTING.md) · [DESIGN.md](DESIGN.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [PRODUCTION_DEPLOYMENT_GUIDE.md](PRODUCTION_DEPLOYMENT_GUIDE.md) · [S3_KMS_PRODUCTION_SETUP.md](S3_KMS_PRODUCTION_SETUP.md) · [LLM_PRODUCTION_SETUP.md](LLM_PRODUCTION_SETUP.md) · [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md) · [STAGING.md](STAGING.md) · [OPERATIONS.md](OPERATIONS.md) · [CIERRE_DE_CLIENTE.md](CIERRE_DE_CLIENTE.md) (entregar y borrar todo al terminar un contrato) · [OBSERVABILITY.md](OBSERVABILITY.md) (alertas en `deploy/prometheus/`) · [RELIABILITY.md](RELIABILITY.md) · [API.md](API.md)
 
 ## Diseño y seguridad
 
@@ -35,11 +35,11 @@ Qué está vigente y qué es histórico. Revisado el 2026-12-16 (DOCMIND AI 1.0)
 
 ## Calidad
 
-[EVALUATION.md](EVALUATION.md) · [RAG_EVALUATION_REPORT.md](RAG_EVALUATION_REPORT.md) y los informes en [evaluation/](evaluation/) (`baseline-report.*`, `rag-report*.*`, `hybrid-retrieval-2026-11-12.md`).
+[EVALUATION.md](EVALUATION.md) · [RAG_EVALUATION_REPORT.md](RAG_EVALUATION_REPORT.md) y los informes en [evaluation/](evaluation/) (`baseline-report.*`, `rag-report*.*`, `hybrid-retrieval-2026-11-12.md`). Para comparar otros modelos con el corpus sintético y una GPU de Google Colab: [evaluation/COLAB_MODELOS.md](evaluation/COLAB_MODELOS.md).
 
 ## Demo, piloto y negocio
 
-[COMMERCIAL_MODEL.md](COMMERCIAL_MODEL.md) · [BILLING_INTEGRATION.md](BILLING_INTEGRATION.md) · [VENTA_MANUAL.md](VENTA_MANUAL.md) (vender por transferencia) · [DEMO_EMPRESARIAL.md](DEMO_EMPRESARIAL.md) (guion vigente) · [DEMO.md](DEMO.md) · [PILOT.md](PILOT.md) · [LICENSING.md](LICENSING.md) · [NOTA_PROYECTO.md](NOTA_PROYECTO.md) · [empresa.md](empresa.md)
+[COMMERCIAL_MODEL.md](COMMERCIAL_MODEL.md) · [BILLING_INTEGRATION.md](BILLING_INTEGRATION.md) · [VENTA_MANUAL.md](VENTA_MANUAL.md) (vender por transferencia) · [DEMO_EMPRESARIAL.md](DEMO_EMPRESARIAL.md) (guion vigente: levantar, sembrar con `backend/scripts/seed_demo.py` y recorrer) · [DEMO.md](DEMO.md) (búsqueda con citas, sin interfaz) · [PILOT.md](PILOT.md) · [LICENSING.md](LICENSING.md) · [NOTA_PROYECTO.md](NOTA_PROYECTO.md) · [empresa.md](empresa.md)
 
 ## Histórico (no reflejan el estado actual)
 

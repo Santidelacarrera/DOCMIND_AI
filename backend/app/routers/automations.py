@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import api_support, automations
+from app import api_support, automations, plans
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -127,6 +127,7 @@ def _validated(
         errors.extend({"loc": ["actions", "workflow_id"], "msg": f"unknown approval workflow {w}"}
                       for w in sorted(refs.workflows - found, key=str))
     if refs.webhooks:
+        plans.require_feature(db, org_id, "webhooks")
         found = set(db.scalars(
             select(Webhook.id).where(Webhook.organization_id == org_id, Webhook.id.in_(refs.webhooks))
         ).all())

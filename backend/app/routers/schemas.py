@@ -17,7 +17,7 @@ from jsonschema.exceptions import SchemaError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import api_support, schema_keywords
+from app import api_support, intelligence, plans, schema_keywords
 from app.api_support import MAX_SCHEMA_BYTES, Name, audit
 from app.core import settings
 from app.db import get_db
@@ -96,6 +96,16 @@ def _check_schema(json_schema: dict[str, object]) -> None:
         raise HTTPException(422, "SCHEMA_INVALID")
 
 
+def _check_plan(
+    db: Session, org_id: uuid.UUID, json_schema: dict[str, object], prompt_instructions: str | None
+) -> None:
+    """Fields of the organization's own need the plan's ``custom_schemas``. A built-in template as it is does
+    not: every plan extracts with them. Schemas already saved keep working on any plan (docs/VENTA_MANUAL.md)."""
+    templates = [t["json_schema"] for t in intelligence.SCHEMA_TEMPLATES.values()]
+    if prompt_instructions or json_schema not in templates:
+        plans.require_feature(db, org_id, "custom_schemas")
+
+
 @router.post("/api/v1/schemas", status_code=201)
 def create_schema(
     organization_id: str,
@@ -109,6 +119,7 @@ def create_schema(
 ) -> dict[str, object]:
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member)
+    _check_plan(db, org_id, json_schema, prompt_instructions)
     _check_schema(json_schema)
     if not name.strip():
         raise HTTPException(422, "Schema name is required")
@@ -211,6 +222,7 @@ def create_schema_version(
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.member)
     schema = _owned_schema(db, org_id, schema_id)
+    _check_plan(db, org_id, json_schema, prompt_instructions)
     _check_schema(json_schema)
     latest = db.scalar(
         select(func.coalesce(func.max(ExtractionSchemaVersion.version), 0)).where(

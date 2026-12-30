@@ -117,7 +117,9 @@ def process_deletions(*, limit: int = 100, now: datetime | None = None) -> dict[
 def _mark(document_id: uuid.UUID, *, indexed: bool, error: str | None) -> bool:
     """Record the outcome; returns False if the document was deleted in the meantime."""
     with SessionLocal.begin() as db:
-        doc = db.get(Document, document_id)
+        # Locked: a deletion of the whole organization in progress is waited for, not written over
+        # (app.offboarding), so the caller sees the document gone and removes what it just indexed.
+        doc = db.get(Document, document_id, with_for_update=True)
         if doc is None or doc.deleted_at is not None:
             return False
         doc.indexed_at = utcnow() if indexed else None

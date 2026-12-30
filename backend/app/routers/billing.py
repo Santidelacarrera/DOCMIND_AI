@@ -1,16 +1,18 @@
 """SaaS commercial plans, payment gateway integration, webhooks, metering and statements."""
 
 import hashlib
+import logging
 import uuid
 from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import api_support, billing_providers, plans, rls
+from app import api_support, billing_notices, billing_providers, plans, rls
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -27,6 +29,7 @@ from app.models import (
 from app.security import ApiPrincipal, current_user, membership, require_user
 
 router = APIRouter()
+logger = logging.getLogger("docmind.billing")
 
 # A repeated checkout request (double click, reload, retry) within this time returns the session already open.
 CHECKOUT_REPLAY_WINDOW = timedelta(minutes=5)
@@ -80,6 +83,8 @@ def org_plans(
         "current_plan": active.code,
         "subscription_status": plans.effective_status(sub) if sub is not None else "active",
         "plans": plans.all_plans(),
+        # False: every organization has every feature, so the plans differ only in their limits.
+        "features_enforced": settings().plan_features_enforced,
     }
 
 
@@ -230,6 +235,11 @@ def _open_checkout(db: Session, org_id: uuid.UUID, base_key: str, amount_cents: 
     return latest
 
 
+def _paid_until_later(sub: OrganizationSubscription) -> bool:
+    end = sub.current_period_end
+    return plans.has_service(sub) and end is not None and as_aware_utc(end) > utcnow()
+
+
 def _close_checkouts(db: Session, org_id: uuid.UUID) -> None:
     """After a payment or a cancellation, contracting again opens a new session instead of returning the old one."""
     recent = db.scalars(
@@ -325,6 +335,7 @@ def create_checkout_session(
             idempotency_key=idem,
             success_url=f"{base_url}/billing?checkout=success",
             cancel_url=f"{base_url}/billing?checkout=canceled",
+            payer_email=user.email,
         )
     except billing_providers.PaymentProviderError as exc:
         failed = existing or BillingTransaction(organization_id=org.id, idempotency_key=idem, kind="checkout")
@@ -595,21 +606,42 @@ async def receive_billing_webhook(
     x_signature: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Verify HMAC signature + replay window, deduplicate event_id, and apply subscription state transitions."""
+    """Verify HMAC signature + replay window, deduplicate event_id, and apply subscription state transitions.
+
+    With live charges on, Mercado Pago's own notices are read instead (``read_notice``): any answer other than
+    2xx makes it send the notice again, so a failure to read its API is an error and nothing is marked as done."""
     raw = await request.body()
     sig = x_billing_signature or stripe_signature or x_signature or ""
+    adapter = billing_providers.get_payment_adapter(provider)
+    native = adapter.reads_native_notices
+    evt: billing_providers.NormalizedWebhookEvent | None
     try:
-        adapter = billing_providers.get_payment_adapter(provider)
-        evt = adapter.verify_and_parse_webhook(raw, sig)
+        if isinstance(adapter, billing_providers.MercadoPagoAdapter) and native:
+            query = request.query_params
+            evt = await run_in_threadpool(  # it calls the provider's API: not on the event loop
+                adapter.read_notice,
+                raw,
+                topic=query.get("type") or query.get("topic"),
+                data_ids=query.getlist("data.id"),
+                signature_header=x_signature or "",
+                request_id=request.headers.get("x-request-id"),
+            )
+        else:
+            evt = adapter.verify_and_parse_webhook(raw, sig)
     except billing_providers.WebhookSignatureError as exc:
         raise HTTPException(400, str(exc)) from None
     except billing_providers.PaymentProviderError as exc:
-        raise HTTPException(400, exc.code) from None
+        raise HTTPException((503 if exc.retryable else 502) if native else 400, exc.code) from None
+    if evt is None:
+        return {"received": True, "ignored": True}
 
     org_id = uuid.UUID(evt.organization_id)
     rls.set_context(db, org_id)
     org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
     if org is None:
+        if native:  # sending it again would not make it exist
+            logger.warning("%s notice %s names an unknown organization", evt.provider, evt.event_id)
+            return {"received": True, "ignored": True}
         raise HTTPException(404, "ORGANIZATION_NOT_FOUND")
 
     existing_evt = db.scalar(
@@ -618,7 +650,8 @@ async def receive_billing_webhook(
             BillingWebhookEvent.event_id == evt.event_id,
         )
     )
-    if existing_evt is not None:
+    # What a native notice left for review, or without effect, is looked at again if it is sent again.
+    if existing_evt is not None and (not native or existing_evt.status == "processed"):
         return {
             "received": True,
             "duplicate": True,
@@ -627,9 +660,27 @@ async def receive_billing_webhook(
         }
 
     sub = _ensure_subscription(db, org)
+    outcome: billing_notices.Outcome = "apply"
+    reason: str | None = None
+    if native:
+        outcome, reason, evt = billing_notices.settle(db, sub, evt)
+    webhook_row = existing_evt or BillingWebhookEvent(
+        organization_id=org.id, provider=evt.provider, event_id=evt.event_id
+    )
+    webhook_row.event_type = evt.event_type
+    webhook_row.status = outcome if outcome in ("ignored", "review") else "processed"
+    webhook_row.error_message = reason
+    webhook_row.payload_hash = hashlib.sha256(raw).hexdigest()
+    db.add(webhook_row)
+    if outcome in ("ignored", "review"):
+        if outcome == "review":
+            logger.warning("%s event %s of organization %s needs review: %s", evt.provider, evt.event_id, org.id, reason)
+        db.commit()
+        return {"received": True, "duplicate": False, "event_id": evt.event_id, "status": outcome}
+
     paid = evt.event_type in _PAYMENT_EVENTS
     # An event of a gateway the organization left for a manual sale is recorded, but only a payment takes over.
-    applies = paid or sub.payment_provider != plans.MANUAL_PROVIDER
+    applies = outcome == "apply" and (paid or sub.payment_provider != plans.MANUAL_PROVIDER)
     if applies:
         sub.payment_provider = evt.provider
         if evt.external_customer_id:
@@ -642,13 +693,13 @@ async def receive_billing_webhook(
     tx_kind = evt.event_type.replace(".", "_")
     tx_status = {"payment.failed": "failed", "payment.refunded": "refunded"}.get(evt.event_type, "succeeded")
 
-    if paid:
+    if paid and applies:
         if evt.plan_code:
             _set_plan(org, sub, evt.plan_code)
         sub.status = evt.metadata.get("normalized_status") or "active"
         sub.failed_payment_count = 0
-        sub.cancel_at_period_end = False
-        sub.current_period_start = utcnow()
+        sub.cancel_at_period_end = evt.ends_at_period_end
+        sub.current_period_start = min(evt.occurred_at or utcnow(), utcnow())
         sub.current_period_end = plans.paid_period_end(sub.billing_cycle, sub.current_period_start)
         org.plan = plans.db_plan_enum(sub.plan)
         _close_checkouts(db, org.id)
@@ -665,6 +716,9 @@ async def receive_billing_webhook(
             org.plan = plans.db_plan_enum("FREE")
         else:
             sub.status = "past_due"
+    elif evt.event_type == "subscription.canceled" and evt.ends_at_period_end and _paid_until_later(sub):
+        sub.cancel_at_period_end = True
+        _close_checkouts(db, org.id)
     elif evt.event_type == "subscription.canceled":
         sub.status = "canceled"
         sub.cancel_at_period_end = False
@@ -673,16 +727,6 @@ async def receive_billing_webhook(
     elif evt.event_type == "payment_method.updated" and sub.status in ("past_due", "incomplete"):
         sub.status = "active"
         sub.failed_payment_count = 0
-
-    webhook_row = BillingWebhookEvent(
-        organization_id=org.id,
-        provider=evt.provider,
-        event_id=evt.event_id,
-        event_type=evt.event_type,
-        status="processed",
-        payload_hash=hashlib.sha256(raw).hexdigest(),
-    )
-    db.add(webhook_row)
 
     idem = f"wh:{evt.provider}:{evt.event_id}"
     if not db.scalar(
@@ -698,12 +742,16 @@ async def receive_billing_webhook(
                 external_tx_id=evt.external_tx_id or f"tx_{evt.event_id[:24]}",
                 idempotency_key=idem,
                 kind=tx_kind[:32],
-                plan_code=sub.plan,
-                billing_cycle=sub.billing_cycle,
+                plan_code=(native and evt.plan_code) or sub.plan,
+                billing_cycle=(native and evt.billing_cycle) or sub.billing_cycle,
                 amount_cents=evt.amount_cents,
                 currency=evt.currency,
                 status=tx_status,
-                metadata_={"event_id": evt.event_id, "updated_at": utcnow().isoformat()},
+                metadata_={
+                    "event_id": evt.event_id,
+                    "updated_at": utcnow().isoformat(),
+                    **(billing_notices.movement_metadata(evt) if native else {}),
+                },
             )
         )
 
