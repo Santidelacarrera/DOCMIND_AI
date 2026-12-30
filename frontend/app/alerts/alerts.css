@@ -26,11 +26,12 @@
   padding-top: 2px;
 }
 
-.alerts-list .row-menu {
+.alerts-list > li > .row-menu {
   margin-top: -7px;
 }
 
 .alerts-list h3 {
+  text-wrap: wrap;
   font-size: 16.5px;
   font-weight: 500;
 }
@@ -43,8 +44,8 @@
   color: var(--pen);
 }
 
-.alerts-list h3 a:hover {
-  text-decoration: underline;
+.alerts-list h3 a:not(:hover) {
+  text-decoration: none;
 }
 
 .alerts-list h3 .quiet {
@@ -53,17 +54,17 @@
   letter-spacing: 0;
 }
 
-.alerts-list details {
-  margin-top: 4px;
+.alerts-list div > details {
+  margin: 4px 0 0 17px;
 }
 
-.alerts-list summary {
+.alerts-list div > details > summary {
   width: fit-content;
+  list-style-position: outside;
 }
 
 .alerts-list details p {
   margin-top: 4px;
-  padding-left: 17px;
   font-size: 14px;
   color: var(--ink-tertiary);
 }

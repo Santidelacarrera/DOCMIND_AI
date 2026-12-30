@@ -178,6 +178,11 @@
   margin: 8px 0 0;
 }
 
+.finance-foot p a .badge {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .finance-foot ul {
   padding-left: 20px;
 }
@@ -355,6 +360,17 @@
 
   .finance-suppliers tbody th {
     grid-row: 1;
+  }
+
+  .finance-suppliers td:nth-child(2) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+  }
+
+  .finance-suppliers td :is(.badge, .pen-tick) {
+    margin-left: 0;
   }
 
   .finance-suppliers td:empty {
