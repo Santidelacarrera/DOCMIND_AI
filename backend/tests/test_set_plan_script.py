@@ -196,7 +196,7 @@ def test_agreed_enterprise_limits(register: Any, client: Any, capsys: Any) -> No
 
 @pytest.mark.parametrize("raw", [
     "no json", "[1]", '{"max_usuarios": 5}', '{"code": "FREE"}', '{"max_users": "5"}', '{"max_users": true}',
-    '{"max_users": -1}', '{"max_upload_bytes": null}', '{"features": "all"}', '{"monthly_price_usd": Infinity}',
+    '{"max_users": -1}', '{"max_upload_bytes": null}', '{"features": "all"}', '{"features": ["webhook"]}', '{"monthly_price_usd": Infinity}',
 ])
 def test_invalid_limits_write_nothing(register: Any, capsys: Any, raw: str) -> None:
     acct = register()

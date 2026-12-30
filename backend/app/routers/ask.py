@@ -45,16 +45,17 @@ class AskInput(BaseModel):
     document_ids: list[uuid.UUID] | None = Field(default=None, max_length=25)
 
 
-def _answer(pipeline: Any, **kwargs: Any) -> Any:
+def _answer(pipeline: Any, *, generative: bool, **kwargs: Any) -> Any:
     """``answering.answer`` for the ask endpoints: a collection indexed with another embedding
     model is a configuration error the operator must fix (503), never a 500 or a wrong answer.
-    In ``ASK_MODE=generative`` an unavailable model is a 503 ``LLM_UNAVAILABLE``, not a guess."""
+    ``generative`` is ``plans.generative_ask``; then an unavailable model is a 503 ``LLM_UNAVAILABLE``, not a
+    guess."""
     from app.ingestion.answering import answer
     from app.ingestion.vectorstore import EmbeddingModelMismatch
     from app.rag.generation import GenerationError, build_generator
 
-    cfg = settings()
-    if cfg.ask_mode == "generative":
+    if generative:
+        cfg = settings()
         kwargs.update(
             answer_mode="generative", generator=build_generator(cfg.llm_provider),
             generation_threshold=cfg.ask_generation_threshold, context_chars=cfg.ask_context_chars,
@@ -171,6 +172,7 @@ def ask(
     # backfilled) match no list, so they are excluded instead of being answered without an owner.
     result = _answer(
         pipeline,
+        generative=plans.generative_ask(db, org_id),
         tenant_id=str(org_id),
         question=payload.question,
         top_k=payload.top_k,
@@ -275,6 +277,7 @@ def project_ask(
     examples = retrieve_few_shot_examples(db, org_id, user, payload.question, project_id=project_uuid)
     result = _answer(
         pipeline,
+        generative=plans.generative_ask(db, org_id),
         tenant_id=str(org_id),
         question=payload.question,
         top_k=payload.top_k,
@@ -409,7 +412,8 @@ def answer_in_scope(
         else {"project_ids": as_strings(accessible_project_ids(db, org_id, user))}
     )
     return _answer(
-        vector_index.get_pipeline(), tenant_id=str(org_id), question=question, top_k=top_k, is_live=is_live,
+        vector_index.get_pipeline(), generative=plans.generative_ask(db, org_id),
+        tenant_id=str(org_id), question=question, top_k=top_k, is_live=is_live,
         min_coverage=settings().ask_min_evidence_coverage, min_similarity=settings().ask_min_semantic_similarity,
         memory=memory, few_shot_examples=few_shot_examples or None, **scope,
     )

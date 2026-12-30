@@ -141,6 +141,7 @@ MERCADOPAGO_WEBHOOK_SECRET=<clave>       # Obligatorio si BILLING_PROVIDER=merca
 TRANSBANK_API_KEY=<tbk-api-key>          # Obligatorio si BILLING_PROVIDER=transbank
 TRANSBANK_COMMERCE_CODE=<codigo-comercio> # Código de comercio Transbank (producción)
 PLANS_CONFIG_JSON=                       # JSON opcional para sobrescribir precios/límites sin redesplegar
+PLAN_FEATURES_ENFORCED=false             # true: cada organización usa solo las funciones de su plan (VENTA_MANUAL.md)
 ```
 
 ---

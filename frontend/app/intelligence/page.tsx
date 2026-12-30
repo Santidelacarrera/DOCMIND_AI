@@ -5,6 +5,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { planFeatureMessage } from "../../lib/billing";
 import {
   type ClauseComparison,
   type ClauseItem,
@@ -222,7 +223,10 @@ export default function IntelligencePage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || "No se pudo ejecutar la comparación.");
+        setError(
+          planFeatureMessage(body.detail, "la comparación de documentos") ??
+            (body.detail || "No se pudo ejecutar la comparación."),
+        );
         return;
       }
       setResult((await res.json()) as CompareResult);
@@ -244,7 +248,10 @@ export default function IntelligencePage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || `No se pudo generar el informe ${format.toUpperCase()}.`);
+        setError(
+          planFeatureMessage(body.detail, "la comparación de documentos") ??
+            (body.detail || `No se pudo generar el informe ${format.toUpperCase()}.`),
+        );
         return;
       }
       const url = URL.createObjectURL(await res.blob());

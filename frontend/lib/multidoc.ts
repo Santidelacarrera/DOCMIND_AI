@@ -112,6 +112,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   VECTOR_INDEX_UNAVAILABLE: "La búsqueda en documentos no está disponible en este momento. Reintenta en unos minutos.",
   LLM_UNAVAILABLE: "El modelo de lenguaje no está disponible en este momento. Reintenta en unos minutos.",
   QUOTA_EXCEEDED: "Se alcanzó el límite de consultas del plan.",
+  PLAN_FEATURE_NOT_INCLUDED: "Tu plan no incluye la comparación de documentos. Revisa los planes en Facturación.",
 };
 
 /** Mensaje en español para un código de error del backend (o un texto genérico). */

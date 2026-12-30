@@ -38,6 +38,13 @@ from app.security import ApiPrincipal, membership
 
 SENSITIVE_TOOLS = frozenset({"delete_document", "bulk_export", "share_externally"})
 
+# Tools that are a plan feature (app.plans.FEATURES). The rest are in every plan.
+TOOL_FEATURES = {
+    "compare_documents": "document_comparison",
+    "identify_entities": "entity_extraction",
+    "summarize_document": "summarization",
+}
+
 TOOL_CATALOG: list[dict[str, Any]] = [
     {
         "name": "search_documents",

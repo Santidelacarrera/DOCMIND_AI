@@ -56,7 +56,8 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `CONVERSATION_RETENTION_DAYS` | Una conversación sin actividad durante estos días se borra (90) |
 | `CONVERSATION_MEMORY_TURNS` | Turnos previos que se pasan al modelo como contexto no citable en modo generativo (3) |
 | `PII_MASKING_KEY`, `PII_DETECTORS` | Enmascarado de PII antes de indexar (incluye RUT chileno con dígito verificador) |
-| `PLANS_CONFIG_JSON` | JSON opcional para sobrescribir límites y precios del catálogo de planes (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`) |
+| `PLANS_CONFIG_JSON` | JSON opcional para sobrescribir límites, precios y `features` del catálogo de planes (`FREE`, `STARTER`, `PROFESSIONAL`, `BUSINESS`, `ENTERPRISE`). Una función que no existe se ignora y se avisa en el log |
+| `PLAN_FEATURES_ENFORCED` | `false` (por defecto): todas las organizaciones usan todas las funciones. `true`: cada una, solo las de su plan. Va igual en la API y en el worker ([VENTA_MANUAL.md](VENTA_MANUAL.md)) |
 | `BILLING_PROVIDER`, `BILLING_LIVE_ENABLED`, `BILLING_WEBHOOK_SECRET` | Pasarela comercial (`sandbox`, `stripe`, `mercadopago`, `transbank`), interruptor de cobros reales (`false` por defecto) y secreto HMAC del formato propio de eventos. Mercado Pago usa `MERCADOPAGO_WEBHOOK_SECRET`, que debe ser distinto ([BILLING_INTEGRATION.md](BILLING_INTEGRATION.md)) |
 | `REQUIRE_EXPLICIT_DELETE_SCOPE`, `PROJECT_CREATOR_AUTO_GRANT` | Exigir `documents:delete` en claves API para borrar documentos (`false` por defecto) y auto-conceder escritura al miembro creador de un proyecto (`true` por defecto; [GRANULAR_PERMISSIONS.md](GRANULAR_PERMISSIONS.md)) |
 | `PASSWORD_RESET_EXPIRY_MINUTES` | Minutos de validez de los tokens de recuperación de contraseña (30 por defecto) |

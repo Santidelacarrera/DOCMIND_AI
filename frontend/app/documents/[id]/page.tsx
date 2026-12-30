@@ -11,6 +11,7 @@ import {
   fieldSavedNotice,
   PENDING_REQUEST_CORRECTION_WARNING,
 } from "../../../lib/approvals";
+import { planFeatureMessage } from "../../../lib/billing";
 import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
@@ -151,6 +152,7 @@ function DocumentViewerInner() {
   const [pages, setPages] = useState<PreviewPage[]>([]);
   const [extraction, setExtraction] = useState<ExtractionPayload | null>(null);
   const [entities, setEntities] = useState<EntitiesPayload | null>(null);
+  const [entitiesError, setEntitiesError] = useState<string | null>(null);
   const [versions, setVersions] = useState<VersionItem[]>([]);
   const [versionDiff, setVersionDiff] = useState<VersionDiffPayload | null>(null);
   const [diffBusy, setDiffBusy] = useState(false);
@@ -252,6 +254,13 @@ function DocumentViewerInner() {
     if (entRes.ok) {
       const entWrap = (await entRes.json()) as { entities?: EntitiesPayload };
       setEntities(entWrap.entities ?? {});
+      setEntitiesError(null);
+    } else {
+      const body = (await entRes.json().catch(() => ({}))) as { detail?: unknown };
+      setEntitiesError(
+        planFeatureMessage(body.detail, "las entidades de cada documento") ??
+          "No se pudieron cargar las entidades detectadas.",
+      );
     }
     if (vRes.ok) {
       setVersions((await vRes.json()) as VersionItem[]);
@@ -359,6 +368,9 @@ function DocumentViewerInner() {
     if (res.ok) {
       const data = (await res.json()) as { summary?: string };
       setSummaryText(data.summary || "No se generó resumen extractivo.");
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      setSummaryText(planFeatureMessage(body.detail, "los resúmenes de documentos") ?? "No se pudo generar el resumen.");
     }
   }
 
@@ -783,7 +795,7 @@ function DocumentViewerInner() {
           {rightTab === "entities" && (
             <div style={{ padding: 16 }} className="stack">
               {!entities ? (
-                <p>Cargando entidades detectadas...</p>
+                <p>{entitiesError ?? "Cargando entidades detectadas..."}</p>
               ) : (
                 <>
                   <div>
