@@ -23,7 +23,7 @@
 }
 
 .calendar-filter summary,
-.calendar-agenda summary {
+.calendar-agenda > details > summary {
   width: fit-content;
   color: var(--pen);
   font-weight: 700;
@@ -207,11 +207,21 @@
   text-decoration: none;
 }
 
-.calendar-by-hand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--pen);
+.calendar-event summary {
+  width: fit-content;
+  font-size: 14px;
+  color: var(--ink-tertiary);
+}
+
+.calendar-event summary .pen-tick {
+  width: 19px;
+  height: 16px;
+  margin: 0 5px 0 2px;
+  vertical-align: -3px;
+}
+
+.calendar-event details > :not(summary) {
+  margin-top: 5px;
 }
 
 /* ---- The same month on a phone ---- */
