@@ -1,14 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, Suspense, useState } from "react";
+import SupportContact from "../../components/SupportContact";
 import { AlertBanner } from "../../components/ui";
 import { api } from "../../lib/api";
+import {
+  canRegister,
+  loginForInvitationPath,
+  registerErrorMessage,
+  registrationBody,
+} from "../../lib/publicConfig";
+import { usePublicConfig } from "../../lib/usePublicConfig";
 import { setStoredOrgId } from "../../lib/workspace";
 
-export default function RegisterPage() {
+function RegisterForm() {
   const router = useRouter();
+  const invitationToken = (useSearchParams().get("token") ?? "").trim();
+  const { config, ready } = usePublicConfig();
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [organizationName, setOrganizationName] = useState("");
@@ -22,23 +33,21 @@ export default function RegisterPage() {
       setError("La contraseña debe tener al menos 12 caracteres.");
       return;
     }
+    if (config.terms && !termsAccepted) {
+      setError(registerErrorMessage("TERMS_NOT_ACCEPTED"));
+      return;
+    }
     setBusy(true);
     try {
       const res = await api("/api/v1/auth/register", {
         method: "POST",
-        body: JSON.stringify({
-          email: email.trim(),
-          password,
-          organization_name: organizationName.trim(),
-        }),
+        body: JSON.stringify(
+          registrationBody({ email, password, organizationName, invitationToken, terms: config.terms }),
+        ),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(
-          body.detail === "EMAIL_EXISTS"
-            ? "Ya existe una cuenta registrada con ese correo."
-            : body.detail || "No fue posible completar el registro.",
-        );
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        setError(registerErrorMessage(body.detail));
         return;
       }
       setStoredOrgId("");
@@ -48,6 +57,8 @@ export default function RegisterPage() {
     }
   }
 
+  const allowed = canRegister(config, invitationToken);
+
   return (
     <div className="auth-shell">
       <div className="auth-card">
@@ -56,66 +67,113 @@ export default function RegisterPage() {
             <span className="brand-seal">D</span>
             <span>DocMind AI</span>
           </Link>
-          <span className="badge accent">Plan Inicial</span>
+          <span className="badge accent">{invitationToken || !allowed ? "Invitación" : "Plan Inicial"}</span>
         </div>
 
         <div>
-          <h1>Crear organización</h1>
-          <p style={{ marginTop: 4, fontSize: 13 }}>
-            Configura tu cuenta administrativa y tu primer espacio documental aislado.
-          </p>
+          <h1>{invitationToken || !allowed ? "Crear cuenta" : "Crear organización"}</h1>
+          {allowed && (
+            <p style={{ marginTop: 4, fontSize: 13 }}>
+              {invitationToken
+                ? "Usa el mismo correo donde recibiste la invitación: entrarás directo a la organización que te invitó."
+                : "Configura tu cuenta administrativa y tu primer espacio documental aislado."}
+            </p>
+          )}
         </div>
 
-        <form onSubmit={submit}>
-          <label>
-            Nombre de la empresa u organización
-            <input
-              type="text"
-              value={organizationName}
-              onChange={(e) => setOrganizationName(e.target.value)}
-              placeholder="Ej. Estudio Jurídico Pacífico SpA"
-              required
-            />
-          </label>
+        {allowed ? (
+          <form onSubmit={submit}>
+            {!invitationToken && (
+              <label>
+                Nombre de la empresa u organización
+                <input
+                  type="text"
+                  value={organizationName}
+                  onChange={(e) => setOrganizationName(e.target.value)}
+                  placeholder="Ej. Estudio Jurídico Pacífico SpA"
+                  required
+                />
+              </label>
+            )}
 
-          <label>
-            Correo electrónico corporativo
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@empresa.cl"
-              autoComplete="email"
-              required
-            />
-          </label>
+            <label>
+              Correo electrónico corporativo
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="admin@empresa.cl"
+                autoComplete="email"
+                required
+              />
+            </label>
 
-          <label>
-            Contraseña (mínimo 12 caracteres)
-            <input
-              type="password"
-              minLength={12}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="new-password"
-              required
-            />
-          </label>
+            <label>
+              Contraseña (mínimo 12 caracteres)
+              <input
+                type="password"
+                minLength={12}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                required
+              />
+            </label>
 
-          {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+            {config.terms && (
+              <label className="inline-check">
+                <input
+                  type="checkbox"
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                  required
+                />
+                <span>
+                  Acepto los{" "}
+                  <a href={config.terms.termsUrl} target="_blank" rel="noopener noreferrer">
+                    términos de servicio
+                  </a>{" "}
+                  y la{" "}
+                  <a href={config.terms.privacyUrl} target="_blank" rel="noopener noreferrer">
+                    política de privacidad
+                  </a>{" "}
+                  (versión {config.terms.version}).
+                </span>
+              </label>
+            )}
 
-          <button type="submit" disabled={busy}>
-            {busy ? "Creando espacio..." : "Crear cuenta"}
-          </button>
-        </form>
+            {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+
+            <button type="submit" disabled={busy || !ready}>
+              {busy ? "Creando cuenta..." : "Crear cuenta"}
+            </button>
+          </form>
+        ) : (
+          <AlertBanner>
+            El registro es solo por invitación. Si te invitaron, abre el enlace del correo de invitación para crear tu
+            cuenta.
+          </AlertBanner>
+        )}
 
         <p style={{ fontSize: 13 }}>
           ¿Ya tienes una cuenta?{" "}
-          <Link href="/login" style={{ color: "var(--accent)", fontWeight: 500 }}>
+          <Link
+            href={invitationToken ? loginForInvitationPath(invitationToken) : "/login"}
+            style={{ color: "var(--accent)", fontWeight: 500 }}
+          >
             Iniciar sesión
           </Link>
         </p>
+        <SupportContact />
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando...</p></div></div>}>
+      <RegisterForm />
+    </Suspense>
   );
 }
