@@ -96,6 +96,7 @@ const STATUS_LABELS: Record<string, string> = {
   succeeded: "Pagado",
   failed: "Rechazado",
   refunded: "Devuelto",
+  disputed: "En disputa",
 };
 
 const statusLabel = (status: string) => STATUS_LABELS[status] ?? status;
