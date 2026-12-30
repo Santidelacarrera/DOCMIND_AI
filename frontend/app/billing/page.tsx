@@ -6,6 +6,16 @@ import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
+  type BillingOptions,
+  CONTACT_TO_CONTRACT,
+  billingErrorMessage,
+  billingOptions,
+  checkoutRedirect,
+  periodText,
+  providerLabel,
+  selectedProvider,
+} from "../../lib/billing";
+import {
   USD_TO_CLP_REF,
   formatCLP,
   formatDateTimeCL,
@@ -26,10 +36,12 @@ type PlanItem = {
 };
 
 type SubscriptionInfo = {
+  plan: { code: string };
   configured_plan: string;
   status: string;
   billing_cycle: string;
   payment_provider: string;
+  cancel_at_period_end: boolean;
   current_period_end: string;
 };
 
@@ -68,13 +80,14 @@ export default function BillingPage() {
   const [plansList, setPlansList] = useState<PlanItem[]>([]);
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [transactions, setTransactions] = useState<TxRow[]>([]);
-  const [providers, setProviders] = useState<Array<{ id: string; live_charges_enabled: boolean }>>([]);
+  // null hasta saber qué permite esta instalación: mientras tanto no se ofrece ni el sandbox ni el contacto.
+  const [options, setOptions] = useState<BillingOptions | null>(null);
   const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>([]);
 
   const [targetPlan, setTargetPlan] = useState("STARTER");
   const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">("monthly");
   const [currency, setCurrency] = useState<"CLP" | "USD" | "UF">("CLP");
-  const [provider, setProvider] = useState("sandbox");
+  const [chosenProvider, setProvider] = useState("sandbox");
 
   const [keyName, setKeyName] = useState("");
   const [selectedScopes, setSelectedScopes] = useState<string[]>(["documents:read", "exports:read"]);
@@ -110,23 +123,15 @@ export default function BillingPage() {
       const data = (await txRes.json()) as { transactions?: TxRow[] };
       setTransactions(data.transactions ?? []);
     }
-    if (provRes.ok) {
-      const data = (await provRes.json()) as {
-        providers?: Array<{ name?: string; id?: string; live_charges_enabled?: boolean }>;
-      };
-      setProviders(
-        (data.providers ?? []).map((p) => ({
-          id: p.id || p.name || "sandbox",
-          live_charges_enabled: Boolean(p.live_charges_enabled),
-        })),
-      );
-    }
+    setOptions(billingOptions(provRes.ok ? await provRes.json() : null));
     if (keyRes.ok) setApiKeys((await keyRes.json()) as ApiKeyRow[]);
   }, [orgId]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
+
+  const provider = options ? selectedProvider(options, chosenProvider) : "";
 
   async function startCheckout(e: FormEvent) {
     e.preventDefault();
@@ -144,10 +149,28 @@ export default function BillingPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo iniciar la sesión de pago en Sandbox.");
+      setError(
+        billingErrorMessage(
+          body.detail,
+          options?.selfService
+            ? "No se pudo iniciar la sesión de pago en Sandbox."
+            : "No se pudo iniciar el pago. Vuelve a intentarlo.",
+        ),
+      );
       return;
     }
-    const data = (await res.json()) as { status?: string; external_tx_id?: string; live_charges_enabled?: boolean };
+    const data = (await res.json()) as {
+      status?: string;
+      external_tx_id?: string;
+      checkout_url?: string;
+      live_charges_enabled?: boolean;
+    };
+    if (!options?.selfService || data.live_charges_enabled) {
+      const url = checkoutRedirect(data.checkout_url);
+      if (url) window.location.assign(url);
+      else setError("La pasarela no entregó una dirección de pago válida. Vuelve a intentarlo.");
+      return;
+    }
     setNotice(
       `Sesión Sandbox creada (${data.external_tx_id ?? "ok"}) · Estado: ${data.status ?? "pending"} · Cobros reales: ${data.live_charges_enabled ? "Activos" : "Desactivados"}.`,
     );
@@ -163,7 +186,7 @@ export default function BillingPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo cambiar el plan en modo Sandbox.");
+      setError(billingErrorMessage(body.detail, "No se pudo cambiar el plan en modo Sandbox."));
       return;
     }
     setNotice(`Plan actualizado a ${planCode} (modo pruebas Sandbox).`);
@@ -221,7 +244,11 @@ export default function BillingPage() {
       <PageHeader
         eyebrow="Planes, pagos e integraciones"
         title="Facturación, suscripción y llaves API"
-        description="Tarifas de referencia en USD y CLP (TC ref. 1 USD = $950 CLP). Los cobros reales permanecen desactivados en modo Sandbox."
+        description={`Tarifas de referencia en USD y CLP (TC ref. 1 USD = $950 CLP).${
+          options?.selfService && !options.onlinePayments
+            ? " Los cobros reales permanecen desactivados en modo Sandbox."
+            : ""
+        }`}
       />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
@@ -235,17 +262,27 @@ export default function BillingPage() {
         {subscription && (
           <section className="panel">
             <div className="section-head">
-              <h2>Suscripción actual: {subscription.configured_plan}</h2>
+              <h2>Suscripción actual: {subscription.plan.code}</h2>
               <div className="toolbar">
                 <Badge tone={subscription.status === "active" ? "ok" : "warn"}>
                   {subscription.status}
                 </Badge>
                 <Badge>Ciclo {subscription.billing_cycle === "annual" ? "anual" : "mensual"}</Badge>
-                <Badge>Pasarela {subscription.payment_provider}</Badge>
+                {options?.selfService ? (
+                  <Badge>Pasarela {subscription.payment_provider}</Badge>
+                ) : (
+                  !["sandbox", "none"].includes(subscription.payment_provider) && (
+                    <Badge>Pago: {providerLabel(subscription.payment_provider)}</Badge>
+                  )
+                )}
               </div>
             </div>
             <p style={{ fontSize: 13 }}>
-              Período vigente hasta el {formatDateTimeCL(subscription.current_period_end)}.
+              {periodText(
+                subscription.status,
+                subscription.cancel_at_period_end,
+                formatDateTimeCL(subscription.current_period_end),
+              )}
             </p>
           </section>
         )}
@@ -271,13 +308,15 @@ export default function BillingPage() {
             </div>
           </div>
 
+          {options && !options.selfService && <p>{CONTACT_TO_CONTRACT}</p>}
+
           <div className="grid-3">
             {plansList.map((plan) => {
               const usd =
                 billingCycle === "annual" && plan.annual_price_usd !== null
                   ? Math.round(plan.annual_price_usd / 12)
                   : plan.monthly_price_usd;
-              const isCurrent = subscription?.configured_plan === plan.code;
+              const isCurrent = subscription?.plan.code === plan.code;
               return (
                 <article key={plan.code} className="card stack">
                   <div className="toolbar" style={{ justifyContent: "space-between" }}>
@@ -299,7 +338,7 @@ export default function BillingPage() {
                     {plan.max_documents ? `${formatNumberCL(plan.max_documents)} docs` : "Docs ilimitados"} ·{" "}
                     {plan.max_pages_per_month ? `${formatNumberCL(plan.max_pages_per_month)} págs/mes` : "Páginas a medida"}
                   </div>
-                  {!isCurrent && plan.code !== "ENTERPRISE" && (
+                  {options?.selfService && !isCurrent && plan.code !== "ENTERPRISE" && (
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
@@ -316,39 +355,40 @@ export default function BillingPage() {
 
         <div className="grid-2">
           <section className="panel stack">
-            <h2>Simular checkout de pasarela (Sandbox)</h2>
-            <form onSubmit={startCheckout}>
-              <label>
-                Plan destino
-                <select value={targetPlan} onChange={(e) => setTargetPlan(e.target.value)}>
-                  <option value="STARTER">Starter</option>
-                  <option value="PROFESSIONAL">Professional</option>
-                  <option value="BUSINESS">Business</option>
-                </select>
-              </label>
-              <label>
-                Pasarela de pago
-                <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-                  {(providers.length
-                    ? providers
-                    : [{ id: "sandbox", live_charges_enabled: false }]
-                  ).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id} ({p.live_charges_enabled ? "producción" : "sandbox"})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Moneda
-                <select value={currency} onChange={(e) => setCurrency(e.target.value as "CLP" | "USD" | "UF")}>
-                  <option value="CLP">CLP (Peso chileno)</option>
-                  <option value="USD">USD</option>
-                  <option value="UF">UF</option>
-                </select>
-              </label>
-              <button type="submit">Generar orden Sandbox</button>
-            </form>
+            {options && options.providers.length > 0 && (
+              <>
+                <h2>{options.selfService ? "Simular checkout de pasarela (Sandbox)" : "Contratar en línea"}</h2>
+                <form onSubmit={startCheckout}>
+                  <label>
+                    Plan destino
+                    <select value={targetPlan} onChange={(e) => setTargetPlan(e.target.value)}>
+                      <option value="STARTER">Starter</option>
+                      <option value="PROFESSIONAL">Professional</option>
+                      <option value="BUSINESS">Business</option>
+                    </select>
+                  </label>
+                  <label>
+                    Pasarela de pago
+                    <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                      {options.providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {options.selfService ? `${p.id} (${p.live ? "producción" : "sandbox"})` : providerLabel(p.id)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Moneda
+                    <select value={currency} onChange={(e) => setCurrency(e.target.value as "CLP" | "USD" | "UF")}>
+                      <option value="CLP">CLP (Peso chileno)</option>
+                      <option value="USD">USD</option>
+                      <option value="UF">UF</option>
+                    </select>
+                  </label>
+                  <button type="submit">{options.selfService ? "Generar orden Sandbox" : "Ir a pagar"}</button>
+                </form>
+              </>
+            )}
 
             <div className="section-head" style={{ marginTop: 8 }}>
               <h2>Historial de transacciones</h2>
@@ -361,7 +401,7 @@ export default function BillingPage() {
                 <table>
                   <thead>
                     <tr>
-                      <th>Pasarela</th>
+                      <th>Medio de pago</th>
                       <th>Plan</th>
                       <th>Monto</th>
                       <th>Estado</th>
@@ -370,7 +410,7 @@ export default function BillingPage() {
                   <tbody>
                     {transactions.map((t) => (
                       <tr key={t.id}>
-                        <td>{t.provider}</td>
+                        <td>{providerLabel(t.provider)}</td>
                         <td>{t.plan_code}</td>
                         <td className="tabular">
                           {t.currency === "CLP"
