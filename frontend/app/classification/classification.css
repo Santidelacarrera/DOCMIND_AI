@@ -1,0 +1,122 @@
+/* A long page: what just happened stays in sight. */
+.classification-messages {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 0;
+  background: var(--paper);
+}
+
+.classification-messages:empty {
+  display: none;
+}
+
+.classification-review {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.classification-review li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px 104px;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.classification-review li:first-child {
+  padding-top: 11px;
+}
+
+.classification-review a {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--pen);
+}
+
+/* What DocuMind guessed and nobody has confirmed yet. */
+.classification-review .doubt {
+  background-color: var(--highlight-soft);
+}
+
+/* Lo que se hace de vez en cuando, plegado: una línea por cosa. */
+.classification-folds {
+  border-top: 1px solid var(--border-default);
+}
+
+.classification-folds > details {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.classification-folds > details > :not(summary) {
+  margin-top: 14px;
+}
+
+.classification-folds details:not(.row-menu) > summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.classification-folds .card p {
+  max-width: 80ch;
+}
+
+.classification-folds .card details p {
+  margin-top: 8px;
+}
+
+.classification-rules li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.classification-rules strong {
+  font-size: 16.5px;
+}
+
+.classification-rules .off strong {
+  color: var(--ink-tertiary);
+}
+
+.classification-form {
+  max-width: 720px;
+  margin-top: 16px;
+}
+
+.classification-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  align-items: end;
+}
+
+.classification-test select {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.classification-candidates,
+.classification-tally {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 900px) {
+  .classification-review li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .classification-review li > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 560px) {
+  .classification-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

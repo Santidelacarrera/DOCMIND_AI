@@ -101,7 +101,7 @@ test("onboarding, Ctrl+K command palette, settings MFA setup, review, audit and 
   await page.goto("/review");
   await expect(page.getByRole("heading", { name: "Por revisar", exact: true })).toBeVisible();
   await page.goto("/audit");
-  await expect(page.getByRole("heading", { name: "Auditoría y cola de procesamiento" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Registro", exact: true })).toBeVisible();
 
   // Version diff viewer in document detail
   await page.goto(`/documents/${docId}`);

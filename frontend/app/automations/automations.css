@@ -1,0 +1,255 @@
+/* A long page: what just happened stays in sight. */
+.automations-messages {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 0;
+  background: var(--paper);
+}
+
+.automations-messages:empty {
+  display: none;
+}
+
+.automations-rules {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.automations-rules li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  padding: 12px 0;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.automations-rules li:first-child {
+  padding-top: 12px;
+}
+
+.automations-rule {
+  grid-column: 1;
+  padding: 6px 0;
+}
+
+.automations-rules .badge {
+  margin-top: 8px;
+}
+
+.automations-rules .row-menu {
+  grid-column: 3;
+}
+
+.automations-sentence {
+  max-width: 68ch;
+  font-size: 18px;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+
+.off .automations-sentence {
+  color: var(--ink-tertiary);
+}
+
+.automations-try {
+  grid-column: 1 / -1;
+}
+
+.automations-try select {
+  flex: 0 1 320px;
+}
+
+.automations-try p {
+  margin-top: 10px;
+}
+
+/* ---- Una regla se escribe como una frase ----------------------------------- */
+.automations-form {
+  gap: 12px;
+  margin-top: 14px;
+  padding: 22px 24px 24px;
+  background: var(--desk);
+}
+
+.automations-line {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 6px 14px;
+  align-items: start;
+}
+
+.automations-word {
+  padding-top: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: right;
+  color: var(--ink-primary);
+}
+
+.automations-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+}
+
+.automations-parts select,
+.automations-parts input {
+  width: auto;
+  flex: 0 1 210px;
+  min-width: 0;
+}
+
+.automations-parts .narrow {
+  flex-basis: 118px;
+}
+
+.automations-parts .compare {
+  flex-basis: 176px;
+}
+
+.automations-parts .note {
+  order: 1;
+  flex-basis: 100%;
+}
+
+.automations-parts select.wide {
+  flex-basis: 300px;
+}
+
+.automations-parts .short {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.automations-parts .short input {
+  flex: none;
+  width: 72px;
+}
+
+.automations-parts .short input[type="text"] {
+  width: 200px;
+}
+
+.automations-save {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  margin: 6px 0 0 102px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-default);
+}
+
+.automations-save > p:empty {
+  display: none;
+}
+
+.automations-save label {
+  width: min(100%, 380px);
+}
+
+.automations-filters {
+  margin-top: 12px;
+}
+
+.automations-filters select {
+  width: auto;
+  max-width: 230px;
+}
+
+.automations-runs li {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 2fr);
+  align-items: baseline;
+}
+
+.automations-failed {
+  color: var(--danger);
+}
+
+.automations-runs a {
+  color: var(--pen);
+}
+
+@media (max-width: 900px) {
+  .automations-runs li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+  }
+
+  /* La regla y la fecha arriba; el documento y lo que se hizo, debajo. */
+  .automations-runs li > :nth-child(1) {
+    grid-area: 1 / 2;
+  }
+
+  .automations-runs li > :nth-child(2) {
+    grid-area: 1 / 1;
+  }
+
+  .automations-runs li > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 700px) {
+  .automations-rules li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .automations-rules .row-menu {
+    grid-area: 1 / 2;
+  }
+
+  .automations-rules .badge {
+    grid-area: 2 / 1;
+    justify-self: start;
+    margin-top: 0;
+  }
+
+  .automations-form {
+    gap: 16px;
+    padding: 18px 16px 20px;
+  }
+
+  .automations-line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .automations-word {
+    padding-top: 0;
+    text-align: left;
+  }
+
+  .automations-word:empty {
+    display: none;
+  }
+
+  .automations-parts select,
+  .automations-parts input,
+  .automations-parts select.wide,
+  .automations-parts .narrow,
+  .automations-parts .compare,
+  .automations-try select {
+    flex: 1 1 100%;
+  }
+
+  .automations-save {
+    margin-left: 0;
+    justify-items: stretch;
+  }
+
+  .automations-filters {
+    width: 100%;
+  }
+
+  .automations-filters select {
+    flex: 1;
+    max-width: none;
+    min-width: 0;
+  }
+}

@@ -62,6 +62,6 @@ describe("classification helpers", () => {
     assert.equal(errorMessage(500, { detail: "OTRO" }, "Falló"), "Falló (OTRO)");
     assert.match(errorMessage(403, null, "x"), /administrador/);
     assert.match(errorMessage(409, { detail: "APPROVAL_WORKFLOW_REQUIRED" }, "x"), /solo un administrador/);
-    assert.equal(errorMessage(422, { detail: [{}] }, "x"), "Los datos enviados no son válidos.");
+    assert.equal(errorMessage(422, { detail: [{}] }, "x"), "Hay un dato que no sirve: revísalo y prueba de nuevo.");
   });
 });

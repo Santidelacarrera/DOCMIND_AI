@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "../../components/AppShell";
 import SchemaFieldEditor from "../../components/SchemaFieldEditor";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import RowMenu from "../../components/RowMenu";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { fieldLabel, toShown } from "../../lib/fieldLabels";
+import { formatNumberCL } from "../../lib/format";
 import {
+  NAMELESS,
   modelToSchema,
   problemsByField,
   schemaToModel,
@@ -17,6 +21,7 @@ import {
   type ServerProblem,
 } from "../../lib/schemaEditor";
 import { useWorkspace } from "../../lib/workspace";
+import "./schemas.css";
 
 type SchemaVersion = { id: string; version: number; json_schema: Record<string, unknown> };
 type SchemaSummary = {
@@ -54,23 +59,64 @@ type PreviewResponse = {
 };
 
 const ERROR_TEXT: Record<string, string> = {
-  SCHEMA_INVALID: "El servidor rechazó el esquema.",
-  SCHEMA_NOT_FOUND: "El esquema ya no existe.",
-  DOCUMENT_NOT_FOUND: "El documento no existe o no tienes acceso a él.",
-  EXTRACTION_NOT_FOUND: "Ese documento todavía no tiene una extracción terminada.",
-  FORBIDDEN: "No tienes permiso para esta acción en la organización.",
-  RATE_LIMITED: "Demasiadas solicitudes; espera un momento.",
+  SCHEMA_INVALID: "Hay algo en la lista que no se puede guardar.",
+  SCHEMA_NOT_FOUND: "Esa lista ya no existe.",
+  DOCUMENT_NOT_FOUND: "Ese documento no existe o no tienes acceso a él.",
+  EXTRACTION_NOT_FOUND: "A ese documento todavía no se le sacan los datos. Espera a que esté listo o elige otro.",
+  VALIDATION_UNAVAILABLE: "Hay muchas pruebas en este momento. Espera unos segundos y prueba de nuevo.",
+  FORBIDDEN: "Tu rol no permite hacer esto. Pídeselo a un administrador.",
+  RATE_LIMITED: "Son muchos intentos seguidos. Espera un momento y prueba de nuevo.",
 };
 
-function show(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  return typeof value === "string" ? value : JSON.stringify(value);
+const TEMPLATE_NAMES: Record<string, string> = {
+  dte_cl: "Factura electrónica chilena",
+  invoice: "Factura extranjera",
+  receipt: "Comprobante o recibo",
+  contract: "Contrato",
+  policy: "Póliza de seguro",
+};
+
+// What the checks of app/validation.py mean. The message is only shown for a check without a phrase.
+const ISSUE_TEXT: Record<string, string> = {
+  low_confidence: "Lectura dudosa.",
+  no_confidence: "No se sabe qué tan segura fue la lectura.",
+  mandatory_review: "Este dato siempre lo confirma una persona.",
+  cl_rut: "El dígito verificador del RUT no calza.",
+  unexpected_field: "Este dato no está en la lista.",
+  low_ocr_confidence: "La imagen se lee con dificultad.",
+};
+
+function issueText(issue: Issue): string {
+  if (ISSUE_TEXT[issue.rule]) return ISSUE_TEXT[issue.rule];
+  return issue.rule === "schema"
+    ? `No cumple lo que pide la lista (${issue.message}).`
+    : `${issue.rule}: ${issue.message}`;
 }
+
+function show(value: unknown): string {
+  if (value === null || value === undefined) return "(vacío)";
+  if (typeof value === "number") return formatNumberCL(value);
+  return typeof value === "string" ? toShown(value) : JSON.stringify(value);
+}
+
+/** The data a saved version asks for, named the way people read them. */
+function dataNames(schema: Record<string, unknown> | undefined): string {
+  const props = schema?.properties;
+  if (typeof props !== "object" || props === null) return "";
+  return Object.entries(props as Record<string, unknown>)
+    .map(([key, spec]) => {
+      const title = (spec as { title?: unknown } | null)?.title;
+      return typeof title === "string" && title ? title : fieldLabel(key);
+    })
+    .join(", ");
+}
+
+const percent = (n: number) => `${Math.round(n * 100)}%`;
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   const detail = typeof body.detail === "string" ? body.detail : null;
-  return (detail && ERROR_TEXT[detail]) || (detail ? `${fallback} (${detail})` : `${fallback} (HTTP ${res.status})`);
+  return (detail && ERROR_TEXT[detail]) || `${fallback} (${detail ?? `HTTP ${res.status}`})`;
 }
 
 export default function SchemasPage() {
@@ -93,6 +139,15 @@ export default function SchemasPage() {
   const [previewDocId, setPreviewDocId] = useState("");
   const [preview, setPreview] = useState<PreviewDocument | null>(null);
   const [strictOutput, setStrictOutput] = useState<boolean | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  // The editor is out of sight until someone asks for it.
+  const [editing, setEditing] = useState(false);
+  const [arrivals, setArrivals] = useState(0);
+  // What a new list starts from ("" is the short invoice); null when a saved one was opened.
+  const [startFrom, setStartFrom] = useState<string | null>(null);
+  // Where "Guardar" saves: "" is a new list; an id, the next version of that one.
+  const [target, setTarget] = useState("");
+  const editorRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -121,8 +176,9 @@ export default function SchemasPage() {
       );
       setSchemas(enriched);
     } else {
-      setError(await errorText(sRes, "No se pudieron cargar los esquemas."));
+      setError(await errorText(sRes, "No se pudieron cargar las listas."));
     }
+    setLoaded(true);
     if (tRes.ok) {
       const raw = (await tRes.json()) as Array<{ id?: string; json_schema?: Record<string, unknown> }>;
       const mapped: Record<string, Record<string, unknown>> = {};
@@ -155,9 +211,36 @@ export default function SchemasPage() {
     setModel(next);
     setJsonText(JSON.stringify(schema, null, 2));
     if (next.fields.some((f) => f.kind === "custom")) {
-      setNotice("Algunos campos usan JSON avanzado: se conservan tal cual y se editan en la pestaña JSON.");
+      setNotice("Los datos definidos en JSON se conservan tal cual y se cambian editando el JSON.");
     }
   }
+
+  /** Shows the editor with nothing left from the list that was there before. */
+  function openEditor(schema: Record<string, unknown>, saveTo: string) {
+    loadSchema(schema);
+    setMode("visual");
+    setTarget(saveTo);
+    setStartFrom(saveTo ? null : "");
+    setName("");
+    setDescription("");
+    setPromptInstructions("");
+    setEditing(true);
+    setArrivals((n) => n + 1);
+  }
+
+  /** Swaps what a new list starts from. A name already written stays. */
+  function startFromTemplate(key: string) {
+    const suggested = Object.values(TEMPLATE_NAMES);
+    if (!name || suggested.includes(name)) setName(key ? (TEMPLATE_NAMES[key] ?? key) : "");
+    setStartFrom(key);
+    loadSchema(key ? templates[key] : modelToSchema(starterModel()));
+  }
+
+  useEffect(() => {
+    if (arrivals === 0) return;
+    editorRef.current?.scrollIntoView({ block: "start" });
+    editorRef.current?.focus({ preventScroll: true });
+  }, [arrivals]);
 
   function switchMode(next: "visual" | "json") {
     if (next === mode) return;
@@ -171,7 +254,7 @@ export default function SchemasPage() {
       setModel(schemaToModel(JSON.parse(jsonText)));
       setMode("visual");
     } catch {
-      setError("El JSON no es válido: corrígelo antes de volver al editor visual.");
+      setError("El JSON tiene un error. Corrígelo antes de volver al editor.");
     }
   }
 
@@ -183,7 +266,7 @@ export default function SchemasPage() {
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not object");
         return parsed as Record<string, unknown>;
       } catch {
-        setError("El JSON del esquema no es válido.");
+        setError("El JSON tiene un error.");
         return null;
       }
     }
@@ -191,13 +274,15 @@ export default function SchemasPage() {
     if (errors.length) {
       const byPath: Record<string, string[]> = {};
       const general: string[] = [];
+      // A field without a name has an empty path: the editor marks its row all the same.
+      const nameless = model.fields.some((f) => !f.name);
       for (const e of errors) {
-        if (e.path) (byPath[e.path] ??= []).push(e.message);
-        else general.push(e.message);
+        const list = e.path || (nameless && e.message === NAMELESS) ? (byPath[e.path] ??= []) : general;
+        if (!list.includes(e.message)) list.push(e.message);
       }
       setFieldErrors(byPath);
       setGeneralErrors(general);
-      setError("Revisa los campos marcados.");
+      setError("Hay datos por corregir: están marcados en rojo.");
       return null;
     }
     return generated;
@@ -212,7 +297,7 @@ export default function SchemasPage() {
       body: JSON.stringify(schema),
     });
     if (!res.ok) {
-      setError(await errorText(res, "No se pudo revisar el esquema en el servidor."));
+      setError(await errorText(res, "No se pudo revisar la lista."));
       return null;
     }
     const body = (await res.json()) as PreviewResponse;
@@ -221,7 +306,7 @@ export default function SchemasPage() {
       const { byField, general } = problemsByField(body.problems);
       setFieldErrors(byField);
       setGeneralErrors(general);
-      setError("El servidor rechazaría este esquema: revisa los campos marcados.");
+      setError("Esta lista todavía no se puede guardar: corrige lo que está en rojo.");
     }
     return body;
   }
@@ -244,10 +329,16 @@ export default function SchemasPage() {
     }
   }
 
-  async function createSchema(e: FormEvent) {
+  async function save(e: FormEvent) {
     e.preventDefault();
+    const existing = schemas.find((s) => s.id === target);
+    if (existing) await publishNewVersion(existing.id, existing.name);
+    else await createSchema();
+  }
+
+  async function createSchema() {
     if (!name.trim()) {
-      setError("Ponle un nombre al esquema.");
+      setError("Ponle un nombre a la lista.");
       return;
     }
     await runWithSchema(async (schema) => {
@@ -256,10 +347,11 @@ export default function SchemasPage() {
       if (promptInstructions.trim()) q.set("prompt_instructions", promptInstructions.trim());
       const res = await api(`/api/v1/schemas?${q.toString()}`, { method: "POST", body: JSON.stringify(schema) });
       if (!res.ok) {
-        setError(await errorText(res, "No se pudo guardar el esquema."));
+        setError(await errorText(res, "No se pudo guardar la lista."));
         return;
       }
-      setNotice(`Esquema "${name.trim()}" creado con su versión v1.`);
+      setNotice(`Lista "${name.trim()}" guardada. Si no eliges otra al subir, se usa esta.`);
+      setEditing(false);
       setName("");
       setDescription("");
       setPromptInstructions("");
@@ -276,18 +368,19 @@ export default function SchemasPage() {
         body: JSON.stringify(schema),
       });
       if (!res.ok) {
-        setError(await errorText(res, "No se pudo publicar la nueva versión."));
+        setError(await errorText(res, "No se pudo guardar la versión nueva."));
         return;
       }
       const body = (await res.json()) as { version?: number };
-      setNotice(`Versión v${body.version ?? "?"} publicada en "${schemaName}".`);
+      setNotice(`Versión ${body.version ?? "nueva"} de "${schemaName}" guardada. Las anteriores se conservan.`);
+      setEditing(false);
       await load();
     });
   }
 
   async function validateOnly() {
     await runWithSchema(async () => {
-      setNotice("El servidor aceptaría este esquema tal como está.");
+      setNotice("La lista está bien: se puede guardar así.");
     });
   }
 
@@ -315,281 +408,321 @@ export default function SchemasPage() {
     );
   }
 
+  const labelOf = (key: string) => model.fields.find((f) => f.name === key)?.label || fieldLabel(key);
+  const saveTo = schemas.find((s) => s.id === target);
+
   return (
     <AppShell current="schemas" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Extracción estructurada"
-        title="Esquemas y campos"
-        description="Arma los campos a extraer sin escribir código: tipo, validación, confianza mínima y normalización. Cada cambio se guarda como una versión nueva."
+        title="Datos a extraer"
+        actions={
+          schemas.length > 0 &&
+          !editing && (
+            <button type="button" onClick={() => openEditor(modelToSchema(starterModel()), "")}>
+              Nueva lista
+            </button>
+          )
+        }
       />
 
-      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {generalErrors.length > 0 && (
-        <AlertBanner tone="danger" role="alert">
-          {generalErrors.join(" ")}
-        </AlertBanner>
-      )}
-      {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
-      )}
+      <div className="schemas-messages">
+        {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+        {generalErrors.length > 0 && (
+          <AlertBanner tone="danger" role="alert">
+            {generalErrors.join(" ")}
+          </AlertBanner>
+        )}
+        {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
+      </div>
 
-      <div className="grid-2">
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Editor de campos</h2>
-            {Object.keys(templates).length > 0 && (
-              <div className="toolbar">
-                {Object.entries(templates).map(([key, tpl]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    onClick={() => {
-                      setName(key === "dte_cl" ? "DTE Factura Electrónica Chile" : `Plantilla ${key}`);
-                      loadSchema(tpl);
-                    }}
-                  >
-                    Usar {key}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <form onSubmit={createSchema} className="stack">
-            <label>
-              Nombre del esquema
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ej. Factura SII 2026"
-                maxLength={160}
-              />
-            </label>
-            <label>
-              Descripción
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Campos tributarios requeridos por contabilidad"
-                maxLength={2000}
-              />
-            </label>
-            <label>
-              Reglas adicionales de extracción (opcional)
-              <input
-                type="text"
-                value={promptInstructions}
-                onChange={(e) => setPromptInstructions(e.target.value)}
-                placeholder="Ej. Si el folio no aparece, deja el campo vacío"
-                maxLength={4000}
-              />
-            </label>
-
-            <div className="tabs" role="tablist" style={{ padding: "0 0 8px" }}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "visual"}
-                className={mode === "visual" ? "active" : ""}
-                onClick={() => switchMode("visual")}
-              >
-                Editor visual
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "json"}
-                className={mode === "json" ? "active" : ""}
-                onClick={() => switchMode("json")}
-              >
-                JSON avanzado
-              </button>
-            </div>
-
-            {mode === "visual" ? (
-              <SchemaFieldEditor
-                fields={model.fields}
-                onChange={(fields: EditorField[]) => setModel((m) => ({ ...m, fields }))}
-                errorsFor={errorsFor}
-              />
-            ) : (
-              <label>
-                Definición JSON Schema (type: &quot;object&quot;)
-                <textarea rows={16} value={jsonText} onChange={(e) => setJsonText(e.target.value)} spellCheck={false} />
-              </label>
-            )}
-
-            <div className="toolbar">
-              <button type="submit" disabled={busy}>
-                Crear esquema (v1)
-              </button>
-              <button type="button" className="btn-secondary" disabled={busy} onClick={() => void validateOnly()}>
-                Revisar en el servidor
-              </button>
-              {strictOutput !== null && (
-                <Badge tone={strictOutput ? "ok" : "warn"}>
-                  {strictOutput ? "Salida estricta" : "Salida no estricta"}
-                </Badge>
-              )}
-            </div>
-          </form>
-
-          {mode === "visual" && (
-            <details>
-              <summary>Vista previa del JSON que se guardará</summary>
-              <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12 }}>{JSON.stringify(generated, null, 2)}</pre>
-            </details>
-          )}
-        </section>
-
-        <div className="stack">
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Esquemas registrados</h2>
-              <Badge>{schemas.length}</Badge>
-            </div>
-
-            {schemas.length === 0 ? (
+      <div className="stack">
+        {/* One thing at a time: the lists, or the one that is open. */}
+        {!editing && (
+          <section className="stack" aria-label="Tus listas">
+            {!loaded && <p className="quiet">Buscando tus listas</p>}
+            {loaded && schemas.length === 0 && (
               <EmptyState
-                title="Sin esquemas personalizados"
-                description="Carga una plantilla (por ejemplo DTE Chile) o arma tus campos en el editor."
+                title="Elige qué datos sacar"
+                description="Mientras no tengas una lista, DocuMind saca los que reconoce."
+                action={
+                  <button type="button" onClick={() => openEditor(modelToSchema(starterModel()), "")}>
+                    Nueva lista
+                  </button>
+                }
               />
-            ) : (
-              <ul className="clean-list">
+            )}
+            {schemas.length > 0 && (
+              <ul className="clean-list schemas-list">
                 {schemas.map((s) => (
-                  <li key={s.id} style={{ alignItems: "flex-start" }}>
+                  <li key={s.id}>
                     <div>
                       <strong>{s.name}</strong>
-                      {s.description && (
-                        <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>{s.description}</div>
-                      )}
-                      <div className="chip-list" style={{ marginTop: 6 }}>
-                        {(s.versions ?? []).map((v) => (
+                      <p>{dataNames(s.versions?.[0]?.json_schema)}</p>
+                    </div>
+                    {s.versions?.[0] && (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        aria-label={`Abrir ${s.name}`}
+                        onClick={() => openEditor(s.versions![0].json_schema, s.id)}
+                      >
+                        Abrir
+                      </button>
+                    )}
+                    {(s.versions?.length ?? 0) > 1 && (
+                      <RowMenu label={`Versiones anteriores de ${s.name}`}>
+                        {s.versions!.slice(1).map((v) => (
                           <button
                             key={v.id}
                             type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => loadSchema(v.json_schema)}
+                            className="btn-ghost"
+                            aria-label={`Abrir la versión ${v.version} de ${s.name}`}
+                            onClick={() => openEditor(v.json_schema, s.id)}
                           >
-                            Cargar v{v.version}
+                            Abrir la versión {v.version}
                           </button>
                         ))}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      disabled={busy}
-                      onClick={() => void publishNewVersion(s.id, s.name)}
-                      title="Guarda lo que hay en el editor como una versión nueva de este esquema"
-                    >
-                      Publicar como nueva versión
-                    </button>
+                      </RowMenu>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
           </section>
+        )}
 
-          <section className="panel stack">
+        {editing && (
+          <section className="panel stack" aria-labelledby="schemas-editor-title">
             <div className="section-head">
-              <h2>Probar con un documento</h2>
+              <h2 id="schemas-editor-title" ref={editorRef} tabIndex={-1}>
+                {saveTo ? saveTo.name : "Lista nueva"}
+              </h2>
             </div>
-            <p style={{ fontSize: 13, color: "var(--ink-secondary)", margin: 0 }}>
-              Aplica el esquema del editor a la última extracción de un documento: muestra cómo quedaría cada valor
-              normalizado y qué iría a revisión. No llama al modelo ni guarda nada.
-            </p>
-            {docs.length === 0 ? (
-              <EmptyState title="Sin documentos" description="Sube y procesa un documento para probar el esquema." />
-            ) : (
-              <div className="toolbar" style={{ alignItems: "flex-end" }}>
-                <label style={{ flex: 1, minWidth: 0 }}>
-                  Documento
-                  <select value={previewDocId} onChange={(e) => setPreviewDocId(e.target.value)}>
-                    <option value="">Elige un documento</option>
-                    {docs.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.filename}
-                      </option>
-                    ))}
-                  </select>
+            {saveTo?.description && <p>{saveTo.description}</p>}
+
+            <form onSubmit={save} className="schemas-form">
+              {!saveTo && (
+                <div className="schemas-pair">
+                  <label>
+                    Nombre
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Factura de compra"
+                      maxLength={160}
+                    />
+                  </label>
+                  {startFrom !== null && Object.keys(templates).length > 0 && (
+                    <label>
+                      Partir de
+                      <select value={startFrom} onChange={(e) => startFromTemplate(e.target.value)}>
+                        <option value="">Lo básico de una factura</option>
+                        {Object.keys(templates)
+                          .sort((a, b) => Number(b === "dte_cl") - Number(a === "dte_cl"))
+                          .map((key) => (
+                            <option key={key} value={key}>
+                              {TEMPLATE_NAMES[key] ?? key}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {mode === "visual" ? (
+                <SchemaFieldEditor
+                  fields={model.fields}
+                  onChange={(fields: EditorField[]) => setModel((m) => ({ ...m, fields }))}
+                  errorsFor={errorsFor}
+                />
+              ) : (
+                <label>
+                  JSON Schema (type: &quot;object&quot;)
+                  <textarea
+                    className="schemas-json"
+                    rows={18}
+                    value={jsonText}
+                    onChange={(e) => setJsonText(e.target.value)}
+                    spellCheck={false}
+                  />
                 </label>
-                <button type="button" disabled={busy || !previewDocId} onClick={() => void tryOnDocument()}>
-                  Probar
+              )}
+              {/* The visual editor shows these next to each field. */}
+              {mode === "json" && Object.keys(fieldErrors).length > 0 && (
+                <div className="error schemas-problems" role="alert">
+                  {Object.entries(fieldErrors).map(([field, messages]) => (
+                    <p key={field}>
+                      {field}: {messages.join(" ")}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              <details className="more-filters">
+                <summary>Más opciones</summary>
+                <div className="schemas-pair schemas-options">
+                  {!saveTo && (
+                    <label>
+                      Para qué es
+                      <input
+                        type="text"
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="Lo que pide contabilidad cada mes"
+                        maxLength={2000}
+                      />
+                    </label>
+                  )}
+                  <label>
+                    Algo más que deba saber al leer
+                    <input
+                      type="text"
+                      value={promptInstructions}
+                      onChange={(e) => setPromptInstructions(e.target.value)}
+                      placeholder="Si el folio no aparece, deja el dato vacío"
+                      maxLength={4000}
+                    />
+                  </label>
+                  {schemas.length > 0 && (
+                    <label>
+                      Guardar como
+                      <select value={target} onChange={(e) => setTarget(e.target.value)}>
+                        <option value="">Una lista nueva</option>
+                        {schemas.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            Versión nueva de {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void validateOnly()}>
+                  Revisar sin guardar
+                </button>
+              </details>
+
+              <div className="toolbar">
+                <button type="submit" disabled={busy}>
+                  {saveTo ? "Guardar versión nueva" : "Guardar lista"}
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setEditing(false)}>
+                  Cancelar
                 </button>
               </div>
-            )}
+              {strictOutput !== null && (
+                <p className="quiet" role="status">
+                  {strictOutput
+                    ? "Al leer se exige exactamente esta lista (salida estricta)."
+                    : "Los datos definidos en JSON no se pueden exigir al leer (salida no estricta). Lo que no calce va a revisión."}
+                </p>
+              )}
+            </form>
 
-            {preview && (
-              <div className="stack" aria-live="polite">
-                <div className="toolbar">
-                  <strong>{preview.filename}</strong>
-                  <Badge tone={preview.requires_review ? "warn" : "ok"}>
-                    {preview.requires_review ? "Iría a revisión" : "Sin revisión"}
-                  </Badge>
-                </div>
-                {preview.missing.length > 0 && (
-                  <AlertBanner tone="warn">
-                    Campos del esquema que esa extracción no trae: {preview.missing.join(", ")}. Reprocesa el
-                    documento con el esquema guardado para extraerlos.
-                  </AlertBanner>
-                )}
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Campo</th>
-                        <th>Valor del modelo</th>
-                        <th>Normalizado</th>
-                        <th>Confianza / mínimo</th>
-                        <th>Problemas</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.fields.map((f) => (
-                        <tr key={f.name}>
-                          <td>{f.name}</td>
-                          <td>{show(f.value)}</td>
-                          <td>{f.normalization ? show(f.normalized_value) : "—"}</td>
-                          <td className="tabular">
-                            {f.confidence === null ? "—" : f.confidence.toFixed(2)} / {f.review_threshold.toFixed(2)}
-                          </td>
-                          <td>
-                            {f.issues.length === 0 ? (
-                              <Badge tone="ok">OK</Badge>
-                            ) : (
-                              <ul style={{ margin: 0, paddingLeft: 16 }}>
-                                {f.issues.map((i, n) => (
-                                  <li key={n}>
-                                    {i.rule}: {i.message}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </td>
-                        </tr>
+            <details className="more-filters">
+              <summary>Probar con un documento</summary>
+              <div className="stack schemas-test">
+                <p>No lo lee de nuevo ni guarda nada.</p>
+                {docs.length === 0 ? (
+                  loaded && <p className="quiet">Primero sube un documento y espera a que esté listo.</p>
+                ) : (
+                  <div className="toolbar">
+                    <select
+                      aria-label="Documento para probar"
+                      value={previewDocId}
+                      onChange={(e) => setPreviewDocId(e.target.value)}
+                    >
+                      <option value="">Elige un documento</option>
+                      {docs.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.filename}
+                        </option>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-                {preview.document_issues.length > 0 && (
-                  <ul style={{ margin: 0, paddingLeft: 16, fontSize: 13 }}>
-                    {preview.document_issues.map((i, n) => (
-                      <li key={n}>
-                        {i.rule}: {i.message}
-                      </li>
-                    ))}
-                  </ul>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={busy || !previewDocId}
+                      onClick={() => void tryOnDocument()}
+                    >
+                      Probar
+                    </button>
+                  </div>
+                )}
+
+                {preview && (
+                  <div className="stack" aria-live="polite">
+                    <p className="schemas-verdict">
+                      <strong>{preview.filename}</strong>{" "}
+                      {preview.requires_review ? <mark>quedaría por revisar</mark> : "pasaría sin revisión"}
+                    </p>
+                    {preview.missing.length > 0 && (
+                      <AlertBanner tone="warn">
+                        Nunca se le pidió: {preview.missing.map(labelOf).join(", ")}. Guarda la lista y léelo de nuevo con ella.
+                      </AlertBanner>
+                    )}
+                    <ul className="clean-list schemas-preview">
+                      {preview.fields.map((f) => (
+                        <li key={f.name}>
+                          <span>{labelOf(f.name)}</span>
+                          <div>
+                            <strong className="printed">{show(f.normalization ? f.normalized_value : f.value)}</strong>
+                            {f.normalization && show(f.normalized_value) !== show(f.value) && (
+                              <div className="quiet">
+                                Se leyó <span className="printed">{show(f.value)}</span>
+                              </div>
+                            )}
+                          </div>
+                          <div>
+                            {f.issues.map((i, n) => (
+                              <div key={n}>
+                                <mark>{issueText(i)}</mark>
+                              </div>
+                            ))}
+                            {f.issues.length > 0 && f.confidence !== null && (
+                              <span className="quiet">
+                                Confianza {percent(f.confidence)}, mínimo {percent(f.review_threshold)}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    {preview.document_issues.length > 0 && (
+                      <ul>
+                        {preview.document_issues.map((i, n) => (
+                          <li key={n}>{issueText(i)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
+            </details>
+
+            <details className="more-filters schemas-advanced">
+              <summary>Para quien conecta otros sistemas</summary>
+              {mode === "visual" ? (
+                <>
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => switchMode("json")}>
+                    Editar el JSON
+                  </button>
+                  <pre tabIndex={0} role="region" aria-label="JSON que se va a guardar">
+                    {JSON.stringify(generated, null, 2)}
+                  </pre>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => switchMode("visual")}>
+                    Volver al editor
+                  </button>
+                </>
+              )}
+            </details>
           </section>
-        </div>
+        )}
       </div>
     </AppShell>
   );
