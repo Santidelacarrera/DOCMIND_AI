@@ -56,11 +56,11 @@ export default function SchemaFieldEditor({
             </legend>
 
             {errors.length > 0 && (
-              <ul id={`${id}-errores`} className="error schemas-problems" role="alert">
+              <div id={`${id}-errores`} className="error schemas-problems" role="alert">
                 {errors.map((message, i) => (
-                  <li key={i}>{message}</li>
+                  <p key={i}>{message}</p>
                 ))}
-              </ul>
+              </div>
             )}
 
             <div className="schemas-field-main">
@@ -202,8 +202,8 @@ export default function SchemaFieldEditor({
                   </div>
                 )}
 
-                {/* Opens by itself when something in this row has to be corrected. */}
-                <details className="schemas-field-more" open={errors.length > 0}>
+                {/* Opens by itself when what has to be corrected may be inside. */}
+                <details className="schemas-field-more" open={errors.some((m) => !m.includes("nombre interno"))}>
                   <summary>{topLevel ? "Dónde aparece y cuándo revisarlo" : "Dónde aparece y qué se acepta"}</summary>
                   <div className="schemas-field-options">
                     <label className="full">

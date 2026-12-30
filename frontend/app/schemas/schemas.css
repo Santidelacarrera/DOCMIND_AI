@@ -72,8 +72,11 @@
 }
 
 .schemas-problems {
-  margin: 0;
-  padding: 10px 14px 10px 32px;
+  padding: 8px 14px 10px;
+}
+
+.schemas-problems p {
+  color: inherit;
 }
 
 .schemas-advanced summary {
@@ -132,10 +135,9 @@
   border-top: 1.5px solid var(--ink-primary);
 }
 
-.schemas-field.wrong {
-  margin-inline: -14px;
-  padding-inline: 14px;
-  background: var(--danger-bg);
+.schemas-field.wrong,
+.schemas-fields > .schemas-field.wrong:first-child {
+  border-top: 2px solid var(--danger);
 }
 
 .schemas-field-main {
@@ -208,11 +210,6 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.schemas-field .schemas-problems {
-  padding: 0 0 0 20px;
-  background: none;
 }
 
 @media (max-width: 1000px) {

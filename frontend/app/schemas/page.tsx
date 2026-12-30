@@ -509,13 +509,13 @@ export default function SchemasPage() {
             )}
             {/* The visual editor shows these next to each field. */}
             {mode === "json" && Object.keys(fieldErrors).length > 0 && (
-              <ul className="error schemas-problems" role="alert">
+              <div className="error schemas-problems" role="alert">
                 {Object.entries(fieldErrors).map(([field, messages]) => (
-                  <li key={field}>
+                  <p key={field}>
                     {field}: {messages.join(" ")}
-                  </li>
+                  </p>
                 ))}
-              </ul>
+              </div>
             )}
 
             <label>
@@ -658,7 +658,7 @@ export default function SchemasPage() {
                 ))}
               </ul>
               {preview.document_issues.length > 0 && (
-                <ul className="schemas-problems">
+                <ul>
                   {preview.document_issues.map((i, n) => (
                     <li key={n}>{issueText(i)}</li>
                   ))}
