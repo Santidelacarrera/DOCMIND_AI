@@ -38,7 +38,7 @@ export const PLACE_GROUPS: Array<{ name: string; folded?: boolean; places: Place
     places: [
       { key: "intelligence", href: "/intelligence", label: "Comparar", hint: "Diferencias entre documentos" },
       { key: "risks", href: "/risks", label: "Riesgos", hint: "Cláusulas que conviene mirar" },
-      { key: "legal", href: "/legal", label: "Jurídico", hint: "Partes, plazos y normas citadas" },
+      { key: "legal", href: "/legal", label: "Jurídico", hint: "Plazos, tribunal y partes de una causa" },
       { key: "timeline", href: "/timeline", label: "Línea de tiempo", hint: "Un expediente ordenado por fecha" },
     ],
   },
@@ -51,7 +51,7 @@ export const PLACE_GROUPS: Array<{ name: string; folded?: boolean; places: Place
       { key: "classification", href: "/classification", label: "Clasificación", hint: "Cómo se ordena lo que llega" },
       { key: "schemas", href: "/schemas", label: "Datos a extraer", hint: "Esquemas de campos por tipo de documento" },
       { key: "automations", href: "/automations", label: "Reglas", hint: "Automatizaciones" },
-      { key: "audit", href: "/audit", label: "Registro", hint: "Auditoría: quién hizo qué y cuándo" },
+      { key: "audit", href: "/audit", label: "Registro", hint: "Auditoría: qué se hizo y cuándo" },
     ],
   },
   {

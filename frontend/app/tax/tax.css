@@ -161,6 +161,7 @@
 /* ---- Suppliers ---- */
 .tax-suppliers tbody th {
   min-width: 190px;
+  vertical-align: top;
   padding: 12px 14px 12px 0;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 16px;

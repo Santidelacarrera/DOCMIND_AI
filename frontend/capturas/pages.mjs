@@ -21,3 +21,12 @@ export const pages = [
   { name: "calendario-dia", path: "/calendar", full: true, do: async (p, size) => { await p.getByText("Ver solo un proyecto").click(); if (size === "pc") await p.getByRole("button", { name: /\b12 de/ }).first().click(); else await p.getByText(/días anteriores/).click(); } },
   { name: "calendario-vacio", path: "/calendar", full: false, do: vacio },
 ];
+
+// Palabras de interfaz a la vista en <main>: sin lo que viene de los documentos, sin lo plegado y sin sr-only.
+const contar = (p) => p.evaluate(() => {
+  const w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+  let t = "";
+  while (w.nextNode()) { const e = w.currentNode.parentElement; if (!e.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true }) || e.closest('.sr-only,.printed,.tabular,blockquote,q,option,style,script,a[href^="/documents/"]')) continue; t += " " + w.currentNode.data; }
+  return (t.match(/[\p{L}][\p{L}\p{N}.\-]*/gu) ?? []).length;
+});
+for (const page of pages) { const hacer = page.do; page.do = async (p, size) => { await hacer?.(p, size); await p.waitForTimeout(300); console.log("PALABRAS", page.name, size, await contar(p)); }; }
