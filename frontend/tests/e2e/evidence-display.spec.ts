@@ -30,13 +30,18 @@ test("extracted values show their verification status and an uncalibrated-score 
     const select = document.querySelector("#upload-project-select") as HTMLSelectElement | null;
     return !!select && Array.from(select.options).some((option) => option.textContent?.includes("E2E"));
   });
-  await page.locator("#upload-project-select").selectOption({ label: "E2E" });
+  // Where to keep the file is asked once a file has been chosen.
   await page.getByLabel("Seleccionar archivos").setInputFiles({ name: "evidence.pdf", mimeType: "application/pdf", buffer: pdf });
+  await page.locator("#upload-project-select").selectOption({ label: "E2E" });
   await page.getByRole("button", { name: "Subir", exact: true }).click();
   await page.getByRole("link", { name: "evidence.pdf" }).click();
 
   await expect(page.getByText("customer_name", { exact: true })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("No se pudo comprobar solo: míralo tú.").first()).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Este valor no aparece en el texto del documento." }).first()).toBeVisible();
+  await expect(page.getByText("Sin comprobar.").first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "No aparece en el documento." }).first()).toBeVisible();
+  // A score is never on screen without the warning about what it is worth.
+  await expect(page.getByText(/^\d+%$/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Ver porcentajes de lectura" }).click();
+  await expect(page.getByText(/^\d+%$/).first()).toBeVisible();
   await expect(page.getByText(/no calibrado/)).toBeVisible();
 });

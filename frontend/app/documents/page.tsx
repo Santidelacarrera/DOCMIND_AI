@@ -6,12 +6,14 @@ import AppShell from "../../components/AppShell";
 import ExportButton from "../../components/ExportButton";
 import FilePicker from "../../components/FilePicker";
 import PaperIcon from "../../components/PaperIcon";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
   formatBytesCL,
-  formatDateTimeCL,
+  formatDateCL,
   translateCategory,
+  translateFailure,
   translateStatus,
 } from "../../lib/format";
 import { count } from "../../lib/fieldLabels";
@@ -365,6 +367,8 @@ export default function DocumentsPage() {
     filterDateTo,
     includeDeleted ? "1" : "",
   ].filter(Boolean).length;
+  const noProjects = loaded && projects.length === 0;
+  const filtersOn = extraFilters + [filterProject, filterCategory, filterStatus].filter(Boolean).length;
   const filtering = extraFilters > 0 || Boolean(filterText || filterStatus || filterCategory || filterProject);
 
   return (
@@ -388,7 +392,7 @@ export default function DocumentsPage() {
           >
             <FilePicker label="Seleccionar archivos" button="Elegir archivos" multiple onPick={appendFiles}>
               <strong>Suelta aquí facturas, contratos o fotos</strong>
-              <span>PDF, Word, Excel, PowerPoint, imágenes o el XML del SII</span>
+              <span>PDF, Word, Excel, PowerPoint, imágenes o XML del SII</span>
             </FilePicker>
 
             {queueStatus.length > 0 && (
@@ -405,7 +409,8 @@ export default function DocumentsPage() {
               </ul>
             )}
 
-            <div className="upload-options">
+            {/* Where to keep it is asked once there is something to keep. */}
+            <div className="upload-options" hidden={files.length === 0}>
               <label htmlFor="upload-project-select">
                 Guardar en
                 <select id="upload-project-select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
@@ -427,7 +432,7 @@ export default function DocumentsPage() {
                   value={schemaVersionId}
                   onChange={(e) => setSchemaVersionId(e.target.value)}
                 >
-                  <option value="">Los de siempre, según el documento</option>
+                  <option value="">{schemas.length > 0 ? "La lista más nueva" : "Los habituales"}</option>
                   {schemas.flatMap((s) =>
                     s.versions.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -458,7 +463,12 @@ export default function DocumentsPage() {
           </form>
 
           {/* Open while there is nowhere to put a document. */}
-          <details className="new-project" key={loaded && projects.length === 0 ? "first" : "more"} open={loaded && projects.length === 0}>
+          <details
+            className="new-project"
+            key={noProjects ? "first" : "more"}
+            open={noProjects}
+            hidden={!noProjects && files.length === 0}
+          >
             <summary>Crear un proyecto</summary>
             <form onSubmit={createProject}>
               <label htmlFor="new-project-name">Nombre del cliente, la causa o el mes</label>
@@ -479,57 +489,55 @@ export default function DocumentsPage() {
         </section>
 
         <section className="stack" aria-label="Lista de documentos">
-          <div className="doc-filters">
-            <label className="wide">
-              Buscar
-              <input
-                type="search"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Nombre o algo que diga adentro"
-              />
-            </label>
-            <label>
-              Proyecto
-              <select value={filterProject} onChange={(e) => setFilterProject(e.target.value)}>
-                <option value="">Todos</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Tipo
-              <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
-                <option value="">Todos</option>
-                <option value="invoice">Factura / DTE</option>
-                <option value="contract">Contrato</option>
-                <option value="policy">Póliza</option>
-                <option value="financial_report">Informe financiero</option>
-                <option value="spreadsheet">Planilla</option>
-                <option value="general">General</option>
-              </select>
-            </label>
-            <label>
-              Estado
-              <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
-                <option value="">Todos</option>
-                <option value="COMPLETED">Listo</option>
-                <option value="QUEUED">En cola</option>
-                <option value="PROCESSING">Leyendo</option>
-                <option value="FAILED">Con error</option>
-              </select>
-            </label>
+          <div className="doc-search">
+            <input
+              type="search"
+              aria-label="Buscar"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="Buscar por nombre o contenido"
+            />
           </div>
 
           <details className="more-filters">
             <summary>
-              Por RUT, folio, monto o fecha
-              {extraFilters > 0 && <Badge tone="accent">{count(extraFilters, "filtro puesto", "filtros puestos")}</Badge>}
+              Filtrar
+              {filtersOn > 0 && <Badge tone="accent">{count(filtersOn, "filtro puesto", "filtros puestos")}</Badge>}
             </summary>
-            <fieldset className="grid-3" aria-label="Filtros por datos del documento">
+            <fieldset className="grid-3" aria-label="Filtros de la lista">
+              <label>
+                Proyecto
+                <select value={filterProject} onChange={(e) => setFilterProject(e.target.value)}>
+                  <option value="">Todos</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Tipo
+                <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
+                  <option value="">Todos</option>
+                  <option value="invoice">Factura</option>
+                  <option value="contract">Contrato</option>
+                  <option value="policy">Póliza</option>
+                  <option value="financial_report">Informe financiero</option>
+                  <option value="spreadsheet">Planilla</option>
+                  <option value="general">General</option>
+                </select>
+              </label>
+              <label>
+                Estado
+                <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+                  <option value="">Todos</option>
+                  <option value="COMPLETED">Listo</option>
+                  <option value="QUEUED">En cola</option>
+                  <option value="PROCESSING">Leyendo</option>
+                  <option value="FAILED">Con error</option>
+                </select>
+              </label>
               <label>
                 RUT
                 <input value={filterRut} onChange={(e) => setFilterRut(e.target.value)} maxLength={20} />
@@ -610,7 +618,7 @@ export default function DocumentsPage() {
               description={
                 filtering
                   ? "Quita algún filtro o prueba con otra palabra."
-                  : "Sube el primero arriba. En cuanto se lea, vas a ver su RUT, sus montos y sus fechas."
+                  : "Sube el primero arriba."
               }
             />
           )}
@@ -625,16 +633,15 @@ export default function DocumentsPage() {
                       {[
                         translateCategory(d.category),
                         d.pages > 0 ? count(d.pages, "página", "páginas") : "",
-                        formatBytesCL(d.size_bytes),
                         ...d.tags,
                       ]
                         .filter(Boolean)
                         .join(", ")}
                     </span>
-                    {d.failure_code && <span className="doc-failure">No se pudo leer ({d.failure_code}).</span>}
+                    {d.failure_code && <span className="doc-failure">{translateFailure(d.failure_code)}</span>}
                   </div>
                   <span className="doc-project">{projectMap.get(d.project_id) ?? "Sin proyecto"}</span>
-                  <span className="doc-date">{formatDateTimeCL(d.created_at)}</span>
+                  <span className="doc-date">{formatDateCL(d.created_at)}</span>
                   <span className="doc-status">
                     {d.deleted_at ? (
                       <Badge>Eliminado</Badge>
@@ -650,7 +657,7 @@ export default function DocumentsPage() {
                         Restaurar
                       </button>
                     ) : (
-                      <>
+                      <RowMenu label={`Opciones de ${d.filename}`}>
                         <button
                           type="button"
                           className="btn-ghost btn-sm"
@@ -667,7 +674,7 @@ export default function DocumentsPage() {
                         >
                           Eliminar
                         </button>
-                      </>
+                      </RowMenu>
                     )}
                   </div>
                 </li>

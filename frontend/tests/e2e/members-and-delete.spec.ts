@@ -25,6 +25,7 @@ test("a user can create a project, upload, see status and delete a document", as
   await page.getByRole("button", { name: "Subir", exact: true }).click();
   await expect(page.getByRole("link", { name: "ui-upload.pdf" })).toBeVisible();
 
+  await page.getByLabel("Opciones de ui-upload.pdf").click();
   await page.getByRole("button", { name: "Eliminar ui-upload.pdf" }).click();
   await expect(page.getByRole("link", { name: "ui-upload.pdf" })).toHaveCount(0);
 });
