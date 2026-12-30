@@ -197,7 +197,7 @@ export default function TaxPage() {
       const path = tab === "findings" ? "review" : tab === "suppliers" ? "suppliers" : "purchase-book";
       const res = await api(`/api/v1/tax/cl/${path}?${query()}`);
       if (!res.ok) {
-        setError(await errorText(res, "No se pudieron revisar los documentos tributarios. Prueba de nuevo en un momento."));
+        setError(await errorText(res, "No se pudieron revisar los documentos. Prueba de nuevo en un momento."));
         return;
       }
       if (tab === "findings") setReviewData((await res.json()) as ReviewResult);
@@ -271,20 +271,14 @@ export default function TaxPage() {
 
   const months = orgId ? recentMonths() : [];
   const isApplied = (from: string, to: string) => applied.dateFrom === from && applied.dateTo === to;
+  // Dates that no button shows as pressed, and the project, are only told by the filter.
+  const otherDates =
+    !isApplied("", "") && !months.some((m) => isApplied(monthRange(m).from, monthRange(m).to));
+  const filterCount = Number(otherDates) + Number(Boolean(applied.projectId));
 
   return (
     <AppShell current="tax" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Impuestos"
-        description="Aquí ves si el folio, el IVA, el total y los RUT de cada factura cuadran."
-        actions={
-          tab !== "export" ? (
-            <button type="button" className="btn-secondary" onClick={() => setTab("export")}>
-              Bajar libro de compras
-            </button>
-          ) : undefined
-        }
-      />
+      <PageHeader title="Impuestos" />
 
       <div className="stack">
         <section className="tax-period" aria-label="Qué documentos revisar">
@@ -293,7 +287,7 @@ export default function TaxPage() {
               const { from, to } = monthRange(m);
               return (
                 <button key={from} type="button" aria-pressed={isApplied(from, to)} onClick={() => pickPeriod(from, to)}>
-                  {monthTitle(m)}
+                  {m.year === months[0].year ? monthTitle(m).split(" ")[0] : monthTitle(m)}
                 </button>
               );
             })}
@@ -304,10 +298,13 @@ export default function TaxPage() {
             )}
           </div>
           <details>
-            <summary>Otras fechas o un solo proyecto</summary>
+            <summary>
+              Filtrar
+              {filterCount > 0 && <Badge tone="accent">{count(filterCount, "filtro puesto", "filtros puestos")}</Badge>}
+            </summary>
             <form className="tax-filters" onSubmit={applyFilters} aria-label="Fechas y proyecto">
               <label>
-                Emitidos desde
+                Desde
                 <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
               </label>
               <label>
@@ -359,29 +356,33 @@ export default function TaxPage() {
         )}
         {truncated && (
           <AlertBanner tone="warn">
-            Hay más de 5.000 documentos en este período: se revisaron los más recientes. Elige un mes o un proyecto para
-            revisarlos todos.
+            Hay más de 5.000 documentos: se revisaron los más recientes. Elige un mes o un proyecto.
           </AlertBanner>
         )}
 
         <div aria-busy={busy} className="stack">
-          {busy && tab === "findings" && !reviewData && <p>Revisando folios, IVA, totales y RUT.</p>}
+          {busy && tab === "findings" && !reviewData && <p>Revisando las facturas.</p>}
           {busy && tab === "suppliers" && !suppliersData && <p>Sumando por proveedor.</p>}
 
           {tab === "findings" && reviewData && (
-            <FindingsView data={reviewData} period={periodText(applied.dateFrom, applied.dateTo)} />
+            <FindingsView
+              data={reviewData}
+              all={isApplied("", "")}
+              dates={otherDates ? periodText(applied.dateFrom, applied.dateTo) : ""}
+            />
           )}
           {tab === "suppliers" && suppliersData && (
-            <SuppliersView data={suppliersData} period={periodText(applied.dateFrom, applied.dateTo)} />
+            <SuppliersView data={suppliersData} />
           )}
           {tab === "export" && (
             <section className="tax-book" aria-labelledby="tax-book-title">
-              <h2 id="tax-book-title">Libro de compras, {periodText(applied.dateFrom, applied.dateTo)}</h2>
-              <p>
-                Una fila por documento, con tipo, folio, fecha, RUT y razón social del emisor, exento, neto, IVA, total y
-                el documento de donde salió. Lo que parece una fórmula se guarda como texto, para que la planilla no la
-                ejecute.
-              </p>
+              <h2 id="tax-book-title">
+                {bookScope?.own_rut_configured
+                  ? `${bookScope.documents_included === 1 ? "Entra" : "Entran"} ` +
+                    `${bookScope.documents_included.toLocaleString("es-CL")} de ` +
+                    count(bookScope.documents_reviewed, "documento", "documentos")
+                  : "Libro de compras"}
+              </h2>
               {bookScope && <PurchaseBookNotice scope={bookScope} />}
               <div className="toolbar">
                 <button type="button" disabled={busy || !orgId} onClick={() => void download("xlsx")}>
@@ -396,6 +397,13 @@ export default function TaxPage() {
                   Bajar en CSV
                 </button>
               </div>
+              <details>
+                <summary>Qué trae el archivo</summary>
+                <p>
+                  Una fila por documento: tipo, folio, fecha, RUT y razón social del emisor, exento, neto, IVA, total y el
+                  documento de donde salió. Lo que parece una fórmula va como texto, para que la planilla no la ejecute.
+                </p>
+              </details>
             </section>
           )}
         </div>
@@ -408,9 +416,8 @@ function PurchaseBookNotice({ scope }: { scope: PurchaseBookScope }) {
   if (!scope.own_rut_configured) {
     return (
       <AlertBanner tone="warn">
-        Falta el RUT de tu organización. Por eso el libro lleva todos los documentos tributarios (
-        {scope.documents_included}), también los que no recibiste. Un dueño o administrador puede guardarlo en{" "}
-        <Link href="/settings">Ajustes</Link>, y desde ahí entran solo los documentos emitidos a ese RUT.
+        Falta el RUT de tu organización: el libro lleva todos los documentos tributarios ({scope.documents_included}),
+        también los que no recibiste. Un dueño o administrador lo guarda en <Link href="/settings">Ajustes</Link>.
       </AlertBanner>
     );
   }
@@ -420,41 +427,36 @@ function PurchaseBookNotice({ scope }: { scope: PurchaseBookScope }) {
   return (
     <div className="stack tax-scope">
       <p>
-        {scope.documents_included === 1 ? "Entra" : "Entran"}{" "}
-        <strong>{count(scope.documents_included, "documento", "documentos")}</strong> de{" "}
-        {scope.documents_reviewed.toLocaleString("es-CL")}: los que corresponden a tu RUT,{" "}
-        <span className="printed">{scope.own_rut}</span>.
+        Los de tu RUT, <span className="printed">{scope.own_rut}</span>
       </p>
       {left > 0 && (
         <AlertBanner tone="warn">
-          <strong>{left === 1 ? "Queda fuera 1 documento." : `Quedan fuera ${left.toLocaleString("es-CL")} documentos.`}</strong>
+          <strong>{left === 1 ? "Queda fuera 1" : `Quedan fuera ${left.toLocaleString("es-CL")}`}</strong>
           <ul>
-            {receptor_mismatch > 0 && <li>{count(receptor_mismatch, "tiene", "tienen")} el RUT de otro receptor</li>}
-            {receptor_missing > 0 && <li>{receptor_missing} sin RUT del receptor a la vista</li>}
-            {receptor_invalid > 0 && <li>{receptor_invalid} con un RUT de receptor que no es válido</li>}
+            {receptor_mismatch > 0 && <li>{receptor_mismatch} con el RUT de otro receptor</li>}
+            {receptor_missing > 0 && <li>{receptor_missing} sin RUT del receptor</li>}
+            {receptor_invalid > 0 && <li>{receptor_invalid} con RUT del receptor no válido</li>}
             {notOwnPurchase > 0 && (
               <li>{count(notOwnPurchase, "factura de compra que no emitió", "facturas de compra que no emitió")} tu RUT</li>
             )}
           </ul>
-          Míralos en «Lo que no cuadra» o abre cada documento para corregir el RUT.
+          Corrige el RUT en cada documento.
         </AlertBanner>
       )}
     </div>
   );
 }
 
-function FindingsView({ data, period }: { data: ReviewResult; period: string }) {
+function FindingsView({ data, all, dates }: { data: ReviewResult; all: boolean; dates: string }) {
   if (data.documents_reviewed === 0) {
     return (
       <EmptyState
         title="No hay facturas que revisar"
         description={
-          period === "todas las fechas"
-            ? "Sube facturas, boletas o notas de crédito. En cuanto se lean, aquí se comprueba que el folio, el IVA, el total y los RUT estén bien."
-            : `Ningún documento tributario tiene fecha de emisión ${period}. Prueba con otro mes o con todas las fechas.`
+          all ? "Sube facturas, boletas o notas de crédito." : "Prueba con otro mes o con todas las fechas."
         }
         action={
-          period === "todas las fechas" ? (
+          all ? (
             <Link href="/documents" className="btn btn-secondary">
               Subir documentos
             </Link>
@@ -463,7 +465,6 @@ function FindingsView({ data, period }: { data: ReviewResult; period: string }) 
       />
     );
   }
-  const reviewed = count(data.documents_reviewed, "documento revisado", "documentos revisados");
   return (
     <section className="stack" aria-labelledby="tax-verdict">
       <div>
@@ -473,48 +474,63 @@ function FindingsView({ data, period }: { data: ReviewResult; period: string }) 
             : count(data.findings.length, "cosa no cuadra", "cosas no cuadran")}
         </h2>
         <p className="quiet">
-          {reviewed}, {period}.
-          {data.not_evaluable.length > 0 &&
-            ` ${count(data.not_evaluable.length, "comprobación no se pudo hacer", "comprobaciones no se pudieron hacer")}: ${data.not_evaluable.length === 1 ? "está" : "están"} al final.`}
+          {count(data.documents_reviewed, "documento revisado", "documentos revisados")}
+          {dates && `, ${dates}`}
         </p>
       </div>
       {data.findings.length > 0 && (
         <ul className="tax-findings">
           {data.findings.map((finding, idx) => (
             <li key={`${finding.type}-${idx}`}>
-              <div className="tax-finding-head">
-                <h3>
-                  <Badge tone={severityTone(finding.severity)}>{FINDING_LABELS[finding.type] ?? finding.type}</Badge>
-                </h3>
-                <span className="quiet">Prioridad {finding.severity}</span>
-              </div>
-              <p>{finding.message}</p>
-              <div className="tax-papers">
-                {finding.documents.map((doc) => (
-                  <div key={doc.document_id} className="tax-paper">
-                    <Link href={`/documents/${encodeURIComponent(doc.document_id)}`}>{doc.filename}</Link>
-                    <dl>
-                      {doc.evidence.map((ev) => (
-                        <div key={`${ev.role}-${ev.field}`}>
-                          <dt>{ev.label}</dt>
-                          <dd>
-                            <span className="printed">{shownValue(ev.role, ev.value)}</span>
-                            {(ev.snippet || ev.page !== null) && (
-                              <span className="tax-source">
-                                {ev.snippet && <q className="printed">{ev.snippet}</q>}
-                                {ev.page !== null && (
-                                  <Link href={`/documents/${encodeURIComponent(doc.document_id)}?page=${ev.page}`}>
-                                    página {ev.page}
-                                  </Link>
+              <h3>
+                <Badge tone={severityTone(finding.severity)}>{FINDING_LABELS[finding.type] ?? finding.type}</Badge>
+              </h3>
+              <div>
+                <p>{finding.message}</p>
+                <ul className="tax-papers">
+                  {finding.documents.map((doc) => {
+                    const page = doc.evidence.find((ev) => ev.page !== null)?.page;
+                    return (
+                      <li key={doc.document_id}>
+                        <Link href={`/documents/${encodeURIComponent(doc.document_id)}${page ? `?page=${page}` : ""}`}>
+                          {doc.filename}
+                        </Link>
+                        {page && <span className="quiet">página {page}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <details>
+                  <summary>Ver los datos</summary>
+                  <p className="quiet">Prioridad {finding.severity}</p>
+                  <div className="tax-evidence">
+                    {finding.documents.map((doc) => (
+                      <div key={doc.document_id} className="tax-paper">
+                        {finding.documents.length > 1 && <strong>{doc.filename}</strong>}
+                        <dl>
+                          {doc.evidence.map((ev) => (
+                            <div key={`${ev.role}-${ev.field}`}>
+                              <dt>{ev.label}</dt>
+                              <dd>
+                                <span className="printed">{shownValue(ev.role, ev.value)}</span>
+                                {(ev.snippet || ev.page !== null) && (
+                                  <span className="tax-source">
+                                    {ev.snippet && <q className="printed">{ev.snippet}</q>}
+                                    {ev.page !== null && (
+                                      <Link href={`/documents/${encodeURIComponent(doc.document_id)}?page=${ev.page}`}>
+                                        página {ev.page}
+                                      </Link>
+                                    )}
+                                  </span>
                                 )}
-                              </span>
-                            )}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </details>
               </div>
             </li>
           ))}
@@ -523,9 +539,9 @@ function FindingsView({ data, period }: { data: ReviewResult; period: string }) 
       {data.not_evaluable.length > 0 && (
         <details className="tax-unchecked">
           <summary>
-            {count(data.not_evaluable.length, "comprobación que no se pudo hacer", "comprobaciones que no se pudieron hacer")}
+            {count(data.not_evaluable.length, "comprobación no se pudo hacer", "comprobaciones no se pudieron hacer")}
           </summary>
-          <p className="quiet">Falta un dato, o no aparece en la página de donde debería salir. Complétalo en el documento.</p>
+          <p className="quiet">Completa el dato en el documento.</p>
           <ul className="clean-list">
             {data.not_evaluable.map((item, idx) => (
               <li key={`${item.document_id}-${item.check}-${idx}`}>
@@ -542,30 +558,30 @@ function FindingsView({ data, period }: { data: ReviewResult; period: string }) 
   );
 }
 
-function SuppliersView({ data, period }: { data: SuppliersResult; period: string }) {
+function SuppliersView({ data }: { data: SuppliersResult }) {
   if (data.suppliers.length === 0) {
     return (
       <EmptyState
         title="No hay proveedores que sumar"
-        description="Ningún documento de este período trae un RUT de emisor válido. Prueba con otro mes, o revisa el RUT en cada documento."
+        description="Ningún documento trae un RUT de emisor válido. Prueba con otro mes o revísalo en cada uno."
       />
     );
   }
   const foreignTotal = data.documents_foreign_currency ?? 0;
+  const noRut = data.documents_without_valid_issuer_rut;
+  const left = foreignTotal + noRut;
   return (
     <section className="stack" aria-labelledby="tax-suppliers-title">
-      <div>
-        <h2 id="tax-suppliers-title">
-          {count(data.suppliers.length, "proveedor", "proveedores")}, {period}
-        </h2>
-        <p className="quiet">
-          Las notas de crédito restan.
-          {data.documents_without_valid_issuer_rut > 0 &&
-            ` ${count(data.documents_without_valid_issuer_rut, "documento no tiene", "documentos no tienen")} un RUT de emisor válido y no ${data.documents_without_valid_issuer_rut === 1 ? "aparece" : "aparecen"} aquí.`}
-          {foreignTotal > 0 &&
-            ` ${count(foreignTotal, "documento está", "documentos están")} en otra moneda: no ${foreignTotal === 1 ? "suma" : "suman"} a los pesos y se ${foreignTotal === 1 ? "muestra" : "muestran"} aparte, sin convertir.`}
-        </p>
-      </div>
+      <h2 id="tax-suppliers-title">{count(data.suppliers.length, "proveedor", "proveedores")}</h2>
+      {left > 0 && (
+        <details className="tax-unchecked">
+          <summary>{count(left, "documento fuera de la suma en pesos", "documentos fuera de la suma en pesos")}</summary>
+          <ul className="tax-left">
+            {noRut > 0 && <li>{noRut} sin RUT de emisor válido</li>}
+            {foreignTotal > 0 && <li>{foreignTotal} en otra moneda, sin convertir: va aparte en cada proveedor</li>}
+          </ul>
+        </details>
+      )}
       <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabla de proveedores">
         <table className="tax-suppliers">
           <thead>
@@ -593,17 +609,22 @@ function SuppliersView({ data, period }: { data: SuppliersResult; period: string
                     <span className="printed">{s.emisor_rut}</span>
                   </th>
                   <td>
-                    {count(s.documents, "documento", "documentos")}
-                    {s.credit_notes > 0 && `, con ${count(s.credit_notes, "nota de crédito", "notas de crédito")}`}
+                    <span className="tabular">{s.documents.toLocaleString("es-CL")}</span>
+                    <span className="tax-unit"> {s.documents === 1 ? "documento" : "documentos"}</span>
+                    {s.credit_notes > 0 && (
+                      <span className="tax-extra">
+                        Resta {count(s.credit_notes, "nota de crédito", "notas de crédito")}
+                      </span>
+                    )}
                     {s.date_from && (
-                      <span className="quiet">
+                      <span className="quiet tax-extra">
                         {s.date_from === s.date_to
                           ? formatDateCL(s.date_from)
                           : `${formatDateCL(s.date_from)} al ${formatDateCL(s.date_to)}`}
                       </span>
                     )}
-                    {foreign.length > 0 && <span className="quiet">Aparte, {foreign.join("; ")}</span>}
-                    {missing.length > 0 && <span className="tax-missing">Falta {missing.join(", ")}</span>}
+                    {foreign.length > 0 && <span className="quiet tax-extra">Aparte, {foreign.join("; ")}</span>}
+                    {missing.length > 0 && <span className="tax-extra tax-missing">Falta {missing.join(", ")}</span>}
                   </td>
                   <td className="tabular" data-label="Exento">
                     {formatCLP(s.exento)}

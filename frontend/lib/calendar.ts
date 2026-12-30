@@ -191,6 +191,11 @@ export function longDay(iso: string): string {
   return `${WEEKDAY_NAMES[weekdayIndex(iso)]} ${parsed.day} de ${MONTH_NAMES[parsed.month - 1]} de ${parsed.year}`;
 }
 
+/** "martes 15", para cuando el mes ya está a la vista. */
+export function shortDay(iso: string): string {
+  return longDay(iso).split(" de ")[0];
+}
+
 /** Etiqueta accesible de una celda: día y cantidad de eventos. */
 export function dayAriaLabel(iso: string, count: number): string {
   const events = count === 0 ? "sin eventos" : count === 1 ? "1 evento" : `${count} eventos`;

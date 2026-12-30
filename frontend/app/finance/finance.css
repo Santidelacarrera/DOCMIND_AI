@@ -1,12 +1,9 @@
-.finance-filters {
-  grid-template-columns: 158px 158px minmax(180px, 300px) auto;
-  gap: 10px 14px;
+.finance-filters form {
+  grid-template-columns: 158px 158px repeat(2, minmax(150px, 230px)) auto;
+  gap: 14px;
   align-items: end;
   justify-content: start;
-}
-
-.finance-filters details {
-  grid-column: 1 / -1;
+  margin-top: 12px;
 }
 
 .finance-filters summary,
@@ -17,9 +14,8 @@
   font-weight: 700;
 }
 
-.finance-filters details label {
-  max-width: 330px;
-  margin-top: 10px;
+.finance-filters summary .badge {
+  margin-left: 10px;
 }
 
 .finance-results {
@@ -178,15 +174,16 @@
   color: var(--pen);
 }
 
-.finance-due {
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
+.finance-foot details > :is(p, ul) {
+  margin: 8px 0 0;
 }
 
-.finance-left-out {
-  display: grid;
-  gap: 4px;
-  max-width: 88ch;
+.finance-foot ul {
+  padding-left: 20px;
+}
+
+.finance-foot details dl {
+  margin: 8px 0;
 }
 
 /* ---- Suppliers ---- */
@@ -210,9 +207,17 @@
   vertical-align: middle;
 }
 
-.finance-suppliers td :is(.badge, .quiet) {
-  display: inline-block;
-  margin-left: 10px;
+.finance-suppliers td :is(.badge, .pen-tick) {
+  margin-left: 12px;
+  vertical-align: middle;
+}
+
+.finance-unit {
+  display: none;
+}
+
+.finance-suppliers .finance-unknown th {
+  font-weight: 400;
 }
 
 .finance-suppliers :is(th, td):nth-child(n + 3) {
@@ -272,6 +277,16 @@
   text-align: right;
 }
 
+@media (max-width: 1280px) {
+  .finance-filters form {
+    grid-template-columns: repeat(2, minmax(0, 230px));
+  }
+
+  .finance-filters .toolbar {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 1080px) {
   .finance-top {
     grid-template-columns: minmax(0, 1fr);
@@ -284,12 +299,16 @@
 }
 
 @media (max-width: 700px) {
-  .finance-filters {
+  .finance-filters form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .finance-filters :is(.finance-project, .toolbar) {
+  .finance-filters label:nth-of-type(n + 3) {
     grid-column: 1 / -1;
+  }
+
+  .finance-unit {
+    display: inline;
   }
 
   .finance-plot {
@@ -338,15 +357,15 @@
     grid-row: 1;
   }
 
-  .finance-suppliers td :is(.badge, .quiet) {
-    margin: 0 4px 0 0;
+  .finance-suppliers td:empty {
+    display: none;
   }
 
   .finance-suppliers td:last-child {
     grid-area: 1 / 2;
   }
 
-  .finance-suppliers td:nth-child(3)::after {
+  .finance-suppliers td:nth-child(3):not(:empty)::after {
     content: " del total";
     font-family: var(--font-sans);
   }

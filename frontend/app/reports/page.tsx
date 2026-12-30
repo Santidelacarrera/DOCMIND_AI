@@ -37,28 +37,16 @@ type ReportJson = {
   sections: ReportSection[];
 };
 
-/** The same as the API's descriptions, in plain words. A template or a part that is not here shows the API's. */
-const TEMPLATE_HINTS: Record<string, string> = {
-  ejecutivo: "Qué documentos hay, de qué tipo son, cuáles no se pudieron leer y los datos principales de cada uno.",
-  vencimientos: "Fechas de vencimiento, de pago y de término, ordenadas según la fecha de corte.",
-  financiero: "Los montos de cada documento y el total por moneda.",
-  auditoria: "Qué se leyó de cada documento, con cuánta seguridad, qué corrigió una persona y qué falta revisar.",
-};
-const SECTION_HINTS: Record<string, string> = {
-  alcance: "La lista de los que entran en el informe",
-  categorias: "Cuántos hay de cada tipo",
-  procesamiento: "Cuáles se leyeron y cuáles fallaron",
-  campos_clave: "Los principales, si alguien los revisó y de dónde salieron",
-  proximos: "Contados desde la fecha de corte: a 30, 60 y 90 días",
-  vencidos: "Lo que ya pasó",
-  posteriores: "Lo que viene más adelante",
-  no_interpretadas: "Datos que deberían ser una fecha y no se entienden como tal",
-  montos: "Con su moneda, si alguien lo revisó y de dónde salió",
-  totales: "Lo revisado se suma aparte",
-  resumen: "De dónde salieron los datos y cuáles se revisaron",
-  campos: "Todos, con su seguridad de lectura",
-  correcciones: "Lo que una persona corrigió o confirmó",
-  pendientes: "Lo que todavía nadie ha mirado",
+/**
+ * The API's notice for each kind of report, shorter but with the same reach. The whole text goes in the
+ * report itself. A template that is not here shows the API's.
+ */
+const EVERY_ROW = "Cada fila cita su documento. Lo que falta se dice, no se supone.";
+const LIMITS: Record<string, string> = {
+  ejecutivo: EVERY_ROW,
+  vencimientos: `${EVERY_ROW} Las fechas con números se leen día/mes/año.`,
+  financiero: `${EVERY_ROW} No es contabilidad oficial ni reemplaza la revisión de un contador. Lo que no revisó una persona sale como «No verificado».`,
+  auditoria: EVERY_ROW,
 };
 
 type Format = "pdf" | "docx" | "json";
@@ -197,7 +185,7 @@ export default function ReportsPage() {
           new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
           `informe-${template.id}-${data.cutoff_date}.json`,
         );
-        setNotice("Informe listo: está más abajo, y el archivo JSON quedó en tus descargas.");
+        setNotice("Informe listo: está más abajo y en tus descargas.");
         return;
       }
       const blob = await res.blob();
@@ -231,10 +219,7 @@ export default function ReportsPage() {
 
   return (
     <AppShell current="reports" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Informes"
-        description="Cada fila dice de qué documento salió y, si se sabe, en qué página está."
-      />
+      <PageHeader title="Informes" />
 
       {error && (
         <AlertBanner tone="danger" role="alert">
@@ -246,15 +231,12 @@ export default function ReportsPage() {
       <form className="reports-form" onSubmit={generate}>
         <div className="reports-choices">
           <fieldset>
-            <legend>Qué informe necesitas</legend>
-            {templates.length === 0 && !error && <p className="quiet">Buscando los tipos de informe.</p>}
+            <legend>Qué informe</legend>
+            {templates.length === 0 && !error && <p className="quiet">Buscando los informes.</p>}
             {templates.map((t) => (
-              <label key={t.id} className="reports-option">
+              <label key={t.id} className="inline-check">
                 <input type="radio" name="template" checked={templateId === t.id} onChange={() => pickTemplate(t.id)} />
-                <span>
-                  <strong>{t.name}</strong>
-                  {TEMPLATE_HINTS[t.id] ?? t.description}
-                </span>
+                {t.name}
               </label>
             ))}
           </fieldset>
@@ -269,7 +251,7 @@ export default function ReportsPage() {
                   checked={scopeKind === "project"}
                   onChange={() => setScopeKind("project")}
                 />
-                Un proyecto completo
+                Un proyecto
               </label>
               <label className="inline-check">
                 <input
@@ -278,14 +260,14 @@ export default function ReportsPage() {
                   checked={scopeKind === "documents"}
                   onChange={() => setScopeKind("documents")}
                 />
-                Los que yo elija, hasta {MAX_DOCUMENTS}
+                Elegir documentos
               </label>
             </div>
             {scopeKind === "project" ? (
               projects.length === 0 ? (
                 <EmptyState
                   title="No tienes proyectos a la vista"
-                  description="Crea uno, o pide que te den acceso, y vuelve a hacer el informe."
+                  description="Crea uno o pide que te den acceso."
                   action={
                     <Link href="/projects" className="btn btn-secondary">
                       Ir a Proyectos
@@ -307,7 +289,7 @@ export default function ReportsPage() {
             ) : docs.length === 0 ? (
               <EmptyState
                 title="Todavía no hay documentos"
-                description="Sube los que quieras incluir y vuelve a hacer el informe."
+                description="Sube los que quieras incluir."
                 action={
                   <Link href="/documents" className="btn btn-secondary">
                     Ir a Documentos
@@ -316,7 +298,9 @@ export default function ReportsPage() {
               />
             ) : (
               <>
-                <p aria-live="polite">{count(selectedDocs.length, "documento elegido", "documentos elegidos")}</p>
+                <p aria-live="polite">
+                  {count(selectedDocs.length, "elegido", "elegidos")}, máximo {MAX_DOCUMENTS}
+                </p>
                 <div className="reports-docs" role="group" aria-label="Documentos">
                   {docs.map((d) => (
                     <label key={d.id} className="inline-check">
@@ -336,27 +320,22 @@ export default function ReportsPage() {
             )}
           </fieldset>
 
-          <fieldset>
-            <legend>Qué partes incluir</legend>
-            <div className="reports-parts">
-              {(template?.sections ?? []).map((s) => (
-                <label key={s.id} className="reports-option">
-                  <input type="checkbox" checked={sections.includes(s.id)} onChange={() => toggleSection(s.id)} />
-                  <span>
-                    <strong>{s.title}</strong>
-                    {SECTION_HINTS[s.id] ?? s.description}
-                  </span>
-                </label>
-              ))}
-            </div>
-            {template && sections.length === 0 && <p>Marca al menos una parte.</p>}
-          </fieldset>
-
-          <fieldset>
-            <legend>Título, fecha y notas</legend>
+          <details className="reports-more">
+            <summary>Partes, título y notas</summary>
+            <fieldset>
+              <legend className="sr-only">Partes</legend>
+              <div className="reports-parts">
+                {(template?.sections ?? []).map((s) => (
+                  <label key={s.id} className="inline-check">
+                    <input type="checkbox" checked={sections.includes(s.id)} onChange={() => toggleSection(s.id)} />
+                    {s.title}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <div className="reports-details">
               <label>
-                Título (opcional)
+                Título
                 <input
                   type="text"
                   value={title}
@@ -370,11 +349,11 @@ export default function ReportsPage() {
                 <input type="date" value={cutoff} onChange={(e) => setCutoff(e.target.value)} />
               </label>
               <label className="reports-notes">
-                Notas tuyas (opcional). Van aparte, para que no se confundan con lo que dicen los documentos.
+                Notas tuyas, salen aparte
                 <textarea value={notes} maxLength={4000} rows={3} onChange={(e) => setNotes(e.target.value)} />
               </label>
             </div>
-          </fieldset>
+          </details>
         </div>
 
         <aside className="reports-side" aria-label="Tu informe">
@@ -400,9 +379,9 @@ export default function ReportsPage() {
                 ))}
               </ol>
             ) : (
-              <p>Sin partes elegidas</p>
+              <p>Marca al menos una parte</p>
             )}
-            {template && <p className="reports-disclaimer">{template.disclaimer}</p>}
+            {template && <p className="reports-disclaimer">{LIMITS[template.id] ?? template.disclaimer}</p>}
           </div>
           <div className="reports-get">
             <label>

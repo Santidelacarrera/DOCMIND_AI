@@ -16,40 +16,30 @@
   letter-spacing: -0.01em;
 }
 
-.reports-option {
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 11px;
-  padding: 3px 0;
-  font-size: 15px;
-  font-weight: 400;
-  cursor: pointer;
+.reports-choices .inline-check {
+  font-size: 16px;
 }
 
-.reports-option input {
-  margin-top: 3px;
+.reports-more summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
 }
 
-.reports-option strong {
-  display: block;
-  font-size: 16.5px;
-  color: var(--ink-primary);
+.reports-more fieldset {
+  margin: 14px 0 20px;
 }
 
 .reports-parts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 28px;
+  gap: 10px 28px;
 }
 
 .reports-scope {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 28px;
-}
-
-.reports-scope .inline-check,
-.reports-docs .inline-check {
-  font-size: 15px;
 }
 
 .reports-project {

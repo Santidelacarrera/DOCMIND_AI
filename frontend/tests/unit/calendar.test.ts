@@ -22,6 +22,7 @@ const {
   monthTitle,
   moveFocus,
   shiftMonth,
+  shortDay,
   weekdayIndex,
 } = await import("../../lib/calendar.ts");
 
@@ -119,6 +120,8 @@ describe("navegación con teclado", () => {
 describe("textos y etiquetas", () => {
   it("nombra meses y días en español", () => {
     assert.equal(monthTitle({ year: 2026, month: 4 }), "Abril de 2026");
+    assert.equal(shortDay("2026-04-15"), "miércoles 15");
+    assert.equal(shortDay("sin fecha"), "sin fecha");
     assert.equal(longDay("2026-04-15"), "miércoles 15 de abril de 2026");
     assert.equal(dayAriaLabel("2026-04-15", 0), "miércoles 15 de abril de 2026, sin eventos");
     assert.equal(dayAriaLabel("2026-04-15", 1), "miércoles 15 de abril de 2026, 1 evento");

@@ -1,5 +1,6 @@
 /** Alertas automáticas (M12): tipos, textos y armado de parámetros para /alerts y el contador del menú. */
 import { count, fieldLabel } from "./fieldLabels.ts";
+import { translateCategory, translateFailure } from "./format.ts";
 
 export type AlertKind =
   | "field_threshold"
@@ -184,6 +185,29 @@ export function readableBody(body: string): string {
     return `${count(Number(n), "dato", "datos")} de ${file} ${verb} con seguridad menor a ${whole},${decimals}: ${labels}.`;
   }
   return body.replace(/^El campo «([^»]+)»/, (_, name: string) => `El campo «${fieldLabel(name)}»`);
+}
+
+/** Un aviso en una línea: el documento aparte, y solo lo que pasó con él. `more` es lo que se deja para quien lo abre. */
+export function noticeLine(body: string): { filename: string | null; text: string; more?: string } {
+  const field = /^El campo «([^»]+)» de «(.+)» (?:vale (.+)|vence el (\S+) \((.+)\))\.$/.exec(body);
+  if (field) {
+    const [, name, filename, amount, date, when] = field;
+    return { filename, text: `${fieldLabel(name)}: ${amount ?? `${date}, ${when}`}` };
+  }
+  const doubts = /^(\d+) campo\(s\) de «(.+)» quedaron bajo la confianza (\d+)\.(\d+): (.*)\.$/.exec(body);
+  if (doubts) {
+    const [, n, filename, whole, decimals, names] = doubts;
+    return {
+      filename,
+      text: `${count(Number(n), "dato", "datos")} con dudas: ${names.split(", ").map(fieldLabel).join(", ")}`,
+      more: `Seguridad de lectura menor a ${whole},${decimals}`,
+    };
+  }
+  const failed = /^No se pudo procesar «(.+)» \(código (\S+)\)\.$/.exec(body);
+  if (failed) return { filename: failed[1], text: translateFailure(failed[2]), more: `Código de la falla: ${failed[2]}` };
+  const arrived = /^Llegó «(.+)», clasificado como «([^»]+)» \(regla «.*»\)\.$/.exec(body);
+  if (arrived) return { filename: arrived[1], text: `Documento nuevo de tipo ${translateCategory(arrived[2])}` };
+  return { filename: null, text: readableBody(body) };
 }
 
 /** Texto del contador del menú: vacío sin pendientes, "99+" sobre 99. */

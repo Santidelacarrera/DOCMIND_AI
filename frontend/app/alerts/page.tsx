@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import {
   ALERTS_CHANGED_EVENT,
@@ -18,12 +19,13 @@ import {
   apiErrorMessage,
   buildParams,
   describeRule,
+  noticeLine,
   notificationsPath,
   readableBody,
 } from "../../lib/alerts";
 import { api } from "../../lib/api";
 import { count, fieldLabel, toShown } from "../../lib/fieldLabels";
-import { formatDateTimeCL, formatNumberCL, translateCategory } from "../../lib/format";
+import { formatDateCL, formatDateTimeCL, formatNumberCL, translateCategory } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import "./alerts.css";
 
@@ -56,18 +58,14 @@ async function errorText(res: Response, fallback: string): Promise<string> {
 
 /** Where the notice comes from: the words of the document and their page. */
 function Evidence({ ev, item }: { ev: AlertEvidence; item: AlertNotification }) {
-  // The notice already gives the failure code; repeat it only if it does not.
-  const failure = ev.failure_code && !item.body.includes(ev.failure_code) ? ev.failure_code : null;
   const said = ev.snippet ? `«${ev.snippet}»` : ev.value ? toShown(ev.value) : "";
   // One passage speaks for itself; with several doubtful fields, each one needs its name.
   const alone = (item.payload.evidence ?? []).length === 1 && Boolean(ev.snippet);
-  if (!ev.field && !ev.category && !failure && !said && !ev.page) return null;
+  if (!said && !ev.page) return null;
   return (
-    <p className="alerts-evidence">
-      {alone ? "El documento dice " : ev.field && `${fieldLabel(ev.field)}: `}
+    <p>
+      {!alone && ev.field && `${fieldLabel(ev.field)}: `}
       {said && <span className="printed">{said}</span>}
-      {ev.category && `Tipo: ${translateCategory(ev.category)}`}
-      {failure && `Código de la falla: ${failure}`}
       {ev.page && (
         <>
           {said && ", "}
@@ -82,6 +80,50 @@ function Evidence({ ev, item }: { ev: AlertEvidence; item: AlertNotification }) 
   );
 }
 
+/** One line per notice: the document and what happened. The words behind it open under that line. */
+function Notice({ n, onRead }: { n: AlertNotification; onRead: () => void }) {
+  const line = noticeLine(n.body);
+  const evidence = n.payload.evidence ?? [];
+  const pages = [...new Set(evidence.map((ev) => ev.page).filter(Boolean))];
+  const page = pages.length === 1 ? pages[0] : null;
+  const name = line.filename ?? n.title;
+  return (
+    <li className={n.read_at ? undefined : "alerts-unread"}>
+      <div>
+        <h3>
+          {!n.read_at && <span className="sr-only">Sin leer: </span>}
+          {n.document_id ? (
+            <Link href={`/documents/${n.document_id}${page ? `?page=${page}` : ""}`}>{name}</Link>
+          ) : (
+            name
+          )}
+          {page && <span className="quiet">página {page}</span>}
+        </h3>
+        <details>
+          <summary>{line.text}</summary>
+          {evidence.slice(0, 3).map((ev, i) => (
+            <Evidence key={i} ev={ev} item={n} />
+          ))}
+          {line.more && <p>{line.more}</p>}
+          <p>Regla «{n.payload.rule_name ?? n.title}»</p>
+        </details>
+      </div>
+      {n.created_at && (
+        <time className="quiet" dateTime={n.created_at} title={formatDateTimeCL(n.created_at)}>
+          {formatDateCL(n.created_at)}
+        </time>
+      )}
+      {!n.read_at && (
+        <RowMenu label={`Opciones de ${name}`}>
+          <button type="button" className="btn-ghost btn-sm" aria-label={`Marcar como leído: ${n.title}`} onClick={onRead}>
+            Marcar como leído
+          </button>
+        </RowMenu>
+      )}
+    </li>
+  );
+}
+
 function announce() {
   window.dispatchEvent(new Event(ALERTS_CHANGED_EVENT));
 }
@@ -91,6 +133,7 @@ export default function AlertsPage() {
   const isAdmin = role === "OWNER" || role === "ADMIN";
   const [userEmail, setUserEmail] = useState("");
   const [rules, setRules] = useState<AlertRule[]>([]);
+  const [rulesLoaded, setRulesLoaded] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [inbox, setInbox] = useState<NotificationPage | null>(null);
@@ -101,6 +144,7 @@ export default function AlertsPage() {
   const [projectId, setProjectId] = useState("");
   const [form, setForm] = useState<RuleForm>(EMPTY_FORM);
   const [otherCategory, setOtherCategory] = useState(false);
+  const [testing, setTesting] = useState("");
   const [testDocument, setTestDocument] = useState("");
   const [testResult, setTestResult] = useState<{ ruleId: string; result: TestResult } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -122,8 +166,10 @@ export default function AlertsPage() {
       api(`/api/v1/projects?organization_id=${orgId}`),
       api(`/api/v1/documents?organization_id=${orgId}`),
     ]);
-    if (rRes.ok) setRules((await rRes.json()) as AlertRule[]);
-    else setError(await errorText(rRes, "No se pudieron cargar las reglas. Prueba de nuevo en un momento."));
+    if (rRes.ok) {
+      setRules((await rRes.json()) as AlertRule[]);
+      setRulesLoaded(true);
+    } else setError(await errorText(rRes, "No se pudieron cargar las reglas. Prueba de nuevo en un momento."));
     if (pRes.ok) setProjects((await pRes.json()) as Project[]);
     if (dRes.ok) setDocuments(((await dRes.json()) as DocumentRow[]).slice(0, 200));
   }, [orgId]);
@@ -173,7 +219,7 @@ export default function AlertsPage() {
       setError(await errorText(res, "No se pudo crear la regla."));
       return;
     }
-    setNotice("Regla creada. Vale para los documentos que se lean desde ahora.");
+    setNotice("Regla creada, para los documentos que se lean desde ahora.");
     setName("");
     setForm(EMPTY_FORM);
     setOtherCategory(false);
@@ -208,7 +254,8 @@ export default function AlertsPage() {
     announce();
   }
 
-  async function testRule(rule: AlertRule) {
+  async function testRule(e: FormEvent, rule: AlertRule) {
+    e.preventDefault();
     if (!orgId || !testDocument) {
       setError("Elige con qué documento probar la regla.");
       return;
@@ -281,8 +328,7 @@ export default function AlertsPage() {
     );
   }
 
-  const projectName = (id: string | null) =>
-    id ? (projects.find((p) => p.id === id)?.name ?? "Proyecto") : "Todos los proyectos";
+  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "un proyecto";
 
   const unread = inbox?.unread_count ?? 0;
 
@@ -293,7 +339,7 @@ export default function AlertsPage() {
         actions={
           isAdmin ? (
             <button type="button" className="btn-secondary" onClick={() => void runDue()}>
-              Revisar vencimientos ahora
+              Revisar vencimientos
             </button>
           ) : undefined
         }
@@ -337,44 +383,22 @@ export default function AlertsPage() {
               )}
             </div>
           </div>
-          {inbox && inbox.items.length === 0 && (
+          {inbox && rulesLoaded && inbox.items.length === 0 && (
             <EmptyState
               title={onlyUnread ? "No tienes avisos sin leer" : "Todavía no hay avisos"}
               description={
-                rules.length === 0
-                  ? "Primero hace falta una regla que diga de qué avisarte."
-                  : "Cuando un documento que puedes ver cumpla una de las reglas, el aviso llega aquí."
+                rules.length > 0
+                  ? "Llegan cuando un documento cumple una regla."
+                  : isAdmin
+                    ? "Crea una regla que diga de qué avisarte."
+                    : "Un administrador tiene que crear las reglas."
               }
             />
           )}
           {inbox && inbox.items.length > 0 && (
             <ul className="alerts-list">
               {inbox.items.map((n) => (
-                <li key={n.id} className={n.read_at ? undefined : "alerts-unread"}>
-                  <div className="alerts-head">
-                    <h3>{n.title}</h3>
-                    <span className="quiet">{n.created_at ? formatDateTimeCL(n.created_at) : ""}</span>
-                  </div>
-                  <p>{readableBody(n.body)}</p>
-                  {(n.payload.evidence ?? []).slice(0, 3).map((ev, i) => (
-                    <Evidence key={i} ev={ev} item={n} />
-                  ))}
-                  <div className="alerts-actions">
-                    {n.document_id && <Link href={`/documents/${n.document_id}`}>Abrir el documento</Link>}
-                    {n.read_at ? (
-                      <span className="quiet">Leído</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        aria-label={`Marcar como leído: ${n.title}`}
-                        onClick={() => void markRead(n)}
-                      >
-                        Marcar como leído
-                      </button>
-                    )}
-                  </div>
-                </li>
+                <Notice key={n.id} n={n} onRead={() => void markRead(n)} />
               ))}
             </ul>
           )}
@@ -389,7 +413,7 @@ export default function AlertsPage() {
                 Más nuevos
               </button>
               <span>
-                Del {offset + 1} al {Math.min(offset + PAGE, inbox.total)}, de {formatNumberCL(inbox.total)}
+                {offset + 1} a {Math.min(offset + PAGE, inbox.total)} de {formatNumberCL(inbox.total)}
               </span>
               <button
                 type="button"
@@ -404,18 +428,9 @@ export default function AlertsPage() {
         </section>
 
         <section className="stack alerts-rules" aria-labelledby="rules-title">
-          <div className="section-head">
-            <h2 id="rules-title">De qué se avisa</h2>
-            <span className="quiet">{rules.length} de 50 reglas</span>
-          </div>
+          <h2 id="rules-title">Reglas</h2>
 
-          {rules.length === 0 ? (
-            <p>
-              {isAdmin
-                ? "Todavía no hay reglas. Crea la primera: por ejemplo, que llegue un aviso siete días antes de cada vencimiento."
-                : "Todavía no hay reglas. Las crea un administrador de la organización."}
-            </p>
-          ) : (
+          {rules.length > 0 && (
             <ul className="clean-list">
               {rules.map((r) => (
                 <li key={r.id} className={r.active ? undefined : "alerts-paused"}>
@@ -425,28 +440,23 @@ export default function AlertsPage() {
                       {!r.active && " (en pausa)"}
                     </strong>
                     <span className="quiet">
-                      {describeRule(r, translateCategory)}. {projectName(r.project_id)}.
+                      {describeRule(r, translateCategory)}
+                      {r.project_id && `, en ${projectName(r.project_id)}`}
                     </span>
-                    {testResult && testResult.ruleId === r.id && (
-                      <p role="status">
-                        {testResult.result.would_fire
-                          ? `Avisaría: ${testResult.result.findings.map((f) => readableBody(f.body)).join(" ")}`
-                          : "Con ese documento no avisaría."}
-                      </p>
-                    )}
                   </div>
                   {isAdmin && (
-                    <div className="toolbar">
-                      {testDocument && (
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          aria-label={`Probar ${r.name}`}
-                          onClick={() => void testRule(r)}
-                        >
-                          Probar
-                        </button>
-                      )}
+                    <RowMenu label={`Opciones de ${r.name}`}>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        aria-label={`Probar ${r.name}`}
+                        onClick={() => {
+                          setTestResult(null);
+                          setTesting(r.id);
+                        }}
+                      >
+                        Probar
+                      </button>
                       <button
                         type="button"
                         className="btn-ghost btn-sm"
@@ -463,32 +473,54 @@ export default function AlertsPage() {
                       >
                         Eliminar
                       </button>
-                    </div>
+                    </RowMenu>
+                  )}
+                  {testing === r.id && (
+                    <form className="alerts-test" onSubmit={(e) => void testRule(e, r)}>
+                      <label>
+                        Probar con (no manda avisos)
+                        <select
+                          autoFocus
+                          value={testDocument}
+                          onChange={(e) => {
+                            setTestResult(null);
+                            setTestDocument(e.target.value);
+                          }}
+                        >
+                          <option value="">Elige un documento</option>
+                          {documents.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.filename}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="toolbar">
+                        <button type="submit" className="btn-secondary btn-sm">
+                          Probar
+                        </button>
+                        <button type="button" className="btn-ghost btn-sm" onClick={() => setTesting("")}>
+                          Cerrar
+                        </button>
+                      </div>
+                      {testResult?.ruleId === r.id && (
+                        <p role="status">
+                          {testResult.result.would_fire
+                            ? `Avisaría. ${testResult.result.findings.map((f) => noticeLine(f.body).text).join(". ")}`
+                            : "No avisaría."}
+                        </p>
+                      )}
+                    </form>
                   )}
                 </li>
               ))}
             </ul>
           )}
+          {rulesLoaded && rules.length === 0 && !isAdmin && <p>Todavía no hay.</p>}
 
-          {isAdmin && rules.length > 0 && (
-            <details>
-              <summary>Probar las reglas con un documento</summary>
-              <label>
-                Elige el documento y aprieta «Probar» en la regla. No se manda ningún aviso.
-                <select value={testDocument} onChange={(e) => setTestDocument(e.target.value)}>
-                  <option value="">Ninguno</option>
-                  {documents.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.filename}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </details>
-          )}
-
-          {isAdmin && (
-            <details>
+          {/* Open while there is no rule at all. */}
+          {isAdmin && rulesLoaded && (
+            <details key={rules.length === 0 ? "first" : "more"} open={rules.length === 0}>
               <summary>Crear una regla</summary>
               <form onSubmit={createRule}>
                 <label>
@@ -528,7 +560,7 @@ export default function AlertsPage() {
                 )}
                 {kind === "date_due" && (
                   <label>
-                    Con cuántos días de anticipación
+                    Días de anticipación
                     <input
                       type="number"
                       min={0}
@@ -541,16 +573,14 @@ export default function AlertsPage() {
                 )}
                 {(kind === "field_threshold" || kind === "date_due") && (
                   <label>
-                    {kind === "field_threshold"
-                      ? "Qué monto mirar (vacío: cualquiera)"
-                      : "Qué fecha mirar (vacío: cualquier vencimiento)"}
+                    {kind === "field_threshold" ? "Qué monto" : "Qué fecha"}
                     <input
                       type="text"
                       value={form.field}
                       maxLength={64}
                       list="alerts-fields"
                       onChange={(e) => setField("field", e.target.value)}
-                      placeholder={kind === "field_threshold" ? "monto_total" : "fecha_vencimiento"}
+                      placeholder={kind === "field_threshold" ? "Cualquiera" : "Cualquier vencimiento"}
                     />
                     <datalist id="alerts-fields">
                       {(kind === "field_threshold" ? AMOUNT_FIELDS : DATE_FIELDS).map((f) => (
@@ -564,7 +594,7 @@ export default function AlertsPage() {
                 {kind === "low_confidence" && (
                   <>
                     <label>
-                      Cuántos datos con dudas, como mínimo
+                      Datos con dudas, como mínimo
                       <input
                         type="number"
                         min={1}
@@ -574,13 +604,13 @@ export default function AlertsPage() {
                       />
                     </label>
                     <label>
-                      Seguridad de lectura mínima, de 0 a 1 (vacío: la misma que manda datos a Por revisar)
+                      Seguridad de lectura mínima, de 0 a 1
                       <input
                         type="text"
                         inputMode="decimal"
                         value={form.threshold}
                         onChange={(e) => setField("threshold", e.target.value)}
-                        placeholder="0,7"
+                        placeholder="La misma de Por revisar"
                       />
                     </label>
                   </>
@@ -604,12 +634,12 @@ export default function AlertsPage() {
                             {translateCategory(c)}
                           </option>
                         ))}
-                        <option value="other">Otro, creado por tu organización</option>
+                        <option value="other">Otro de tu organización</option>
                       </select>
                     </label>
                     {otherCategory && (
                       <label>
-                        Nombre del tipo, tal como está en Clasificación
+                        Nombre del tipo, como está en Clasificación
                         <input
                           type="text"
                           value={form.category}
@@ -634,7 +664,7 @@ export default function AlertsPage() {
                   </select>
                 </label>
                 <label>
-                  Nombre de la regla (opcional)
+                  Nombre (opcional)
                   <input
                     type="text"
                     value={name}
@@ -646,7 +676,7 @@ export default function AlertsPage() {
                 <button type="submit" disabled={rules.length >= 50}>
                   Crear regla
                 </button>
-                {rules.length >= 50 && <p>Ya hay 50 reglas, que es el máximo. Elimina una para crear otra.</p>}
+                {rules.length >= 50 && <p>Ya hay 50 reglas, el máximo. Elimina una.</p>}
               </form>
             </details>
           )}

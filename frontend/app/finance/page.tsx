@@ -25,12 +25,10 @@ import "./finance.css";
 
 type Project = { id: string; name: string };
 
-const EMPTY_FILTERS: FinanceFilters = { dateFrom: "", dateTo: "", projectId: "", field: "" };
+/** To pick the amount by name; any other is typed as it is written in Datos a extraer. */
+const AMOUNT_FIELDS = ["monto_total", "monto_neto", "monto_iva", "monto_exento"];
 
-/** Credit notes subtract: the minus goes before the peso sign, as it is written on paper. */
-function money(amount: number | null | undefined): string {
-  return typeof amount === "number" && Math.round(amount) < 0 ? `-${formatCLP(-amount)}` : formatCLP(amount);
-}
+const EMPTY_FILTERS: FinanceFilters = { dateFrom: "", dateTo: "", projectId: "", field: "" };
 
 /** "2026-10" as "octubre de 2026", inside a sentence. */
 function monthName(key: string): string {
@@ -53,14 +51,13 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
   const rows = summary.monthly;
   const chart = buildChart(rows, 1000, 100, 0);
   const step = Math.ceil(rows.length / 12);
-  const top = rows.reduce((best, m) => (m.total > best.total ? m : best), rows[0]);
-  const label = `Total por mes en pesos chilenos, ${count(rows.length, "mes", "meses")}, máximo ${money(chart.max)}`;
+  const label = `Total por mes en pesos chilenos, ${count(rows.length, "mes", "meses")}, máximo ${formatCLP(chart.max)}`;
   return (
     <figure className="finance-chart">
       <div className="finance-plot">
         {chart.ticks.map((t) => (
           <span key={t.value} className="finance-tick tabular" aria-hidden="true" style={{ top: `${t.y}%` }}>
-            {money(t.value)}
+            {formatCLP(t.value)}
           </span>
         ))}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label={label}>
@@ -69,7 +66,7 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
           ))}
           {chart.bars.map((bar) => (
             <rect key={bar.key} className="finance-bar" x={bar.x} y={bar.y} width={bar.width} height={bar.height}>
-              <title>{`${bar.label}: ${money(bar.value)}`}</title>
+              <title>{`${bar.label}: ${formatCLP(bar.value)}`}</title>
             </rect>
           ))}
           <line className="finance-base" x1={0} x2={1000} y1={chart.baseline} y2={chart.baseline} />
@@ -87,14 +84,8 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
         })}
       </div>
       <figcaption>
-        {rows.length > 1 && top.total > 0 && (
-          <p>
-            El mes con más monto fue {monthName(top.month)}: <span className="printed">{money(top.total)}</span> en{" "}
-            {count(top.count, "documento", "documentos")}.
-          </p>
-        )}
         <details>
-          <summary>Ver los montos mes a mes</summary>
+          <summary>Ver mes a mes</summary>
           <div className="table-wrap" tabIndex={0} role="region" aria-label="Montos por mes">
             <table className="finance-by-month">
               <thead>
@@ -115,11 +106,11 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
                   <tr key={m.month}>
                     <th scope="row">{monthLabel(m.month)}</th>
                     <td className="tabular">{formatNumberCL(m.count)}</td>
-                    <td className="tabular">{money(m.total)}</td>
-                    <td className="tabular">{money(m.mean)}</td>
-                    <td className="tabular">{money(m.median)}</td>
-                    <td className="tabular">{money(m.min)}</td>
-                    <td className="tabular">{money(m.max)}</td>
+                    <td className="tabular">{formatCLP(m.total)}</td>
+                    <td className="tabular">{formatCLP(m.mean)}</td>
+                    <td className="tabular">{formatCLP(m.median)}</td>
+                    <td className="tabular">{formatCLP(m.min)}</td>
+                    <td className="tabular">{formatCLP(m.max)}</td>
                     <td className="tabular">{formatNumberCL(m.low_confidence)}</td>
                     <td className="tabular">{formatNumberCL(m.corrected)}</td>
                   </tr>
@@ -143,65 +134,35 @@ function Totals({ summary }: { summary: FinanceSummary }) {
           <>
             <div>
               <dt>{count(kpis.count - kpis.credit_notes, "documento", "documentos")}</dt>
-              <dd className="tabular">{money(kpis.total - kpis.credit_notes_total)}</dd>
+              <dd className="tabular">{formatCLP(kpis.total - kpis.credit_notes_total)}</dd>
             </div>
             <div>
               <dt>{count(kpis.credit_notes, "nota de crédito", "notas de crédito")}</dt>
-              <dd className="tabular">{money(kpis.credit_notes_total)}</dd>
+              <dd className="tabular">{formatCLP(kpis.credit_notes_total)}</dd>
             </div>
           </>
         )}
         <div className="finance-total">
           <dt>Total</dt>
-          <dd className="tabular">{money(kpis.total)}</dd>
+          <dd className="tabular">{formatCLP(kpis.total)}</dd>
         </div>
       </dl>
-      <p className="quiet">
-        En pesos, con un monto por documento{kpis.credit_notes > 0 ? "" : ` (${count(kpis.count, "documento", "documentos")})`}.
-      </p>
       {kpis.low_confidence > 0 && (
         <p>
-          <Badge tone="warn">{count(kpis.low_confidence, "monto por confirmar", "montos por confirmar")}</Badge>{" "}
-          <Link href="/review">Revisarlos</Link>
+          <Link href="/review">
+            <Badge tone="warn">{count(kpis.low_confidence, "monto por confirmar", "montos por confirmar")}</Badge>
+          </Link>
         </p>
       )}
-      {kpis.corrected > 0 && (
-        <p className="finance-by-hand">
-          <PenTick seed="finance" />
-          {count(kpis.corrected, "monto corregido", "montos corregidos")} a mano
-        </p>
-      )}
-      <details>
-        <summary>Promedio, más alto y más bajo</summary>
-        <dl>
-          <div>
-            <dt>Promedio</dt>
-            <dd className="tabular">{money(kpis.mean)}</dd>
-          </div>
-          <div>
-            <dt>Mediana</dt>
-            <dd className="tabular">{money(kpis.median)}</dd>
-          </div>
-          <div>
-            <dt>Más alto</dt>
-            <dd className="tabular">{money(kpis.max)}</dd>
-          </div>
-          <div>
-            <dt>Más bajo</dt>
-            <dd className="tabular">{money(kpis.min)}</dd>
-          </div>
-        </dl>
-      </details>
-      <p className="finance-due">
-        ¿Qué vence y cuándo? Está en el <Link href="/calendar">Calendario</Link>.
-      </p>
+      <LeftOut summary={summary} />
     </section>
   );
 }
 
-/** What the total does not say by itself: amounts without a date, and documents that were not added. */
+/** That something is missing from the total is always in view; which documents and why, under the fold. */
 function LeftOut({ summary }: { summary: FinanceSummary }) {
-  const { excluded, undated } = summary;
+  const { excluded, undated, kpis, monthly, distribution } = summary;
+  const top = monthly.length > 1 ? monthly.reduce((best, m) => (m.total > best.total ? m : best)) : null;
   const reasons = [
     excluded.not_clp > 0 && `${count(excluded.not_clp, "tiene", "tienen")} un monto que no se pudo leer en pesos`,
     excluded.foreign_currency > 0 && `${count(excluded.foreign_currency, "está", "están")} en otra moneda`,
@@ -209,24 +170,77 @@ function LeftOut({ summary }: { summary: FinanceSummary }) {
       `${count(excluded.ambiguous, "trae", "traen")} varios montos y ninguno dice cuál es el total`,
     excluded.outside_date_range > 0 &&
       `${count(excluded.outside_date_range, "tiene", "tienen")} fecha de emisión fuera del rango`,
+    !undated.included && undated.count > 0 && `${count(undated.count, "no tiene", "no tienen")} fecha`,
   ].filter((r): r is string => Boolean(r));
-  if (reasons.length === 0 && undated.count === 0) return null;
-  const total = excluded.not_clp + excluded.foreign_currency + excluded.ambiguous + excluded.outside_date_range;
+  const out =
+    excluded.not_clp +
+    excluded.foreign_currency +
+    excluded.ambiguous +
+    excluded.outside_date_range +
+    (undated.included ? 0 : undated.count);
+  if (out === 0 && kpis.count === 0) return null;
   return (
-    <div className="finance-left-out">
-      {total > 0 && (
-        <p>
-          {count(total, "documento no entró", "documentos no entraron")} en la suma: {reasons.join("; ")}.
-        </p>
-      )}
-      {undated.count > 0 && (
-        <p>
-          {count(undated.count, "documento sin fecha suma", "documentos sin fecha suman")}{" "}
-          <span className="printed">{money(undated.total)}</span>:{" "}
-          {undated.included ? "están en el total, pero no en el gráfico" : "no están en el total ni en el gráfico"}.
-        </p>
-      )}
-    </div>
+    <>
+      {out > 0 && <p>{count(out, "documento quedó", "documentos quedaron")} fuera de la suma</p>}
+      <details>
+        <summary>{kpis.count > 0 ? "Cómo se sumó" : "Ver por qué"}</summary>
+        {reasons.length > 0 && (
+          <>
+            {kpis.count > 0 && <p>Fuera de la suma:</p>}
+            <ul>
+              {reasons.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {kpis.count > 0 && (
+          <>
+            <p>En pesos, con un monto por documento.</p>
+            {undated.included && undated.count > 0 && (
+              <p>
+                {count(undated.count, "documento sin fecha suma", "documentos sin fecha suman")}{" "}
+                <span className="printed">{formatCLP(undated.total)}</span>: no {undated.count === 1 ? "está" : "están"} en el
+                gráfico.
+              </p>
+            )}
+            {kpis.corrected > 0 && (
+              <p className="finance-by-hand">
+                <PenTick seed="finance" />
+                {count(kpis.corrected, "monto corregido", "montos corregidos")} a mano
+              </p>
+            )}
+            <dl>
+              {top && top.total > 0 && (
+                <div>
+                  <dt>Mes más alto, {monthName(top.month)}</dt>
+                  <dd className="tabular">{formatCLP(top.total)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Promedio</dt>
+                <dd className="tabular">{formatCLP(kpis.mean)}</dd>
+              </div>
+              <div>
+                <dt>Mediana</dt>
+                <dd className="tabular">{formatCLP(kpis.median)}</dd>
+              </div>
+              <div>
+                <dt>Monto más alto</dt>
+                <dd className="tabular">{formatCLP(kpis.max)}</dd>
+              </div>
+              <div>
+                <dt>Monto más bajo</dt>
+                <dd className="tabular">{formatCLP(kpis.min)}</dd>
+              </div>
+            </dl>
+            {distribution.upper_fence !== null && (
+              <p>Fuera de lo habitual: a más de 1,5 veces el rango intercuartílico.</p>
+            )}
+          </>
+        )}
+      </details>
+    </>
   );
 }
 
@@ -345,7 +359,8 @@ export default function FinancePage() {
   }
 
   const kpis = summary?.kpis;
-  const filtering = Object.values(filters).some(Boolean);
+  const filterCount = Object.values(filters).filter(Boolean).length;
+  const filtering = filterCount > 0;
   const fences = summary?.distribution;
 
   return (
@@ -365,10 +380,11 @@ export default function FinancePage() {
             <button
               type="button"
               className="btn-ghost"
+              aria-label="Exportar CSV"
               disabled={!orgId || exporting !== ""}
               onClick={() => void download("csv")}
             >
-              {exporting === "csv" ? "Exportando" : "Exportar CSV"}
+              {exporting === "csv" ? "Exportando" : "CSV"}
             </button>
           </>
         }
@@ -381,58 +397,69 @@ export default function FinancePage() {
       )}
 
       <div className="stack">
-        <form onSubmit={apply} className="finance-filters" aria-label="Qué documentos sumar">
-          <label>
-            Desde
-            <input
-              type="date"
-              value={draft.dateFrom}
-              onChange={(e) => setDraft((d) => ({ ...d, dateFrom: e.target.value }))}
-            />
-          </label>
-          <label>
-            Hasta
-            <input
-              type="date"
-              value={draft.dateTo}
-              onChange={(e) => setDraft((d) => ({ ...d, dateTo: e.target.value }))}
-            />
-          </label>
-          <label className="finance-project">
-            Proyecto
-            <select value={draft.projectId} onChange={(e) => setDraft((d) => ({ ...d, projectId: e.target.value }))}>
-              <option value="">Todos los que puedes ver</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="toolbar">
-            <button type="submit" disabled={loading}>
-              Sumar
-            </button>
-            {filtering && (
-              <button type="button" className="btn-ghost" onClick={clear} disabled={loading}>
-                Quitar filtros
-              </button>
-            )}
-          </div>
-          <details>
-            <summary>Sumar otro monto, no el total</summary>
+        <details className="finance-filters">
+          <summary>
+            Filtrar
+            {filtering && <Badge tone="accent">{count(filterCount, "filtro puesto", "filtros puestos")}</Badge>}
+          </summary>
+          <form onSubmit={apply} aria-label="Qué documentos sumar">
             <label>
-              Nombre del campo, como sale en Datos a extraer
+              Desde
+              <input
+                type="date"
+                value={draft.dateFrom}
+                onChange={(e) => setDraft((d) => ({ ...d, dateFrom: e.target.value }))}
+              />
+            </label>
+            <label>
+              Hasta
+              <input
+                type="date"
+                value={draft.dateTo}
+                onChange={(e) => setDraft((d) => ({ ...d, dateTo: e.target.value }))}
+              />
+            </label>
+            <label>
+              Proyecto
+              <select value={draft.projectId} onChange={(e) => setDraft((d) => ({ ...d, projectId: e.target.value }))}>
+                <option value="">Todos</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Monto, como en Datos a extraer
               <input
                 type="text"
-                placeholder="monto_neto"
+                placeholder="El total"
                 maxLength={64}
+                list="finance-fields"
                 value={draft.field}
                 onChange={(e) => setDraft((d) => ({ ...d, field: e.target.value }))}
               />
+              <datalist id="finance-fields">
+                {AMOUNT_FIELDS.map((f) => (
+                  <option key={f} value={f}>
+                    {fieldLabel(f)}
+                  </option>
+                ))}
+              </datalist>
             </label>
-          </details>
-        </form>
+            <div className="toolbar">
+              <button type="submit" disabled={loading}>
+                Sumar
+              </button>
+              {filtering && (
+                <button type="button" className="btn-ghost" onClick={clear} disabled={loading}>
+                  Quitar filtros
+                </button>
+              )}
+            </div>
+          </form>
+        </details>
 
         {error && (
           <AlertBanner tone="danger" role="alert">
@@ -441,12 +468,11 @@ export default function FinancePage() {
         )}
 
         <div aria-busy={loading} aria-live="polite" className="stack finance-results">
-          {loading && !summary && <p>Sumando los montos de tus documentos.</p>}
+          {loading && !summary && <p>Sumando los montos.</p>}
 
           {summary?.truncated && (
             <AlertBanner tone="warn">
-              Hay más documentos de los que se alcanzan a leer: estas cifras cubren solo los más recientes. Acota las
-              fechas o elige un proyecto para ver la suma completa.
+              Solo se sumaron los documentos más recientes. Acota las fechas o elige un proyecto para sumarlos todos.
             </AlertBanner>
           )}
 
@@ -456,8 +482,8 @@ export default function FinancePage() {
                 title={filtering ? "Nada que sumar con esos filtros" : "Todavía no hay montos que sumar"}
                 description={
                   filtering
-                    ? "Ningún documento que puedas ver tiene un monto en pesos en esas fechas o en ese proyecto. Amplía el rango o quita un filtro."
-                    : "Cuando se lea una factura con su total en pesos, aquí vas a ver cuánto suma cada mes y a quién se le compró."
+                    ? "Amplía las fechas o quita un filtro."
+                    : "Aparecen al leer una factura con su total en pesos."
                 }
                 action={
                   filtering ? undefined : (
@@ -467,7 +493,9 @@ export default function FinancePage() {
                   )
                 }
               />
-              <LeftOut summary={summary} />
+              <div className="finance-foot">
+                <LeftOut summary={summary} />
+              </div>
             </>
           )}
 
@@ -481,7 +509,7 @@ export default function FinancePage() {
                   {summary.monthly.length === 0 ? (
                     <EmptyState
                       title="No hay fechas para ordenar por mes"
-                      description="Estos documentos no traen fecha de emisión, o no se pudo leer. Puedes escribirla en cada documento."
+                      description="Escribe la fecha de emisión en cada documento."
                     />
                   ) : (
                     <MonthlyChart summary={summary} />
@@ -490,8 +518,6 @@ export default function FinancePage() {
                 <Totals summary={summary} />
               </div>
 
-              <LeftOut summary={summary} />
-
               <section className="stack" aria-labelledby="finance-suppliers">
                 <h2 id="finance-suppliers">
                   {summary.top_suppliers.length >= 10 ? "Los 10 proveedores con más monto" : "Proveedores"}
@@ -499,7 +525,7 @@ export default function FinancePage() {
                 {summary.top_suppliers.length === 0 ? (
                   <EmptyState
                     title="No se sabe a quién se le compró"
-                    description="Ningún documento trae un RUT de emisor o de proveedor que se pueda leer."
+                    description="Ningún documento trae un RUT de emisor que se pueda leer."
                   />
                 ) : (
                   <div className="table-wrap">
@@ -508,7 +534,7 @@ export default function FinancePage() {
                         <tr>
                           <th scope="col">Proveedor</th>
                           <th scope="col">Documentos</th>
-                          <th scope="col">Parte del total</th>
+                          <th scope="col">Parte</th>
                           <th scope="col">Total</th>
                         </tr>
                       </thead>
@@ -520,28 +546,38 @@ export default function FinancePage() {
                               <span className="printed">{formatRutCL(s.rut)}</span>
                             </th>
                             <td>
-                              {count(s.count, "documento", "documentos")}{" "}
-                              {s.low_confidence > 0 && <Badge tone="warn">{`${formatNumberCL(s.low_confidence)} por confirmar`}</Badge>}{" "}
+                              <span className="tabular">{formatNumberCL(s.count)}</span>
+                              <span className="finance-unit"> {s.count === 1 ? "documento" : "documentos"}</span>
                               {s.corrected > 0 && (
-                                <span className="quiet">
-                                  {formatNumberCL(s.corrected)} {s.corrected === 1 ? "corregido" : "corregidos"} a mano
+                                <span title={`${count(s.corrected, "corregido", "corregidos")} a mano`}>
+                                  <PenTick seed={s.rut} label={`${count(s.corrected, "corregido", "corregidos")} a mano`} />
                                 </span>
+                              )}
+                              {s.low_confidence > 0 && (
+                                <Badge tone="warn">{`${formatNumberCL(s.low_confidence)} por confirmar`}</Badge>
                               )}
                             </td>
                             <td className="tabular">{formatShare(s.share)}</td>
-                            <td className="tabular">{money(s.total)}</td>
+                            <td className="tabular">{formatCLP(s.total)}</td>
                           </tr>
                         ))}
+                        {summary.unidentified_supplier.count > 0 && (
+                          <tr className="finance-unknown">
+                            <th scope="row">Sin proveedor</th>
+                            <td>
+                              <span className="tabular">{formatNumberCL(summary.unidentified_supplier.count)}</span>
+                              <span className="finance-unit">
+                                {" "}
+                                {summary.unidentified_supplier.count === 1 ? "documento" : "documentos"}
+                              </span>
+                            </td>
+                            <td />
+                            <td className="tabular">{formatCLP(summary.unidentified_supplier.total)}</td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
-                )}
-                {summary.unidentified_supplier.count > 0 && (
-                  <p>
-                    Aparte,{" "}
-                    {count(summary.unidentified_supplier.count, "documento sin proveedor suma", "documentos sin proveedor suman")}{" "}
-                    <span className="printed">{money(summary.unidentified_supplier.total)}</span>.
-                  </p>
                 )}
               </section>
 
@@ -550,18 +586,17 @@ export default function FinancePage() {
                   <h2 id="finance-outliers">Montos fuera de lo habitual</h2>
                   {fences && fences.upper_fence !== null && (
                     <p className="quiet">
-                      Lo habitual aquí{" "}
+                      Lo habitual{" "}
                       {(fences.lower_fence ?? 0) > 0
-                        ? `va de ${money(fences.lower_fence)} a ${money(fences.upper_fence)}`
-                        : `llega hasta ${money(fences.upper_fence)}`}{" "}
-                      (1,5 veces el rango intercuartílico).
+                        ? `va de ${formatCLP(fences.lower_fence)} a ${formatCLP(fences.upper_fence)}`
+                        : `llega hasta ${formatCLP(fences.upper_fence)}`}
                     </p>
                   )}
                 </div>
                 {fences?.upper_fence === null ? (
-                  <p>Con al menos cuatro documentos se puede saber qué monto se sale de lo habitual.</p>
+                  <p>Se necesitan al menos cuatro documentos.</p>
                 ) : outliers.length === 0 ? (
-                  <p>Ninguno: todos los montos están dentro de lo habitual.</p>
+                  <p>Ninguno.</p>
                 ) : (
                   <ul className="finance-odd">
                     {outliers.map((o) => (
@@ -570,8 +605,7 @@ export default function FinancePage() {
                           <Link href={`/documents/${encodeURIComponent(o.document_id)}`}>{o.filename}</Link>
                           <span className="quiet">
                             {[
-                              o.supplier_name ?? "",
-                              o.supplier_rut ? `RUT ${formatRutCL(o.supplier_rut)}` : "",
+                              o.supplier_name ?? (o.supplier_rut ? `RUT ${formatRutCL(o.supplier_rut)}` : ""),
                               o.date ? formatDateCL(o.date) : "sin fecha",
                             ]
                               .filter(Boolean)
@@ -579,18 +613,17 @@ export default function FinancePage() {
                           </span>
                         </div>
                         <span className="finance-odd-notes">
-                          <Badge tone="warn">{o.direction === "high" ? "Muy alto" : "Muy bajo"}</Badge>
-                          {o.low_confidence && <span>Sin confirmar</span>}
+                          {o.low_confidence && <Badge tone="warn">Sin confirmar</Badge>}
                           {o.corrected && (
-                            <span className="finance-by-hand">
-                              <PenTick seed={o.document_id} />
-                              Corregido a mano
+                            <span title="Corregido a mano">
+                              <PenTick seed={o.document_id} label="Corregido a mano" />
                             </span>
                           )}
+                          {o.direction === "low" && <span>Muy bajo</span>}
                         </span>
                         <span className="finance-odd-amount">
-                          <span className="quiet">{fieldLabel(o.field)}</span>
-                          <strong className="printed">{money(o.amount)}</strong>
+                          {fieldLabel(o.field) !== "Total" && <span className="quiet">{fieldLabel(o.field)}</span>}
+                          <strong className="printed">{formatCLP(o.amount)}</strong>
                         </span>
                       </li>
                     ))}

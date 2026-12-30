@@ -24,6 +24,7 @@ import {
   monthTitle,
   moveFocus,
   shiftMonth,
+  shortDay,
   type CalendarDay,
   type CalendarEvent,
   type CalendarFilters,
@@ -53,27 +54,24 @@ function Event({ ev }: { ev: CalendarEvent }) {
       <Link href={eventDocumentHref(ev)} aria-label={`Abrir ${ev.document.filename}${ev.page ? ` en la página ${ev.page}` : ""}`}>
         {ev.document.filename}
       </Link>
-      <span className="quiet">
-        {[
-          ev.document.project_name ?? "",
-          translateCategory(ev.document.category),
-          ev.page ? `página ${ev.page}` : "",
-          ev.field_name ? `dato «${fieldLabel(ev.field_name)}»` : "",
-        ]
-          .filter(Boolean)
-          .join(", ")}
-      </span>
-      {ev.fragment && <blockquote className="citation-quote">{ev.fragment}</blockquote>}
-      {ev.verified ? (
-        <span className="calendar-by-hand">
-          <PenTick seed={ev.id} />
-          Revisado por una persona
-        </span>
-      ) : (
-        <span className="quiet">
-          {ev.origin === "campo_extraido" ? "Dato leído del documento, sin revisar" : "Encontrado en el texto, sin revisar"}
-        </span>
-      )}
+      <details>
+        <summary>
+          {ev.verified && <PenTick seed={ev.id} />}
+          Fecha {ev.verified ? "revisada" : "sin revisar"}
+          {ev.page && `, página ${ev.page}`}
+        </summary>
+        {ev.fragment && <blockquote className="citation-quote">{ev.fragment}</blockquote>}
+        <p className="quiet">
+          {[
+            ev.origin === "campo_extraido" ? "Dato leído del documento" : "Encontrada en el texto",
+            ev.field_name ? `«${fieldLabel(ev.field_name)}»` : "",
+            translateCategory(ev.document.category),
+            ev.document.project_name ?? "",
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        </p>
+      </details>
     </li>
   );
 }
@@ -265,7 +263,7 @@ export default function CalendarPage() {
               disabled={downloading}
               aria-label={`Descargar ${title} como archivo de calendario .ics`}
             >
-              {downloading ? "Descargando" : "Descargar el mes (.ics)"}
+              {downloading ? "Descargando" : "Descargar mes (.ics)"}
             </button>
           ) : undefined
         }
@@ -282,20 +280,18 @@ export default function CalendarPage() {
         <div className="stack calendar-body">
           {shown?.documents_truncated && (
             <AlertBanner tone="warn">
-              Se revisaron los {formatNumberCL(shown.max_documents)} documentos más recientes. Elige un proyecto para ver
-              fechas de documentos más antiguos.
+              Solo se revisaron los {formatNumberCL(shown.max_documents)} documentos más recientes. Elige un proyecto para
+              ver los anteriores.
             </AlertBanner>
           )}
           {shown?.text_truncated && (
             <AlertBanner tone="warn">
-              Hay más texto del que se alcanza a leer de una vez, así que algunas páginas quedaron sin revisar. Elige un
-              proyecto para acotar la búsqueda.
+              Hay demasiado texto: algunas páginas quedaron sin revisar. Elige un proyecto.
             </AlertBanner>
           )}
           {shown?.events_truncated && (
             <AlertBanner tone="warn">
-              Se muestran las primeras {formatNumberCL(shown.max_events)} fechas del mes. Elige un proyecto o un tipo de
-              fecha para ver el resto.
+              Solo se ven las primeras {formatNumberCL(shown.max_events)} fechas del mes. Elige un proyecto o un tipo.
             </AlertBanner>
           )}
 
@@ -321,14 +317,14 @@ export default function CalendarPage() {
             </div>
             <details className="calendar-filter">
               <summary>
-                Ver solo un proyecto o un tipo de fecha
+                Filtrar
                 {filterCount > 0 && <Badge tone="accent">{count(filterCount, "filtro puesto", "filtros puestos")}</Badge>}
               </summary>
               <form onSubmit={applyFilters} aria-label="Filtros del calendario">
                 <label>
                   Proyecto
                   <select value={draft.projectId} onChange={(e) => setDraft((p) => ({ ...p, projectId: e.target.value }))}>
-                    <option value="">Todos los que puedes ver</option>
+                    <option value="">Todos</option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -363,7 +359,13 @@ export default function CalendarPage() {
 
           <div className="calendar-desk">
             <section aria-labelledby="calendar-month-title">
-              <table role="grid" className="calendar-grid" aria-labelledby="calendar-month-title" aria-busy={loading}>
+              <table
+                role="grid"
+                className="calendar-grid"
+                aria-labelledby="calendar-month-title"
+                aria-describedby="calendar-keys"
+                aria-busy={loading}
+              >
                 <thead>
                   <tr>
                     {WEEKDAY_NAMES.map((d) => (
@@ -419,22 +421,21 @@ export default function CalendarPage() {
                   ))}
                 </tbody>
               </table>
-              <p className="quiet">
+              <p id="calendar-keys" className="sr-only">
                 {shown && shown.total > 0
                   ? `${count(shown.total, "fecha", "fechas")} este mes, en ${count(shown.documents_scanned, "documento revisado", "documentos revisados")}. `
                   : ""}
-                Con el teclado, las flechas cambian de día, Inicio y Fin van a los extremos de la semana, y RePág y AvPág
-                cambian de mes.
+                Las flechas cambian de día, Inicio y Fin van a los extremos de la semana, y RePág y AvPág cambian de mes.
               </p>
             </section>
 
             <section className="calendar-day" aria-labelledby="calendar-day-title" aria-live="polite">
               <h2 id="calendar-day-title">
                 {selected === today && "Hoy, "}
-                {selected === today ? longDay(selected) : capital(longDay(selected))}
+                {selected === today ? shortDay(selected) : capital(shortDay(selected))}
               </h2>
               {loading && !shown ? (
-                <p>Buscando las fechas del mes.</p>
+                <p>Buscando las fechas.</p>
               ) : selectedDay ? (
                 <ul>
                   {selectedDay.events.map((ev) => (
@@ -442,7 +443,7 @@ export default function CalendarPage() {
                   ))}
                 </ul>
               ) : shown && shown.total > 0 ? (
-                <p>Nada para este día. Los días con fechas tienen su tipo escrito.</p>
+                <p>Nada este día.</p>
               ) : shown ? (
                 <NothingThisMonth filtered={filterCount > 0} />
               ) : null}
@@ -451,15 +452,15 @@ export default function CalendarPage() {
 
           {/* The same month on a phone: a list by day, from today on. */}
           <div className="calendar-agenda" aria-busy={loading}>
-            {!shown && loading && <p>Buscando las fechas del mes.</p>}
+            {!shown && loading && <p>Buscando las fechas.</p>}
             {shown && shown.total === 0 && <NothingThisMonth filtered={filterCount > 0} />}
             {past.length > 0 && (
               <details>
-                <summary>{count(past.length, "día anterior con fechas", "días anteriores con fechas")}</summary>
+                <summary>{count(past.length, "día anterior", "días anteriores")}</summary>
                 <AgendaDays days={past} today={today} />
               </details>
             )}
-            {shown && shown.total > 0 && coming.length === 0 && <p>No queda nada en lo que resta del mes.</p>}
+            {shown && shown.total > 0 && coming.length === 0 && <p>No queda nada este mes.</p>}
             <AgendaDays days={coming} today={today} />
           </div>
         </div>
@@ -473,9 +474,7 @@ function NothingThisMonth({ filtered }: { filtered: boolean }) {
     <EmptyState
       title="Este mes no tiene fechas"
       description={
-        filtered
-          ? "Ningún documento con esos filtros nombra una fecha de este mes. Quita un filtro o mira otro mes."
-          : "Ninguno de los documentos que puedes ver nombra una fecha de este mes. Mira otro mes, o sube los contratos y facturas que falten."
+        filtered ? "Quita un filtro o mira otro mes." : "Mira otro mes o sube los documentos que falten."
       }
       action={
         <Link href="/documents" className="btn btn-secondary">
