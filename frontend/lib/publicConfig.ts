@@ -40,7 +40,7 @@ export function parsePublicConfig(body: unknown): PublicConfig {
 }
 
 export function supportHref(email: string): string {
-  return `mailto:${encodeURIComponent(email).replace("%40", "@")}`;
+  return `mailto:${email.split("@").map(encodeURIComponent).join("@")}`;
 }
 
 /** Por invitación, sin un token en el enlace no hay nada que completar. */
