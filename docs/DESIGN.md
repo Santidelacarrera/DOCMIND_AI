@@ -28,6 +28,16 @@ Verde (`--ok`) solo confirma que algo terminó bien.
 - **Archivo** es lo impreso.
 - Las dos son SIL Open Font License 1.1, con su licencia en `frontend/app/fonts/`, y se sirven desde el mismo sitio (la política de contenido no cambia).
 
+## Pocas letras
+
+Lo que trae el documento se muestra entero. Lo que dice la interfaz, lo menos posible.
+
+- Un título alcanza. Una bajada solo si sin ella la persona no sabe qué hacer, y en una línea.
+- Lo que se puede ver no se explica: el amarillo, el visto y la página al lado ya lo dicen.
+- Un estado normal no se escribe («Listo» en cada fila); se escribe lo que está en curso o falló.
+- Las opciones aparecen cuando hacen falta: el proyecto se pide al elegir el archivo, los filtros van en «Filtrar» y las acciones de una fila en `RowMenu`.
+- Una ayuda larga va plegada (`<details>`). Un aviso de seguridad, privacidad o límite legal no se saca: se acorta sin cambiar su alcance, y queda junto a lo que advierte.
+
 ## Cómo se escribe
 
 Español de Chile, de tú, con las palabras de la oficina: digitar, folio, planilla, timbre, causa.
