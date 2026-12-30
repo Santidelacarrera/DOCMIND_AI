@@ -5,7 +5,6 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { count } from "../../lib/fieldLabels";
 import { formatDateCL } from "../../lib/format";
 import {
   type CaseData,
@@ -36,73 +35,64 @@ async function errorText(res: Response, fallback: string): Promise<string> {
   return typeof body.detail === "string" ? `${fallback} (${body.detail})` : fallback;
 }
 
-function SourceLink({ source }: { source: Source }) {
+function SourceLink({ source, quoted = false }: { source: Source; quoted?: boolean }) {
   return (
     <span className="legal-source">
       <Link href={sourceHref(source)}>
         {source.filename}, página {source.page}
       </Link>
-      <q title={source.context}>{source.snippet}</q>
+      {quoted && <q title={source.context}>{source.snippet}</q>}
     </span>
   );
 }
 
-/** The first place that backs a fact; the others, folded. */
-function Sources({ sources }: { sources: Source[] }) {
-  const [first, ...rest] = sources;
-  if (!first) return null;
-  return (
-    <>
-      <SourceLink source={first} />
-      {rest.length > 0 && (
-        <details className="legal-more">
-          <summary>{count(rest.length, "cita más", "citas más")}</summary>
-          <ul>
-            {rest.map((s, i) => (
-              <li key={`${s.document_id}-${s.page}-${i}`}>
-                <SourceLink source={s} />
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </>
-  );
-}
+type FactProps = { name: string; value: string; sources: Source[]; quoted: boolean; printed?: boolean };
 
-function Fact({ name, value, sources, printed = false }: { name: string; value: string; sources: Source[]; printed?: boolean }) {
+/** What the case file says and the first place that says it; with the quotes open, every place and its words. */
+function Fact({ name, value, sources, quoted, printed = false }: FactProps) {
   return (
     <div className="legal-fact">
       <dt>{name}</dt>
       <dd className={printed ? "legal-value printed" : "legal-value"}>{value}</dd>
-      <dd>
-        <Sources sources={sources} />
+      <dd className="legal-sources">
+        {(quoted ? sources : sources.slice(0, 1)).map((s, i) => (
+          <SourceLink key={`${s.document_id}-${s.page}-${i}`} source={s} quoted={quoted} />
+        ))}
       </dd>
     </div>
   );
 }
 
+/** When, what and where it says so; how the days were counted opens from the phrase itself. */
 function DeadlineRow({ item }: { item: Deadline }) {
   const tone = remainingTone(item);
-  const label = remainingLabel(item);
+  // Without a date, the reason below says more than the label.
+  const label = item.reason ? "" : remainingLabel(item);
   return (
     <li className="legal-deadline">
       <div className="legal-when">
         {item.due_date && <strong className="tabular">{formatDateCL(item.due_date)}</strong>}
-        <span>{tone === "neutral" ? label : <Badge tone={tone}>{label}</Badge>}</span>
+        {label && <span>{tone === "neutral" ? label : <Badge tone={tone}>{label}</Badge>}</span>}
       </div>
       <div className="legal-what">
-        <q className="legal-phrase">{item.phrase}</q>
-        <p>
-          {ruleLabel(item.rule)}
-          {item.base_date && (
-            <>
-              , contados desde el <span className="tabular">{formatDateCL(item.base_date)}</span>
-              {item.base_kind && (item.base_kind === "notificacion" ? ", fecha de la notificación" : ", fecha de la resolución")}
-            </>
-          )}
-          .
-        </p>
+        <details>
+          <summary>
+            <q className="legal-phrase">{item.phrase}</q>
+          </summary>
+          <p>
+            {ruleLabel(item.rule)}
+            {item.base_date && (
+              <>
+                , contados desde el <span className="tabular">{formatDateCL(item.base_date)}</span>
+                {item.base_kind && (item.base_kind === "notificacion" ? ", fecha de la notificación" : ", fecha de la resolución")}
+              </>
+            )}
+            .
+          </p>
+          <p>
+            <q title={item.context}>{item.snippet}</q>
+          </p>
+        </details>
         {item.reason && <p>{item.reason}</p>}
         {item.warnings.map((w) => (
           <p key={w}>
@@ -127,6 +117,7 @@ export default function LegalPage() {
   const [dateTo, setDateTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState<"csv" | "xlsx" | null>(null);
+  const [quoted, setQuoted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -236,15 +227,15 @@ export default function LegalPage() {
   const kinds = ["rol", "rit", "ruc"] as const;
   const missing = caseData ? kinds.filter((k) => !caseData.identifiers[k]).map((k) => k.toUpperCase()) : [];
   const [court, ...otherCourts] = caseData?.courts ?? [];
+  const hasFacts = Boolean(
+    caseData && (missing.length < kinds.length || court || caseData.subjects.length || caseData.parties.length),
+  );
   const groups = deadlines ? groupDeadlines(deadlines.items) : null;
   const partial = Boolean(deadlines && (deadlines.documents_truncated || deadlines.text_truncated || deadlines.items_truncated));
 
   return (
     <AppShell current="legal" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Jurídico"
-        description="Los plazos, el rol, el tribunal y las partes, tal como aparecen escritos en los documentos del expediente. No es asesoría legal: verifica cada dato y cada plazo en el expediente y con un abogado."
-      />
+      <PageHeader title="Jurídico" />
 
       {error && (
         <AlertBanner tone="danger" role="alert">
@@ -255,7 +246,7 @@ export default function LegalPage() {
       {loaded && projects.length === 0 ? (
         <EmptyState
           title="Todavía no hay expedientes"
-          description="Crea un proyecto por cada causa y sube ahí la demanda, las resoluciones y las notificaciones. Aquí vas a ver sus plazos y quiénes son las partes."
+          description="Crea un proyecto por causa y sube ahí sus documentos."
           action={
             <Link href="/projects" className="btn">
               Crear un proyecto
@@ -281,42 +272,45 @@ export default function LegalPage() {
             </button>
           </div>
 
+          {/* The API's own disclaimer, once and in our words: it covers the deadlines and the case below. */}
+          <AlertBanner>
+            Leído automáticamente. No es asesoría legal: verifica cada dato y cada plazo en el expediente y con un abogado.
+          </AlertBanner>
+
           {busy && !caseData && !deadlines && <p role="status">Leyendo los documentos del expediente.</p>}
 
           {deadlines && groups && (
             <section className="stack" aria-labelledby="deadlines-title">
               <div className="section-head">
-                <h2 id="deadlines-title">Plazos</h2>
+                <h2 id="deadlines-title">
+                  Plazos <span className="quiet">al {formatDateCL(deadlines.as_of)}</span>
+                </h2>
                 <div className="toolbar">
                   {(["xlsx", "csv"] as const).map((format) => (
                     <button
                       key={format}
                       type="button"
-                      className="btn-secondary"
+                      className={format === "xlsx" ? "btn-secondary" : "btn-ghost"}
+                      aria-label={format === "xlsx" ? "Descargar Excel" : "Descargar CSV"}
                       disabled={!projectId || downloading !== null}
                       onClick={() => void download(format)}
                     >
-                      {downloading === format ? "Descargando" : format === "xlsx" ? "Descargar Excel" : "Descargar CSV"}
+                      {downloading === format ? "Descargando" : format === "xlsx" ? "Descargar Excel" : "CSV"}
                     </button>
                   ))}
                 </div>
               </div>
 
               <details className="more-filters">
-                <summary>Ver solo los que vencen entre dos fechas</summary>
+                <summary>Filtrar por vencimiento</summary>
                 <form className="legal-dates" onSubmit={applyFilters}>
                   <label>
-                    Vencen desde
+                    Desde
                     <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
                   </label>
                   <label>
-                    hasta
-                    <input
-                      type="date"
-                      aria-label="Vencen hasta"
-                      value={dateTo}
-                      onChange={(e) => setDateTo(e.target.value)}
-                    />
+                    Hasta
+                    <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
                   </label>
                   <button type="submit" className="btn-secondary" disabled={busy || !projectId}>
                     Filtrar
@@ -326,14 +320,16 @@ export default function LegalPage() {
 
               {partial && (
                 <AlertBanner tone="warn">
-                  El expediente es muy grande y no se leyó completo: puede haber plazos que no están en esta lista.
+                  El expediente no se leyó completo: pueden faltar plazos.
                 </AlertBanner>
               )}
 
               {deadlines.items.length === 0 ? (
                 <EmptyState
                   title="No encontramos plazos"
-                  description="Buscamos frases como «dentro de quinto día» o «traslado por 6 días». Si pusiste fechas en el filtro, prueba sin ellas."
+                  description={
+                    dateFrom || dateTo ? "Prueba sin el filtro de fechas." : "Buscamos frases como «dentro de quinto día»."
+                  }
                 />
               ) : (
                 (
@@ -356,9 +352,6 @@ export default function LegalPage() {
                     ),
                 )
               )}
-              <p className="quiet">
-                Días contados al <span className="tabular">{formatDateCL(deadlines.as_of)}</span>. {deadlines.disclaimer}
-              </p>
             </section>
           )}
 
@@ -366,12 +359,15 @@ export default function LegalPage() {
             <section className="panel stack" aria-labelledby="case-title">
               <div className="section-head">
                 <h2 id="case-title">La causa</h2>
-                <p className="quiet">Según {count(caseData.documents_analyzed, "documento", "documentos")}</p>
+                {hasFacts && (
+                  <button type="button" className="btn-ghost" onClick={() => setQuoted(!quoted)}>
+                    {quoted ? "Ocultar las citas" : "Ver las citas"}
+                  </button>
+                )}
               </div>
               {(caseData.documents_truncated || caseData.text_truncated) && (
                 <AlertBanner tone="warn">
-                  {caseData.documents_truncated && "El expediente tiene más documentos de los que se leen de una vez. "}
-                  {caseData.text_truncated && "Parte del texto quedó sin leer por el largo de los documentos."}
+                  El expediente no se leyó completo: pueden faltar datos.
                 </AlertBanner>
               )}
               {caseData.conflicts.map((c) => (
@@ -381,7 +377,7 @@ export default function LegalPage() {
                     {c.values.map((v) => (
                       <li key={v.normalized}>
                         <span className="printed">{v.normalized}</span>
-                        <SourceLink source={v.sources[0]} />
+                        <SourceLink source={v.sources[0]} quoted={quoted} />
                       </li>
                     ))}
                   </ul>
@@ -392,30 +388,44 @@ export default function LegalPage() {
                   const found = caseData.identifiers[kind];
                   return (
                     found && (
-                      <Fact key={kind} name={kind.toUpperCase()} value={found.normalized} sources={found.sources} printed />
+                      <Fact
+                        key={kind}
+                        name={kind.toUpperCase()}
+                        value={found.normalized}
+                        sources={found.sources}
+                        quoted={quoted}
+                        printed
+                      />
                     )
                   );
                 })}
-                {court && <Fact name="Tribunal" value={court.name} sources={court.sources} />}
+                {court && <Fact name="Tribunal" value={court.name} sources={court.sources} quoted={quoted} />}
                 {caseData.subjects.map((s) => (
                   <Fact
                     key={`${s.kind}-${s.value}`}
                     name={s.kind === "materia" ? "Materia" : "Procedimiento"}
                     value={s.value}
                     sources={s.sources}
+                    quoted={quoted}
                   />
                 ))}
                 {caseData.parties.map((p) => (
-                  <Fact key={`${p.role}-${p.name}`} name={roleLabel(p.role)} value={p.name} sources={p.sources} />
+                  <Fact
+                    key={`${p.role}-${p.name}`}
+                    name={roleLabel(p.role)}
+                    value={p.name}
+                    sources={p.sources}
+                    quoted={quoted}
+                  />
                 ))}
               </dl>
               {missing.length + (court ? 0 : 1) > 0 && (
-                <p>
-                  No aparece{missing.length + (court ? 0 : 1) > 1 ? "n" : ""} en los documentos:{" "}
+                <p className="quiet">
+                  No aparece{missing.length + (court ? 0 : 1) > 1 ? "n" : ""}:{" "}
                   {AND.format([...missing, ...(court ? [] : ["tribunal"])])}.
                 </p>
               )}
-              {otherCourts.length > 0 && <p>También se nombra a {AND.format(otherCourts.map((c) => c.name))}.</p>}
+              {otherCourts.length > 0 && <p className="quiet">También se nombra a {AND.format(otherCourts.map((c) => c.name))}.</p>}
             </section>
           )}
         </div>

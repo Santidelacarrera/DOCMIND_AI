@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { PenTick } from "../../components/PenMark";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
@@ -25,7 +26,7 @@ import {
   progressLabel,
   requestsPath,
 } from "../../lib/approvals";
-import { count, fieldLabel } from "../../lib/fieldLabels";
+import { fieldLabel } from "../../lib/fieldLabels";
 import { formatDateCL, formatDateTimeCL, translateCategory } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import "./approvals.css";
@@ -66,15 +67,11 @@ function Signature({ decision: d, fresh }: { decision: ApprovalDecision; fresh: 
   const approved = d.decision === "approve";
   return (
     <li className={approved ? "approvals-signature" : "approvals-signature rejected"}>
-      {approved && <PenTick seed={d.id} draw={fresh} />}
+      {approved && <PenTick seed={d.id} label="Aprobó" draw={fresh} />}
       <span>
-        <strong>{d.user_email ?? "Una persona"}</strong> {approved ? "aprobó" : "rechazó"}
-        {d.created_at && (
-          <>
-            {" "}
-            el <span className="tabular">{formatDateTimeCL(d.created_at)}</span>
-          </>
-        )}
+        {!approved && "Rechazó "}
+        <strong>{d.user_email ?? "Una persona"}</strong>{" "}
+        {d.created_at && <span className="tabular">{formatDateTimeCL(d.created_at)}</span>}
         {d.comment && <span className="approvals-comment">«{d.comment}»</span>}
       </span>
     </li>
@@ -95,6 +92,7 @@ export default function ApprovalsPage() {
   const slipTitle = useRef<HTMLHeadingElement>(null);
   const [busy, setBusy] = useState(false);
   const [workflows, setWorkflows] = useState<ApprovalWorkflow[]>([]);
+  const [noFlows, setNoFlows] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -124,8 +122,11 @@ export default function ApprovalsPage() {
       api(`/api/v1/projects?organization_id=${orgId}`),
       api(`/api/v1/documents?organization_id=${orgId}`),
     ]);
-    if (wRes.ok) setWorkflows((await wRes.json()) as ApprovalWorkflow[]);
-    else setError(await errorText(wRes, "No se pudieron cargar los flujos."));
+    if (wRes.ok) {
+      const flows = (await wRes.json()) as ApprovalWorkflow[];
+      setWorkflows(flows);
+      setNoFlows(flows.length === 0);
+    } else setError(await errorText(wRes, "No se pudieron cargar los flujos."));
     if (pRes.ok) setProjects((await pRes.json()) as Project[]);
     if (dRes.ok) setDocuments(((await dRes.json()) as DocumentRow[]).slice(0, 200));
     if (isAdmin) {
@@ -236,7 +237,7 @@ export default function ApprovalsPage() {
     const created = (await res.json()) as ApprovalRequest;
     setSelected(created);
     setRequestDoc("");
-    setNotice("Solicitud abierta. Quienes deciden la primera etapa ya la ven en sus Aprobaciones.");
+    setNotice("Aprobación pedida.");
     await loadRequests();
   }
 
@@ -268,7 +269,7 @@ export default function ApprovalsPage() {
       setError(await errorText(res, "No se pudo crear el flujo."));
       return;
     }
-    setNotice("Flujo creado. Se usa desde la próxima solicitud de los documentos que le tocan.");
+    setNotice("Flujo creado. Se usa desde la próxima solicitud.");
     setWfName("");
     setWfAppliesTo("any");
     setWfOwnCategory(false);
@@ -321,7 +322,7 @@ export default function ApprovalsPage() {
   const emailOf = (id: string) =>
     members.find((m) => m.user_id === id)?.email ?? (me && me.id === id ? me.email : "una persona elegida");
   const projectName = (id: string | null) =>
-    id ? `en ${projects.find((p) => p.id === id)?.name ?? "un proyecto"}` : "en todos los proyectos";
+    id ? `, ${projects.find((p) => p.id === id)?.name ?? "un proyecto"}` : "";
   const deciders = members.filter((m) => m.role !== "VIEWER");
   const canCancel =
     selected !== null && selected.status === "pending" && (isAdmin || (me !== null && selected.created_by === me.id));
@@ -363,6 +364,7 @@ export default function ApprovalsPage() {
                 onClick={() => show("mine")}
               >
                 Esperan tu visto bueno
+                {view === "mine" && page && page.total > 0 && <Badge tone="warn">{page.total}</Badge>}
               </button>
               <button
                 type="button"
@@ -370,28 +372,27 @@ export default function ApprovalsPage() {
                 aria-pressed={view === "history"}
                 onClick={() => show("history")}
               >
-                Todas las solicitudes
+                Todas
               </button>
             </div>
 
             {view === "history" && (
-              <label className="approvals-status">
-                Estado
-                <select
-                  value={statusFilter}
-                  onChange={(e) => {
-                    setOffset(0);
-                    setStatusFilter(e.target.value as ApprovalStatus | "");
-                  }}
-                >
-                  <option value="">Todos</option>
-                  {(Object.keys(STATUS_LABELS) as ApprovalStatus[]).map((s) => (
-                    <option key={s} value={s}>
-                      {STATUS_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <select
+                className="approvals-status"
+                aria-label="Estado"
+                value={statusFilter}
+                onChange={(e) => {
+                  setOffset(0);
+                  setStatusFilter(e.target.value as ApprovalStatus | "");
+                }}
+              >
+                <option value="">En cualquier estado</option>
+                {(Object.keys(STATUS_LABELS) as ApprovalStatus[]).map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
             )}
 
             {!page ? (
@@ -407,61 +408,46 @@ export default function ApprovalsPage() {
                 }
                 description={
                   view === "mine"
-                    ? "Cuando un documento llegue a una etapa que decides tú, aparece aquí."
-                    : "Cuando alguien pida aprobar un documento, queda aquí con quién decidió y cuándo."
+                    ? "Cuando te toque decidir sobre un documento, aparece aquí."
+                    : "Aquí queda quién decidió y cuándo."
                 }
               />
             ) : (
-              <>
-                <h2 className="approvals-count">
-                  {view === "mine" ? (
-                    <>
-                      <mark>{count(page.total, "documento", "documentos")}</mark>{" "}
-                      {page.total === 1 ? "espera" : "esperan"} tu visto bueno
-                    </>
-                  ) : (
-                    count(page.total, "solicitud", "solicitudes")
-                  )}
-                </h2>
-                <ul className="approvals-list">
-                  {page.items.map((r) => (
-                    <li key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
-                      <div className="approvals-name">
-                        <strong>{r.document_filename}</strong>
-                        <span className="quiet">
-                          {r.status === "pending" ? `${progressLabel(r)}, pedida` : "Pedida"}
-                          {r.created_at && (
-                            <>
-                              {" "}
-                              el <span className="approvals-date">{formatDateCL(r.created_at)}</span>
-                            </>
-                          )}
+              <ul className="approvals-list">
+                {page.items.map((r) => (
+                  <li key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
+                    <div className="approvals-name">
+                      <strong>{r.document_filename}</strong>
+                      {r.status === "pending" ? (
+                        <span className="quiet">{progressLabel(r)}</span>
+                      ) : r.status === "approved" ? (
+                        <span className="approvals-approved">
+                          <PenTick seed={r.id} />
+                          {STATUS_LABELS.approved}
                         </span>
-                      </div>
-                      {view === "history" && r.status !== "pending" && (
-                        <span className="approvals-state">
-                          {r.status === "approved" ? (
-                            <span className="approvals-approved">
-                              <PenTick seed={r.id} />
-                              {STATUS_LABELS.approved}
-                            </span>
-                          ) : (
-                            <Badge tone={STATUS_TONES[r.status]}>{STATUS_LABELS[r.status]}</Badge>
-                          )}
+                      ) : (
+                        <span>
+                          <Badge tone={STATUS_TONES[r.status]}>{STATUS_LABELS[r.status]}</Badge>
                         </span>
                       )}
-                      <button
-                        type="button"
-                        className={r.can_decide ? "btn-sm" : "btn-secondary btn-sm"}
-                        aria-label={`${r.can_decide ? "Revisar" : "Ver"} ${r.document_filename}`}
-                        onClick={() => void openDetail(r.id)}
-                      >
-                        {r.can_decide ? "Revisar" : "Ver"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
+                    </div>
+                    {r.created_at && (
+                      <span className="quiet">
+                        <span className="sr-only">Pedida el </span>
+                        {formatDateCL(r.created_at)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      aria-label={`${r.can_decide ? "Revisar" : "Ver"} ${r.document_filename}`}
+                      onClick={() => void openDetail(r.id)}
+                    >
+                      {r.can_decide ? "Revisar" : "Ver"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
             {page && page.total > PAGE && (
               <div className="toolbar">
@@ -493,19 +479,24 @@ export default function ApprovalsPage() {
               <div className="approvals-sheet">
                 <div className="approvals-sheet-head">
                   <h2 id="slip-title" ref={slipTitle} tabIndex={-1}>
-                    {selected.document_filename}
+                    <Link href={`/documents/${selected.document_id}`}>{selected.document_filename}</Link>
                   </h2>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => setSelected(null)}>
-                    Cerrar
-                  </button>
+                  <div className="toolbar">
+                    <button type="button" className="btn-ghost btn-sm" onClick={() => setSelected(null)}>
+                      Cerrar
+                    </button>
+                    {canCancel && (
+                      <RowMenu label={`Opciones de la solicitud de ${selected.document_filename}`}>
+                        <button type="button" className="btn-ghost btn-sm danger" onClick={() => void cancel()}>
+                          Cancelar solicitud
+                        </button>
+                      </RowMenu>
+                    )}
+                  </div>
                 </div>
-                <p>
-                  <Link href={`/documents/${selected.document_id}`}>Abrir el documento</Link>
-                </p>
-                <p className="quiet">
-                  Pedida{selected.created_at ? ` el ${formatDateCL(selected.created_at)}` : ""}.
-                  {selected.separation_of_duties && " Quien pidió esta aprobación no puede darla."}
-                </p>
+                {selected.status === "pending" && selected.separation_of_duties && selected.created_by === me?.id && (
+                  <p>La pediste tú: la aprueba otra persona.</p>
+                )}
 
                 <ol className="approvals-steps">
                   {selected.steps.map((step, i) => {
@@ -521,12 +512,17 @@ export default function ApprovalsPage() {
                             (selected.can_decide ? (
                               <Badge tone="warn">Te toca a ti</Badge>
                             ) : (
-                              <span className="quiet">
-                                {missingNow === 1 ? "Falta 1 aprobación" : `Faltan ${missingNow} aprobaciones`}
-                              </span>
+                              step.required_approvals > 1 && (
+                                <span className="quiet">
+                                  {missingNow === 1 ? "Falta 1 aprobación" : `Faltan ${missingNow} aprobaciones`}
+                                </span>
+                              )
                             ))}
                         </div>
-                        <p className="quiet">{describeStep(step, emailOf)}</p>
+                        {/* Who decides, while it is still to be decided; afterwards the signatures say it. */}
+                        {selected.status === "pending" && i >= selected.current_step && (
+                          <p className="quiet">{describeStep(step, emailOf)}</p>
+                        )}
                         {decisions.length > 0 && (
                           <ul className="approvals-signatures">
                             {decisions.map((d) => (
@@ -542,7 +538,7 @@ export default function ApprovalsPage() {
                 {selected.status !== "pending" && (
                   <p className={selected.status === "rejected" ? "approvals-end rejected" : "approvals-end"}>
                     {selected.status === "approved"
-                      ? "Aprobada en todas sus etapas"
+                      ? "Aprobada"
                       : selected.status === "rejected"
                         ? "Rechazada"
                         : "Cancelada"}
@@ -561,7 +557,7 @@ export default function ApprovalsPage() {
                         rows={2}
                       />
                     </label>
-                    {lastWord && <p>Es el último que falta: con él quedan aprobados los datos del documento.</p>}
+                    {lastWord && <p>Con tu visto bueno quedan aprobados los datos del documento.</p>}
                     <div className="toolbar">
                       <button type="button" disabled={busy} onClick={() => void decide("approve")}>
                         Dar mi visto bueno
@@ -577,18 +573,13 @@ export default function ApprovalsPage() {
                     </div>
                   </div>
                 )}
-                {canCancel && (
-                  <button type="button" className="btn-ghost btn-sm danger approvals-cancel" onClick={() => void cancel()}>
-                    Cancelar solicitud
-                  </button>
-                )}
               </div>
             </section>
           )}
         </div>
 
-        <section className="panel stack" aria-labelledby="ask-title">
-          <h2 id="ask-title">Pedir una aprobación</h2>
+        <details className="panel more-filters">
+          <summary>Pedir una aprobación</summary>
           <form onSubmit={createRequest} className="approvals-ask">
             <label>
               Documento
@@ -605,29 +596,19 @@ export default function ApprovalsPage() {
               Pedir aprobación
             </button>
           </form>
-        </section>
+        </details>
 
-        <section className="panel stack" aria-labelledby="flows-title">
-          <div className="section-head">
-            <h2 id="flows-title">Quién aprueba qué</h2>
-            {workflows.length > 0 && (
-              <span className="quiet">
-                {workflows.length} de {MAX_WORKFLOWS} flujos
-              </span>
-            )}
-          </div>
-          <p>
-            Un flujo dice por qué etapas pasa un documento y quién decide en cada una. Las etapas van en orden, y un solo
-            rechazo cierra la solicitud.
-          </p>
+        {/* Open while there is no flow: without one, nobody can ask for an approval. */}
+        <details className="panel more-filters" key={noFlows ? "first" : "more"} open={noFlows}>
+          <summary>Quién aprueba qué</summary>
 
           {workflows.length === 0 ? (
             <EmptyState
               title="Todavía no hay flujos de aprobación"
               description={
                 isAdmin
-                  ? "Crea el primero aquí abajo: por ejemplo, que toda factura la vea primero el área y después gerencia."
-                  : "Los crea alguien que administre la organización. Sin uno, no se puede pedir una aprobación."
+                  ? "Sin uno, no se puede pedir una aprobación."
+                  : "Sin uno, no se puede pedir una aprobación. Los crea un administrador."
               }
             />
           ) : (
@@ -639,20 +620,20 @@ export default function ApprovalsPage() {
                       {w.name} {!w.active && <Badge>En pausa</Badge>}
                     </h3>
                     <p className="quiet">
-                      {w.applies_to === "any" ? "Todos los documentos" : translateCategory(w.applies_to)},{" "}
-                      {projectName(w.project_id)}.
-                      {w.separation_of_duties ? " Quien pide la aprobación no puede darla." : ""}
+                      {w.applies_to === "any" ? "Todos los documentos" : translateCategory(w.applies_to)}
+                      {projectName(w.project_id)}
+                      {w.separation_of_duties ? "" : ". Quien la pide también puede darla."}
                     </p>
                     <ol>
                       {w.steps.map((s, i) => (
                         <li key={i}>
-                          <strong>{s.name}</strong>, {describeStep(s, emailOf)}
+                          <strong>{s.name}:</strong> {describeStep(s, emailOf)}
                         </li>
                       ))}
                     </ol>
                   </div>
                   {isAdmin && (
-                    <div className="toolbar">
+                    <RowMenu label={`Opciones de ${w.name}`}>
                       <button
                         type="button"
                         className="btn-ghost btn-sm"
@@ -669,7 +650,7 @@ export default function ApprovalsPage() {
                       >
                         Eliminar
                       </button>
-                    </div>
+                    </RowMenu>
                   )}
                 </li>
               ))}
@@ -680,6 +661,7 @@ export default function ApprovalsPage() {
             <details className="more-filters">
               <summary>Crear un flujo</summary>
               <form onSubmit={createWorkflow} className="approvals-flow-form">
+                <p>Las etapas van en orden. Un rechazo cierra la solicitud.</p>
                 <label>
                   Nombre
                   <input
@@ -736,7 +718,7 @@ export default function ApprovalsPage() {
                 )}
                 <label className="inline-check">
                   <input type="checkbox" checked={wfSeparation} onChange={(e) => setWfSeparation(e.target.checked)} />
-                  <span>Quien pide la aprobación no puede darla (separación de funciones)</span>
+                  <span>Quien pide la aprobación no puede darla</span>
                 </label>
 
                 {wfSteps.map((step, i) => (
@@ -744,7 +726,7 @@ export default function ApprovalsPage() {
                     <legend>Etapa {i + 1}</legend>
                     <div className="approvals-step-fields">
                       <label>
-                        Nombre de la etapa
+                        Nombre
                         <input
                           type="text"
                           value={step.name}
@@ -770,7 +752,7 @@ export default function ApprovalsPage() {
                         </select>
                       </label>
                       <label>
-                        Aprobaciones que pide
+                        Aprobaciones
                         <input
                           type="number"
                           min={1}
@@ -822,13 +804,14 @@ export default function ApprovalsPage() {
                     disabled={wfSteps.length >= MAX_STEPS}
                     onClick={() => setWfSteps((prev) => [...prev, { ...EMPTY_STEP }])}
                   >
-                    Agregar otra etapa
+                    Agregar etapa
                   </button>
                 </div>
+                {workflows.length >= MAX_WORKFLOWS && <p>Ya tienen {MAX_WORKFLOWS} flujos, que es el máximo.</p>}
               </form>
             </details>
           )}
-        </section>
+        </details>
       </div>
     </AppShell>
   );

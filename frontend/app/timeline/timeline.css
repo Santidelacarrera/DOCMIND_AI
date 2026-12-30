@@ -1,9 +1,9 @@
 /* Línea de tiempo: a case file read in order. The month stays in the margin while its dates go by. */
 .timeline-filters {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 24px;
   align-items: end;
+  margin-top: 14px;
 }
 
 .timeline-month {
@@ -30,9 +30,10 @@
 
 .timeline-event {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
-  gap: 6px 24px;
-  padding: 15px 0 17px;
+  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 24px;
+  align-items: baseline;
+  padding: 13px 0;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -47,45 +48,29 @@
 }
 
 .timeline-what {
-  display: grid;
-  gap: 6px;
   min-width: 0;
 }
 
-.timeline-what > * {
-  max-width: 78ch;
+.timeline-what summary {
+  width: fit-content;
 }
 
-.timeline-what a,
-.timeline-head h4 {
+.timeline-what summary::marker {
+  color: var(--pen);
+}
+
+.timeline-what h4 {
+  display: inline;
+  font-size: 17px;
   overflow-wrap: anywhere;
 }
 
-.timeline-what a {
-  color: var(--pen);
+.timeline-what .pen-tick {
+  margin-left: 8px;
 }
 
-.timeline-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 14px;
-}
-
-.timeline-head h4 {
-  font-size: 17px;
-}
-
-.timeline-source {
-  font-size: 14px;
-  color: var(--ink-tertiary);
-}
-
-.timeline-source.by-hand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--pen);
+.timeline-what > :not(summary) {
+  margin-top: 6px;
 }
 
 .timeline-today {
@@ -99,9 +84,9 @@ div.timeline-today {
 }
 
 .timeline-doc {
-  margin-left: 12px;
-  font-size: 14px;
-  color: var(--ink-tertiary);
+  min-width: 0;
+  color: var(--pen);
+  overflow-wrap: anywhere;
 }
 
 .timeline-today + .timeline-event {
@@ -128,11 +113,6 @@ div.timeline-today {
 }
 
 @media (max-width: 560px) {
-  .timeline-doc {
-    display: block;
-    margin-left: 0;
-  }
-
   .timeline-event {
     grid-template-columns: minmax(0, 1fr);
   }

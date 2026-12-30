@@ -12,6 +12,7 @@ import {
   pageLabel,
   severityTone,
   splitDiff,
+  unseenReasons,
   visibleClauses,
   wordsApart,
 } from "../../lib/compare.ts";
@@ -71,6 +72,24 @@ describe("clause comparison helpers", () => {
     );
     assert.deepEqual(clauseReasons({ value_changes: [], reasons: ["Solo cambia puntuación"] }), ["Solo cambia puntuación."]);
     assert.deepEqual(clauseReasons({ value_changes: [amount], reasons: ["otro texto"] }), [changeSentence(amount)]);
+  });
+
+  it("spells out a change only when the highlighter cannot show it", () => {
+    const side = { index: 0, heading: null, page: 1, page_end: 1, text: "x", text_truncated: false };
+    const changed = {
+      ...item("modificada", "alta", "uno"),
+      base: side,
+      compared: side,
+      reasons: ["Solo cambia la numeración"],
+      word_diff: [{ op: "delete" as const, text: "10" }, { op: "insert" as const, text: "5" }],
+    };
+    assert.deepEqual(unseenReasons(changed), []);
+    assert.deepEqual(unseenReasons({ ...changed, word_diff: [] }), ["Solo cambia la numeración."]);
+    assert.deepEqual(unseenReasons({ ...changed, compared: { ...side, text_truncated: true } }), [
+      "Solo cambia la numeración.",
+    ]);
+    // A clause that only one document has says so on the other sheet.
+    assert.deepEqual(unseenReasons({ ...changed, status: "agregada", word_diff: [] }), []);
   });
 
   it("finds the words one sentence has and the other does not", () => {

@@ -55,8 +55,16 @@
   font-weight: 600;
 }
 
-.legal-what .tabular {
-  white-space: nowrap;
+.legal-what details p {
+  margin: 6px 0 0;
+}
+
+.legal-what summary {
+  width: fit-content;
+}
+
+.legal-what summary::marker {
+  color: var(--pen);
 }
 
 .legal-phrase {
@@ -81,7 +89,8 @@
   text-underline-offset: 3px;
 }
 
-.legal-source q {
+.legal-source q,
+.legal-what p q {
   font-family: var(--font-printed);
   font-size: 13.5px;
   color: var(--ink-secondary);
@@ -92,23 +101,9 @@
   quotes: "«" "»";
 }
 
-.legal-more {
-  margin-top: 6px;
-}
-
-.legal-more summary {
-  width: fit-content;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--pen);
-}
-
-.legal-more ul {
+.legal-sources {
   display: grid;
   gap: 10px;
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
 }
 
 .legal-facts {
@@ -189,6 +184,10 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 12px;
+  }
+
+  .legal-when:empty {
+    display: none;
   }
 
   .legal-fact {

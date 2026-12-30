@@ -34,14 +34,11 @@
 }
 
 .risks-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+  font-size: 21px;
 }
 
-.risks-group h3 {
-  font-size: 21px;
+details > .risks-list {
+  margin-top: 18px;
 }
 
 .risks-list {
@@ -95,6 +92,10 @@
 
 .risks-note h4 {
   font-size: 18px;
+}
+
+.risks-note details p {
+  margin-top: 8px;
 }
 
 @media (max-width: 780px) {

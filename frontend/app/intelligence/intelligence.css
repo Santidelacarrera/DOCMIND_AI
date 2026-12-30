@@ -73,8 +73,7 @@
   list-style: none;
 }
 
-.intelligence-clauses > li,
-.intelligence-note {
+.intelligence-clauses > li {
   display: grid;
   gap: 8px;
 }
@@ -244,7 +243,9 @@
   }
 }
 
-.intelligence-again > .intelligence-form {
+.intelligence-again > .intelligence-form,
+.intelligence-go input,
+details > .intelligence-clauses {
   margin-top: 14px;
 }
 

@@ -111,24 +111,26 @@ export function buildSteps(forms: StepForm[]): { steps: ApprovalStep[] } | { err
   return { steps };
 }
 
-/** "1 aprobación de administradores", "2 aprobaciones de ana@… y luis@…": cuántas y de quién. */
+/** Quién aprueba la etapa: "un administrador", "ana@… y luis@…", "2 de ana@…, luis@… o paz@…". */
 export function describeStep(step: ApprovalStep, emailOf: (id: string) => string = (id) => id): string {
   const n = step.required_approvals;
   const people = step.user_ids?.map(emailOf);
-  const who = people
-    ? // Everyone named has to approve, or any of them.
-      [people.slice(0, -1).join(", "), people.at(-1)].filter(Boolean).join(n >= people.length ? " y " : " o ")
-    : step.min_role === "admin"
-      ? "administradores"
-      : "miembros o administradores";
-  return `${n} ${n === 1 ? "aprobación" : "aprobaciones"} de ${who}`;
+  if (people) {
+    // Everyone named has to approve, or any of them.
+    const all = n >= people.length;
+    const names = [people.slice(0, -1).join(", "), people.at(-1)].filter(Boolean).join(all ? " y " : " o ");
+    return all || n === 1 ? names : `${n} de ${names}`;
+  }
+  if (step.min_role === "admin") return n === 1 ? "un administrador" : `${n} administradores`;
+  return n === 1 ? "un miembro o administrador" : `${n} miembros o administradores`;
 }
 
-/** "Etapa 2 de 3: Gerencia" mientras está en curso; el estado final si ya se cerró. */
+/** "Gerencia, etapa 2 de 3" mientras está en curso; el estado final si ya se cerró. */
 export function progressLabel(request: Pick<ApprovalRequest, "status" | "current_step" | "steps">): string {
   if (request.status !== "pending") return STATUS_LABELS[request.status];
   const step = request.steps[request.current_step];
-  return `Etapa ${request.current_step + 1} de ${request.steps.length}${step ? `: ${step.name}` : ""}`;
+  const place = request.steps.length > 1 ? `etapa ${request.current_step + 1} de ${request.steps.length}` : "";
+  return [step?.name, place].filter(Boolean).join(", ");
 }
 
 export function requestsPath(
@@ -145,13 +147,13 @@ export function requestsPath(
 
 /** Aviso junto a los campos cuando el documento tiene una solicitud de aprobación en curso. */
 export const PENDING_REQUEST_CORRECTION_WARNING =
-  "Este documento tiene una solicitud de aprobación en curso. Si cambias el valor de un campo, la solicitud ya no se podrá aprobar: habrá que rechazarla o cancelarla y abrir una nueva. Confirmar un campo con el mismo valor no la afecta.";
+  "Hay una aprobación en curso. Si cambias un valor, ya no se podrá aprobar: habrá que rechazarla o cancelarla y pedir otra. Confirmar el mismo valor no la afecta.";
 
 /** Mensaje tras guardar un campo; `blockedRequestId` es `approval_request_blocked` de la respuesta. */
 export function fieldSavedNotice(fieldName: string, blockedRequestId: string | null | undefined): string {
-  const base = `Campo "${fieldName}" actualizado conservando el valor original.`;
+  const base = `«${fieldName}» guardado. El valor original se conserva.`;
   if (!blockedRequestId) return base;
-  return `${base} La solicitud de aprobación en curso ya no se puede aprobar porque cambió un valor: recházala o cancélala y abre una nueva en Aprobaciones.`;
+  return `${base} La aprobación en curso ya no se puede aprobar: recházala o cancélala en Aprobaciones y pide otra.`;
 }
 
 /** Mensaje de error de la API en español (detail puede ser texto u objeto con code). */

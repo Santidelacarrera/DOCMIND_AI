@@ -60,13 +60,6 @@ export const SEVERITY_ORDER: Severity[] = ["alta", "media", "baja"];
 
 export const SEVERITY_LABEL: Record<Severity, string> = { alta: "Alta", media: "Media", baja: "Baja" };
 
-export const STATUS_LABEL: Record<ClauseStatus, string> = {
-  igual: "Igual",
-  modificada: "Modificada",
-  agregada: "Agregada",
-  eliminada: "Eliminada",
-};
-
 export type ExportFormat = "docx" | "pdf";
 
 export const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
@@ -95,6 +88,19 @@ export function changeSentence(change: ValueChange): string {
 export function clauseReasons(item: Pick<ClauseItem, "value_changes" | "reasons">): string[] {
   if (item.value_changes.length > 0) return item.value_changes.map(changeSentence);
   return item.reasons.map((reason) => (/[.!?…]$/.test(reason) ? reason : `${reason}.`));
+}
+
+/**
+ * What the two sheets cannot show by themselves: a clause that changed without a highlighted word, or
+ * one cut short, where the change may be in the part left out. Otherwise the highlighter already says it.
+ */
+export function unseenReasons(
+  item: Pick<ClauseItem, "status" | "word_diff" | "base" | "compared" | "value_changes" | "reasons">,
+): string[] {
+  if (item.status !== "modificada") return [];
+  const highlighted = item.word_diff.some((op) => op.op !== "equal");
+  const cut = Boolean(item.base?.text_truncated || item.compared?.text_truncated);
+  return highlighted && !cut ? [] : clauseReasons(item);
 }
 
 export function pageLabel(side: ClauseSide | null): string {
