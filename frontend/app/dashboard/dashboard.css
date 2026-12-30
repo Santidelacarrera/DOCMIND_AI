@@ -1,0 +1,287 @@
+/* Inicio: what waits for someone, what just arrived, and folded below what can wait. */
+.dashboard-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+}
+
+.dashboard-desk section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.dashboard-desk h2 {
+  font-size: 21px;
+}
+
+.dashboard-desk .dashboard-todo h2 {
+  font-size: 26px;
+}
+
+.dashboard-desk .section-head {
+  align-items: center;
+}
+
+.dashboard-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.dashboard-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 3px 24px;
+  align-items: center;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dashboard-rows li:hover {
+  background: var(--surface-hover);
+}
+
+.dashboard-rows .dashboard-name {
+  justify-self: start;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--pen);
+  overflow-wrap: anywhere;
+}
+
+.dashboard-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dashboard-recent li {
+  grid-template-columns: 22px minmax(0, 1.8fr) minmax(0, 1fr) 150px 92px;
+  gap: 3px 18px;
+}
+
+.dashboard-date {
+  justify-self: end;
+  color: var(--ink-tertiary);
+}
+
+/* What can wait */
+.dashboard-later details {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dashboard-later summary {
+  padding: 12px 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--pen);
+}
+
+.dashboard-later details > :not(summary) {
+  margin-bottom: 18px;
+}
+
+.dashboard-later details > .back-link {
+  display: inline-block;
+}
+
+.dashboard-tight {
+  margin-left: 14px;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+
+.dashboard-tight > span + span {
+  margin-left: 14px;
+}
+
+/* Fourteen days */
+.dashboard-activity {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 48px;
+}
+
+.dashboard-days h3 {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.dashboard-days ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dashboard-days li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 98px;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.dashboard-bar {
+  flex-shrink: 0;
+  align-self: center;
+  width: min(100%, 24px);
+  background: var(--ink-tertiary);
+}
+
+.by-hand .dashboard-bar {
+  background: var(--pen);
+}
+
+.dashboard-day {
+  padding-top: 3px;
+  border-top: 1px solid var(--border-strong);
+  color: var(--ink-tertiary);
+}
+
+.dashboard-questions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.dashboard-questions li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 24px;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-plan {
+  max-width: 560px;
+  margin: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.dashboard-plan > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.dashboard-plan dt {
+  color: var(--ink-secondary);
+}
+
+.dashboard-plan dd {
+  margin: 0;
+}
+
+.dashboard-later mark {
+  padding: 1px 4px;
+}
+
+.dashboard-later .over {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* Nothing uploaded yet */
+.dashboard-first {
+  max-width: 640px;
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+}
+
+.dashboard-first h2 {
+  font-size: 26px;
+}
+
+.dashboard-first ol {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.dashboard-first li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 24px 178px minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dashboard-first li::before {
+  content: counter(step);
+  font-family: var(--font-printed);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+}
+
+@media (max-width: 760px) {
+  .dashboard-rows li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-recent li {
+    grid-template-columns: 22px minmax(0, 1fr) auto auto;
+    gap: 3px 14px;
+  }
+
+  .dashboard-recent > li > .dashboard-name {
+    grid-column: 2 / -1;
+  }
+
+  /* The coloured sheet is never the only thing that says the type. */
+  .dashboard-recent .dashboard-kind {
+    grid-column: 2;
+    color: var(--ink-tertiary);
+  }
+
+  .dashboard-tight {
+    display: block;
+    margin: 2px 0 0 18px;
+  }
+
+  .dashboard-tight > span + span {
+    margin-left: 0;
+  }
+
+  .dashboard-tight > span {
+    display: block;
+  }
+
+  .dashboard-activity {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-first li {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .dashboard-first p {
+    grid-column: 2;
+  }
+
+  .dashboard-days ol {
+    gap: 3px;
+  }
+
+  .dashboard-days li {
+    font-size: 13px;
+  }
+}

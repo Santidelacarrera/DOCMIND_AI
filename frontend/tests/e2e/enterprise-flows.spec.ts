@@ -99,7 +99,7 @@ test("onboarding, Ctrl+K command palette, settings MFA setup, review, audit and 
 
   // Review & Audit render cleanly
   await page.goto("/review");
-  await expect(page.getByRole("heading", { name: "Bandeja de revisión humana" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Por revisar", exact: true })).toBeVisible();
   await page.goto("/audit");
   await expect(page.getByRole("heading", { name: "Auditoría y cola de procesamiento" })).toBeVisible();
 
