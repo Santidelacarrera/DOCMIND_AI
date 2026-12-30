@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import AppShell from "../../../components/AppShell";
+import FilePicker from "../../../components/FilePicker";
 import { PenTick } from "../../../components/PenMark";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
@@ -991,13 +992,14 @@ function DocumentViewerInner() {
               </form>
 
               <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 14 }}>
-                <label>
-                  Subir nueva versión del documento
-                  <input
-                    type="file"
-                    onChange={(e) => void uploadNewVersion(e.target.files?.[0])}
-                  />
-                </label>
+                <FilePicker
+                  label="Subir nueva versión del documento"
+                  button="Elegir archivo"
+                  onPick={(files) => void uploadNewVersion(files?.[0])}
+                >
+                  <strong>Subir una versión nueva</strong>
+                  <span>La anterior queda guardada en Versiones.</span>
+                </FilePicker>
               </div>
             </div>
           )}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/AppShell";
 import ExportButton from "../../components/ExportButton";
+import FilePicker from "../../components/FilePicker";
 import PaperIcon from "../../components/PaperIcon";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -385,16 +386,10 @@ export default function DocumentsPage() {
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
           >
-            <label className="upload-pick">
+            <FilePicker label="Seleccionar archivos" button="Elegir archivos" multiple onPick={appendFiles}>
               <strong>Suelta aquí facturas, contratos o fotos</strong>
               <span>PDF, Word, Excel, PowerPoint, imágenes o el XML del SII</span>
-              <input
-                type="file"
-                aria-label="Seleccionar archivos"
-                multiple
-                onChange={(e) => appendFiles(e.target.files)}
-              />
-            </label>
+            </FilePicker>
 
             {queueStatus.length > 0 && (
               <ul className="clean-list upload-queue">
@@ -643,6 +638,8 @@ export default function DocumentsPage() {
                   <span className="doc-status">
                     {d.deleted_at ? (
                       <Badge>Eliminado</Badge>
+                    ) : statusTone(d.status) === "ok" ? (
+                      translateStatus(d.status)
                     ) : (
                       <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
                     )}
