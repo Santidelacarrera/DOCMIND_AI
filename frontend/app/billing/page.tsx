@@ -10,6 +10,7 @@ import {
   CONTACT_TO_CONTRACT,
   billingErrorMessage,
   billingOptions,
+  canCancel,
   checkoutRedirect,
   periodText,
   providerLabel,
@@ -193,6 +194,26 @@ export default function BillingPage() {
     await load();
   }
 
+  async function cancelAtPeriodEnd() {
+    if (!orgId) return;
+    if (!window.confirm("¿Cancelar el plan? Sigue activo hasta el último día pagado y después quedan los límites de Free.")) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    const res = await api(`/api/v1/billing/subscription/cancel?organization_id=${orgId}`, {
+      method: "POST",
+      body: JSON.stringify({ immediate: false }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(billingErrorMessage(body.detail, "No se pudo cancelar el plan. Vuelve a intentarlo."));
+      return;
+    }
+    setNotice("Plan cancelado. Lo sigues usando hasta el último día pagado.");
+    await load();
+  }
+
   async function createApiKey(e: FormEvent) {
     e.preventDefault();
     if (!orgId || !keyName.trim() || selectedScopes.length === 0) return;
@@ -284,6 +305,11 @@ export default function BillingPage() {
                 formatDateTimeCL(subscription.current_period_end),
               )}
             </p>
+            {canCancel(subscription) && (
+              <button type="button" className="btn-ghost btn-sm" onClick={() => void cancelAtPeriodEnd()}>
+                Cancelar al terminar el período
+              </button>
+            )}
           </section>
         )}
 

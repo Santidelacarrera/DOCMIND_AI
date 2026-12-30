@@ -59,6 +59,11 @@ export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 
+/** Si se ofrece cancelar: hay un plan pagado con servicio y todavía no se pidió. */
+export function canCancel(sub: { status: string; cancel_at_period_end: boolean; plan: { code: string } }): boolean {
+  return sub.plan.code !== "FREE" && !sub.cancel_at_period_end && sub.status !== "canceled";
+}
+
 /** Texto del período según el estado de la suscripción; `date` ya viene con formato. */
 export function periodText(status: string, cancelAtPeriodEnd: boolean, date: string): string {
   if (status === "canceled") return "La suscripción terminó: se aplican los límites del plan Free.";

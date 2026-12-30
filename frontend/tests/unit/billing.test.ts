@@ -6,6 +6,7 @@ import {
   CONTACT_TO_CONTRACT,
   billingErrorMessage,
   billingOptions,
+  canCancel,
   checkoutRedirect,
   periodText,
   providerLabel,
@@ -91,5 +92,16 @@ describe("texts", () => {
     for (const detail of ["OTHER_CODE", [{ msg: "x" }], undefined]) {
       assert.equal(billingErrorMessage(detail, "otro"), "otro");
     }
+  });
+});
+
+describe("cancelar", () => {
+  const sub = { status: "active", cancel_at_period_end: false, plan: { code: "STARTER" } };
+
+  it("se ofrece solo con un plan pagado que nadie canceló", () => {
+    assert.equal(canCancel(sub), true);
+    assert.equal(canCancel({ ...sub, plan: { code: "FREE" } }), false);
+    assert.equal(canCancel({ ...sub, cancel_at_period_end: true }), false);
+    assert.equal(canCancel({ ...sub, status: "canceled" }), false);
   });
 });
