@@ -3,22 +3,25 @@ import { count, fieldLabel } from "../../lib/fieldLabels";
 
 const SHOWN = 3;
 
-/** What a person has to check in one document, with the highlighter over each field. */
+/** What a person has to check in one document: each field under the highlighter, which already says «look here». */
 export default function DoubtfulFields({ fields, issues }: { fields: string[]; issues: number }) {
   const shown = fields.slice(0, SHOWN);
   const rest = fields.length - shown.length;
+  if (fields.length === 0) {
+    return (
+      <span className="review-doubts">{issues > 0 ? count(issues, "observación", "observaciones") : "Dale una mirada completa"}</span>
+    );
+  }
   return (
     <span className="review-doubts">
-      {fields.length === 0
-        ? "Dale una mirada completa"
-        : shown.map((name, i) => (
-            <Fragment key={name}>
-              {i === 0 ? "Confirma " : i === shown.length - 1 && rest === 0 ? " y " : ", "}
-              <mark>{fieldLabel(name)}</mark>
-            </Fragment>
-          ))}
-      {rest > 0 && ` y ${count(rest, "dato más", "datos más")}`}
-      {issues > 0 && <span className="quiet"> ({count(issues, "observación", "observaciones")})</span>}
+      <span className="sr-only">Confirma </span>
+      {shown.map((name, i) => (
+        <Fragment key={name}>
+          {i > 0 && (i === shown.length - 1 && rest === 0 ? " y " : ", ")}
+          <mark>{fieldLabel(name)}</mark>
+        </Fragment>
+      ))}
+      {rest > 0 && ` y ${rest} más`}
     </span>
   );
 }

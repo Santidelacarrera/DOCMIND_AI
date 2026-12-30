@@ -48,7 +48,15 @@ test("a private conversation answers with a citation, keeps its turns and can be
   await expect(page.getByRole("link", { name: "politica_conv.pdf, página 2" })).toBeVisible();
   await expect(page.getByRole("button", { name: /2 mensajes/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "Borrar" }).first().click();
+  // The row asks before it deletes: until someone says so, the conversation stays.
+  await page.getByLabel(/^Opciones de la conversación/).first().click();
+  await page.getByRole("button", { name: /^Borrar la conversación/ }).click();
+  await expect(page.getByText(/^¿Borrar la del/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.getByRole("button", { name: /2 mensajes/ })).toBeVisible();
+  await page.getByLabel(/^Opciones de la conversación/).first().click();
+  await page.getByRole("button", { name: /^Borrar la conversación/ }).click();
+  await page.getByRole("button", { name: "Borrar", exact: true }).click();
   await expect(page.getByRole("button", { name: /2 mensajes/ })).toHaveCount(0);
   const listed = await request.get(`${API}/api/v1/conversations?organization_id=${org}`, { headers: auth });
   expect(await listed.json()).toEqual([]);

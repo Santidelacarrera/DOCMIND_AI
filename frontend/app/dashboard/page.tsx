@@ -11,10 +11,10 @@ import {
   formatBytesCL,
   formatCLP,
   formatDateCL,
-  formatDateTimeCL,
   formatNumberCL,
   formatUSD,
   translateCategory,
+  translateFailure,
   translateStatus,
   USD_TO_CLP_REF,
 } from "../../lib/format";
@@ -75,7 +75,7 @@ type DashboardSummary = {
 
 const READING = ["UPLOADED", "QUEUED", "PROCESSING", "OCR_PROCESSING", "EXTRACTING", "VALIDATING"];
 const TODO_SHOWN = 5;
-const RECENT_SHOWN = 6;
+const RECENT_SHOWN = 5;
 
 const isStatus = (doc: DocRow, ...wanted: string[]) => wanted.includes((doc.status || "").toUpperCase());
 
@@ -93,6 +93,19 @@ const DAILY_RESOURCES = ["pages_per_month", "documents", "storage_bytes", "queri
 
 function amount(resource: string, value: number): string {
   return resource === "storage_bytes" ? formatBytesCL(value) : formatNumberCL(value);
+}
+
+/** "412 de 500": under the highlighter when it is close to the limit, in red once it went over. */
+function MeterValue({ resource, meter }: { resource: string; meter: Meter }) {
+  const value =
+    meter.limit === null
+      ? `${amount(resource, meter.used)}, sin límite`
+      : `${amount(resource, meter.used)} de ${amount(resource, meter.limit)}`;
+  return (
+    <span className={meter.status === "exceeded" ? "tabular over" : "tabular"}>
+      {meter.status === "warning" ? <mark>{value}</mark> : value}
+    </span>
+  );
 }
 
 /** One bar per day with its number on top: what the chart says can be read without the chart. */
@@ -202,7 +215,6 @@ export default function DashboardPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Entra a tu cuenta para ver qué llegó y qué falta revisar.</p>
           <Link href="/login" className="btn">
             Ir a iniciar sesión
           </Link>
@@ -224,26 +236,32 @@ export default function DashboardPage() {
       usage?.consumption?.storage_bytes?.used ??
       docs.reduce((acc, d) => acc + (d.size_bytes || 0), 0),
   };
+  const recent = docs.slice(0, RECENT_SHOWN);
+  const readingElsewhere = reading - recent.filter((d) => isStatus(d, ...READING)).length;
   const firstDay = !loading && !error && docs.length === 0;
-  // What stops the work goes on top; what is only getting close stays next to its number.
+  // What stops the work goes on top; what is only getting close is named on the line of the plan.
   const stops = (usage?.alerts ?? []).filter((a) => a.status === "exceeded" || a.resource === "subscription_status");
   const meters = Object.entries(usage?.consumption ?? {}).filter(
     ([key, meter]) => DAILY_RESOURCES.includes(key) || meter.status === "warning" || meter.status === "exceeded",
   );
+  const tight = meters.filter(([, meter]) => meter.status === "warning" || meter.status === "exceeded");
 
   return (
     <AppShell current="dashboard" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Inicio"
         actions={
-          <>
-            <Link href="/assistant" className="btn btn-secondary">
-              Preguntar
-            </Link>
-            <Link href="/documents" className="btn">
-              Subir documentos
-            </Link>
-          </>
+          // On the first day the steps below are the same buttons, in order.
+          !firstDay && (
+            <>
+              <Link href="/assistant" className="btn btn-secondary">
+                Preguntar
+              </Link>
+              <Link href="/documents" className="btn">
+                Subir documentos
+              </Link>
+            </>
+          )
         }
       />
 
@@ -262,236 +280,217 @@ export default function DashboardPage() {
       )}
 
       {loading ? (
-        <p>Viendo qué llegó y qué falta revisar</p>
+        <p>Viendo qué llegó</p>
       ) : firstDay ? (
         <section className="dashboard-first" aria-labelledby="first-day">
           <h2 id="first-day">Empieza con una factura</h2>
-          <p>Con una sola ya ves cómo funciona. Son tres pasos y puedes parar en cualquiera.</p>
           <ol>
             <li>
-              <h3>Crea un proyecto</h3>
-              <p>
-                {projectsCount > 0
-                  ? `Ya tienes ${count(projectsCount, "proyecto", "proyectos")}. Puedes usar ese mismo o crear otro.`
-                  : "Es la carpeta donde vas a guardar: un cliente, una causa o un mes."}
-              </p>
-              <Link href="/projects" className={projectsCount > 0 ? "btn btn-secondary btn-sm" : "btn btn-sm"}>
+              <Link href="/projects" className={projectsCount > 0 ? "btn btn-secondary" : "btn"}>
                 {projectsCount > 0 ? "Ver proyectos" : "Crear proyecto"}
               </Link>
+              <p>{projectsCount > 0 ? `Ya tienes ${formatNumberCL(projectsCount)}` : "Un cliente, una causa o un mes"}</p>
             </li>
             <li>
-              <h3>Sube el documento</h3>
-              <p>PDF, Word, Excel, PowerPoint, una foto o el XML del SII. DocuMind saca los datos.</p>
-              <Link href="/documents" className={projectsCount > 0 ? "btn btn-sm" : "btn btn-secondary btn-sm"}>
+              <Link href="/documents" className={projectsCount > 0 ? "btn" : "btn btn-secondary"}>
                 Subir documentos
               </Link>
+              <p>PDF, Word, Excel, PowerPoint, fotos o XML del SII</p>
             </li>
             <li>
-              <h3>Pregúntale algo</h3>
-              <p>La respuesta viene con el documento y la página de donde salió.</p>
-              <Link href="/assistant" className="btn btn-secondary btn-sm">
+              <Link href="/assistant" className="btn btn-secondary">
                 Preguntar
               </Link>
+              <p>Un monto, un plazo, una cláusula</p>
             </li>
           </ol>
-          <p>
-            ¿Prefieres que te guiemos? Sigue los <Link href="/onboarding">primeros pasos</Link>: ahí creas el proyecto,
-            eliges qué datos sacar y subes el primer archivo.
-          </p>
+          <Link href="/onboarding" className="back-link">
+            Hacerlo con una guía
+          </Link>
         </section>
       ) : (
         <div className="dashboard-desk">
-          <div className="dashboard-work">
-            <section className="dashboard-todo" aria-labelledby="todo">
+          <section className="dashboard-todo" aria-labelledby="todo">
+            <div className="section-head">
+              <h2 id="todo">
+                {reviewQueue === null
+                  ? "No se pudo cargar lo que falta por revisar"
+                  : todo.length === 0
+                    ? "No tienes nada por revisar"
+                    : `${todo.length >= 100 ? "Al menos " : ""}${count(todo.length, "documento", "documentos")} por revisar`}
+              </h2>
+              {(reviewQueue === null || todo.length > TODO_SHOWN) && (
+                <Link href="/review" className="back-link" aria-label="Ver todos los que faltan por revisar">
+                  Ver todos
+                </Link>
+              )}
+            </div>
+            {todo.length > 0 && (
+              <ul className="dashboard-rows">
+                {todo.slice(0, TODO_SHOWN).map((item) => (
+                  <li key={item.document_id}>
+                    <Link href={`/documents/${item.document_id}`} className="dashboard-name">
+                      {item.filename}
+                    </Link>
+                    <DoubtfulFields fields={item.flagged_fields} issues={item.issue_count} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {failedTotal > 0 && (
+            <section aria-labelledby="failed">
               <div className="section-head">
-                <h2 id="todo">
-                  {reviewQueue === null
-                    ? "No se pudo cargar lo que falta por revisar"
-                    : todo.length === 0
-                      ? "No tienes nada por revisar"
-                      : `${todo.length >= 100 ? "Al menos " : ""}${count(todo.length, "documento espera", "documentos esperan")} que lo${todo.length === 1 ? "" : "s"} revises`}
-                </h2>
-                {todo.length > 0 && (
-                  <Link href="/review" className="btn btn-secondary btn-sm">
-                    {todo.length > TODO_SHOWN ? "Ver todos" : "Revisar"}
+                <h2 id="failed">{count(failedTotal, "documento no se pudo leer", "documentos no se pudieron leer")}</h2>
+                {failedTotal > Math.min(failed.length, TODO_SHOWN) && (
+                  <Link href="/documents" className="back-link" aria-label="Ver todos los que no se pudieron leer">
+                    Ver todos
                   </Link>
                 )}
               </div>
-              {reviewQueue === null ? (
-                <p>
-                  Míralo directamente en <Link href="/review">Por revisar</Link> o recarga la página en un momento.
-                </p>
-              ) : todo.length === 0 ? (
-                <p>Si un dato no se lee bien, el documento aparece aquí para que tú decidas.</p>
-              ) : (
+              {failed.length > 0 && (
                 <ul className="dashboard-rows">
-                  {todo.slice(0, TODO_SHOWN).map((item) => (
-                    <li key={item.document_id}>
-                      <Link href={`/documents/${item.document_id}`} className="dashboard-name">
-                        {item.filename}
+                  {failed.slice(0, TODO_SHOWN).map((d) => (
+                    <li key={d.id}>
+                      <Link href={`/documents/${d.id}`} className="dashboard-name">
+                        {d.filename}
                       </Link>
-                      <DoubtfulFields fields={item.flagged_fields} issues={item.issue_count} />
+                      <span>
+                        {d.failure_code
+                          ? translateFailure(d.failure_code)
+                          : "Pide que se lea de nuevo en Documentos, o sube otra copia."}
+                      </span>
                     </li>
                   ))}
                 </ul>
               )}
             </section>
+          )}
 
-            {failedTotal > 0 && (
-              <section className="dashboard-failed" aria-labelledby="failed">
-                <h2 id="failed">{count(failedTotal, "documento no se pudo leer", "documentos no se pudieron leer")}</h2>
-                {failed.length > 0 && (
-                  <ul className="dashboard-rows">
-                    {failed.slice(0, TODO_SHOWN).map((d) => (
-                      <li key={d.id}>
-                        <Link href={`/documents/${d.id}`} className="dashboard-name">
-                          {d.filename}
-                        </Link>
-                        <span className="quiet">
-                          Subido el {formatDateTimeCL(d.created_at)}
-                          {d.failure_code ? ` (${d.failure_code})` : ""}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <p>
-                  En <Link href="/documents">Documentos</Link> puedes pedir que se lea de nuevo o subir otra copia.
-                </p>
-              </section>
-            )}
+          <section aria-labelledby="recent">
+            <div className="section-head">
+              <h2 id="recent">Lo último que llegó</h2>
+              <Link href="/documents" className="back-link" aria-label="Ver todos los documentos">
+                Ver todos
+              </Link>
+            </div>
+            <ul className="dashboard-rows dashboard-recent">
+              {recent.map((d) => (
+                <li key={d.id}>
+                  <PaperIcon category={d.category} />
+                  <Link href={`/documents/${d.id}`} className="dashboard-name">
+                    {d.filename}
+                  </Link>
+                  <span className="dashboard-kind">{translateCategory(d.category)}</span>
+                  <span className="dashboard-status">
+                    {isStatus(d, "COMPLETED") ? (
+                      <span className="sr-only">{translateStatus(d.status)}</span>
+                    ) : (
+                      <Badge tone={isStatus(d, "FAILED", "CANCELLED") ? "danger" : "neutral"}>
+                        {translateStatus(d.status)}
+                      </Badge>
+                    )}
+                  </span>
+                  <span className="dashboard-date">{formatDateCL(d.created_at)}</span>
+                </li>
+              ))}
+            </ul>
+            {readingElsewhere > 0 && <p className="quiet">{readingElsewhere} más leyéndose</p>}
+          </section>
 
-            <section aria-labelledby="recent">
-              <div className="section-head">
-                <h2 id="recent">Lo último que llegó</h2>
-                <Link href="/documents" className="back-link">
-                  Ver todos
-                </Link>
-              </div>
-              {reading > 0 && (
-                <p>
-                  {reading === 1
-                    ? "Hay un documento leyéndose. Cuando termine, vas a ver sus datos."
-                    : `Hay ${count(reading, "documento", "documentos")} leyéndose. Cuando terminen, vas a ver sus datos.`}
-                </p>
-              )}
-              <ul className="dashboard-rows dashboard-recent">
-                {docs.slice(0, RECENT_SHOWN).map((d) => (
-                  <li key={d.id}>
-                    <PaperIcon category={d.category} />
-                    <span className="dashboard-doc">
-                      <Link href={`/documents/${d.id}`} className="dashboard-name">
-                        {d.filename}
-                      </Link>
+          {/* What can wait: one line each, and the rest when someone opens it. */}
+          <div className="dashboard-later">
+            {queries.length > 0 && (
+              <details>
+                <summary>Últimas preguntas</summary>
+                <ul className="dashboard-questions">
+                  {queries.slice(0, 5).map((q) => (
+                    <li key={q.id}>
+                      <span>{q.question}</span>
                       <span className="quiet">
-                        {translateCategory(d.category)}
-                        {d.pages > 0 && `, ${count(d.pages, "página", "páginas")}`}
+                        {formatDateCL(q.created_at)}
+                        {q.abstained && ", no estaba en los documentos"}
                       </span>
-                    </span>
-                    <span className="dashboard-date">{formatDateTimeCL(d.created_at)}</span>
-                    <span className="dashboard-status">
-                      {isStatus(d, "FAILED", "CANCELLED") ? (
-                        <Badge tone="danger">{translateStatus(d.status)}</Badge>
-                      ) : (
-                        translateStatus(d.status)
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
 
             {summary && summary.series_14d.length > 0 && (
-              <section className="dashboard-activity" aria-labelledby="activity">
-                <div className="section-head">
-                  <h2 id="activity">Las últimas dos semanas</h2>
-                  <span className="quiet">
-                    Del {formatDateCL(summary.series_14d[0].date)} al{" "}
-                    {formatDateCL(summary.series_14d[summary.series_14d.length - 1].date)}
-                  </span>
+              <details>
+                <summary>Actividad de dos semanas</summary>
+                <div className="dashboard-activity">
+                  <DayBars title="Documentos que llegaron" days={summary.series_14d} valueOf={(d) => d.documents} />
+                  <DayBars title="Preguntas" days={summary.series_14d} valueOf={(d) => d.queries} byHand />
                 </div>
-                <DayBars title="Documentos que llegaron" days={summary.series_14d} valueOf={(d) => d.documents} />
-                <DayBars title="Preguntas" days={summary.series_14d} valueOf={(d) => d.queries} byHand />
-              </section>
+              </details>
             )}
-          </div>
 
-          <aside className="dashboard-margin" aria-label="Preguntas y plan">
-            <section aria-labelledby="questions">
-              <h2 id="questions">Últimas preguntas</h2>
-              {queries.length === 0 ? (
-                <p>
-                  Todavía nadie pregunta nada. Prueba con un monto, un plazo o una cláusula en{" "}
-                  <Link href="/assistant">Preguntar</Link>.
-                </p>
-              ) : (
-                <>
-                  <ul className="dashboard-questions">
-                    {queries.slice(0, 5).map((q) => (
-                      <li key={q.id}>
-                        <span>{q.question}</span>
-                        <span className="quiet">
-                          {formatDateTimeCL(q.created_at)}
-                          {q.abstained && ", no estaba en los documentos"}
-                        </span>
-                      </li>
+            <details>
+              <summary>
+                {usage?.limits?.name ? `Plan ${usage.limits.name}` : "Tu plan"}
+                {tight.length > 0 && (
+                  <span className="dashboard-tight">
+                    {tight.map(([key, meter]) => (
+                      <span key={key}>
+                        {RESOURCES[key] ?? key}: <MeterValue resource={key} meter={meter} />
+                      </span>
                     ))}
-                  </ul>
-                  <Link href="/assistant" className="back-link">
-                    Hacer otra pregunta
-                  </Link>
-                </>
-              )}
-            </section>
-
-            <section aria-labelledby="plan">
-              <h2 id="plan">{usage?.limits?.name ? `Plan ${usage.limits.name}` : "Tu plan"}</h2>
-              {meters.length === 0 ? (
-                <p>
-                  Guardas {count(totals.documents, "documento", "documentos")}, con{" "}
-                  {count(totals.pages, "página", "páginas")} y {formatBytesCL(totals.bytes)}. Cuánto queda del plan lo
-                  ven los administradores en <Link href="/billing">Plan y facturación</Link>.
-                </p>
-              ) : (
-                <>
-                  <dl className="dashboard-plan">
-                    {meters.map(([key, meter]) => {
-                      const value =
-                        meter.limit === null
-                          ? `${amount(key, meter.used)}, sin límite`
-                          : `${amount(key, meter.used)} de ${amount(key, meter.limit)}`;
-                      return (
-                        <div key={key}>
-                          <dt>{RESOURCES[key] ?? key}</dt>
-                          <dd className={meter.status === "exceeded" ? "tabular over" : "tabular"}>
-                            {meter.status === "warning" ? <mark>{value}</mark> : value}
-                          </dd>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                  {meters.some(([, meter]) => meter.status === "warning") && (
-                    <p>Lo marcado está cerca del tope del plan.</p>
-                  )}
-                  <p className="quiet">
-                    En total, {count(totals.pages, "página guardada", "páginas guardadas")} y{" "}
-                    {count(summary?.queries_30d ?? queries.length, "pregunta", "preguntas")} en 30 días.
-                  </p>
-                </>
-              )}
-              {summary && (
-                <p className="quiet">
-                  La IA lleva gastado {formatUSD(summary.ai_cost_mtd_usd)} este mes, unos{" "}
-                  {formatCLP(summary.ai_cost_mtd_usd * USD_TO_CLP_REF)} con el dólar a {formatCLP(USD_TO_CLP_REF)}.
-                </p>
-              )}
+                  </span>
+                )}
+              </summary>
+              <dl className="dashboard-plan">
+                {meters.length === 0 && (
+                  <>
+                    <div>
+                      <dt>{RESOURCES.documents}</dt>
+                      <dd className="tabular">{formatNumberCL(totals.documents)}</dd>
+                    </div>
+                    <div>
+                      <dt>{RESOURCES.storage_bytes}</dt>
+                      <dd className="tabular">{formatBytesCL(totals.bytes)}</dd>
+                    </div>
+                  </>
+                )}
+                {meters.map(([key, meter]) => (
+                  <div key={key}>
+                    <dt>{RESOURCES[key] ?? key}</dt>
+                    <dd>
+                      <MeterValue resource={key} meter={meter} />
+                    </dd>
+                  </div>
+                ))}
+                <div>
+                  <dt>Páginas guardadas</dt>
+                  <dd className="tabular">{formatNumberCL(totals.pages)}</dd>
+                </div>
+                <div>
+                  <dt>Preguntas en 30 días</dt>
+                  <dd className="tabular">{formatNumberCL(summary?.queries_30d ?? queries.length)}</dd>
+                </div>
+                {summary && (
+                  <div>
+                    <dt>Gasto de IA este mes</dt>
+                    <dd>
+                      <span className="tabular">{formatUSD(summary.ai_cost_mtd_usd)}</span>{" "}
+                      <span className="quiet">
+                        unos {formatCLP(summary.ai_cost_mtd_usd * USD_TO_CLP_REF)}, con el dólar a{" "}
+                        {formatCLP(USD_TO_CLP_REF)}
+                      </span>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              {meters.length === 0 && <p className="quiet">Cuánto queda del plan lo ven los administradores.</p>}
               {isAdmin && (
                 <Link href="/billing" className="back-link">
                   Administrar el plan
                 </Link>
               )}
-            </section>
-          </aside>
+            </details>
+          </div>
         </div>
       )}
     </AppShell>

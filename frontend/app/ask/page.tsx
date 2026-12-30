@@ -5,7 +5,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { count, toShown } from "../../lib/fieldLabels";
+import { toShown } from "../../lib/fieldLabels";
 import { translateCategory } from "../../lib/format";
 import {
   MAX_SCOPE_DOCUMENTS,
@@ -31,20 +31,12 @@ import "./ask.css";
 type Project = { id: string; name: string };
 type DocItem = { id: string; filename: string; project_id: string; category: string | null; tags: string[] };
 
-// What each kind of question gives back, in the order of MODE_OPTIONS.
-const MODES: Record<MultiDocMode, { label: string; hint: string; heading: string }> = {
-  answer: { label: "Una respuesta", hint: "Lo que dicen los documentos, todos juntos.", heading: "Respuesta" },
-  compare: { label: "Comparar", hint: "Qué responde cada documento, lado a lado.", heading: "Documento por documento" },
-  contradictions: {
-    label: "Ver si se contradicen",
-    hint: "Fechas, cifras o afirmaciones que no calzan entre sí.",
-    heading: "Dónde se contradicen",
-  },
-  obligations: {
-    label: "Sacar las obligaciones",
-    hint: "Quién tiene que hacer qué, y hasta cuándo.",
-    heading: "Obligaciones",
-  },
+// What each kind of question is called, and the title of what it gives back.
+const MODES: Record<MultiDocMode, { label: string; heading: string }> = {
+  answer: { label: "Una respuesta", heading: "Respuesta" },
+  compare: { label: "Comparar", heading: "Documento por documento" },
+  contradictions: { label: "Ver si se contradicen", heading: "Dónde se contradicen" },
+  obligations: { label: "Sacar las obligaciones", heading: "Obligaciones" },
 };
 
 const SCOPES: Record<ScopeKind, string> = {
@@ -74,7 +66,7 @@ function AnswerView({ answer, citations }: { answer: string; citations: Source[]
       </div>
       {citations.length > 0 && (
         <div>
-          <h3 className="ask-sources-title">De dónde salió</h3>
+          <h3 className="sr-only">De dónde salió</h3>
           <Sources sources={citations} />
         </div>
       )}
@@ -91,7 +83,7 @@ function CompareView({ result }: { result: MultiDocResponse }) {
           {col.abstained && <Badge tone="warn">Este no lo dice</Badge>}
           <p>{col.answer}</p>
           {col.citations.map((c, idx) => (
-            <SourceSlip key={`${col.document_id}-${idx}`} source={c} />
+            <SourceSlip key={`${col.document_id}-${idx}`} source={c} short />
           ))}
         </article>
       ))}
@@ -101,21 +93,23 @@ function CompareView({ result }: { result: MultiDocResponse }) {
 
 function ContradictionsView({ result }: { result: MultiDocResponse }) {
   return (
-    <ol className="ask-clashes">
-      {(result.contradictions ?? []).map((pair, idx) => (
-        <li key={idx}>
-          <h3>
-            <mark>{contradictionKindLabel(pair.kind)}</mark>
-          </h3>
-          <p>Compara los dos papeles antes de decidir cuál vale.</p>
-          <div className="ask-sides">
-            {pair.sides.map((side, sideIdx) => (
-              <SourceSlip key={sideIdx} source={side.citation} />
-            ))}
-          </div>
-        </li>
-      ))}
-    </ol>
+    <>
+      <p>Compara los papeles antes de decidir cuál vale.</p>
+      <ol className="ask-clashes">
+        {(result.contradictions ?? []).map((pair, idx) => (
+          <li key={idx}>
+            <h3>
+              <mark>{contradictionKindLabel(pair.kind)}</mark>
+            </h3>
+            <div className="ask-sides">
+              {pair.sides.map((side, sideIdx) => (
+                <SourceSlip key={sideIdx} source={side.citation} whole />
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -126,9 +120,7 @@ function ObligationsView({ result }: { result: MultiDocResponse }) {
         <section key={doc.document_id} className="ask-duties" aria-label={doc.document}>
           <div className="section-head">
             <h3>{doc.document}</h3>
-            <span className="quiet">
-              {doc.abstained ? "No aparece ninguna con respaldo" : count(doc.items.length, "obligación", "obligaciones")}
-            </span>
+            {doc.abstained && <span className="quiet">Ninguna con respaldo</span>}
           </div>
           {doc.items.length > 0 && (
             <ul>
@@ -144,13 +136,10 @@ function ObligationsView({ result }: { result: MultiDocResponse }) {
                       <dt>Responsable</dt>
                       <dd>{item.responsible ?? "No lo dice"}</dd>
                     </div>
-                    <div>
-                      <dt>Dónde está</dt>
-                      <dd>
-                        <SourceLink source={item.citation} />
-                      </dd>
-                    </div>
                   </dl>
+                  <p>
+                    <SourceLink source={item.citation} short />
+                  </p>
                 </li>
               ))}
             </ul>
@@ -262,7 +251,6 @@ export default function AskPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Entra a tu cuenta para preguntarles a tus documentos.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -280,7 +268,7 @@ export default function AskPage() {
     <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Consulta rápida"
-        description="Una pregunta suelta, que no queda en una conversación. Para seguir preguntando sobre lo mismo, usa Preguntar."
+        description="Una pregunta suelta, fuera de tus conversaciones."
         actions={
           <Link href="/assistant" className="btn btn-secondary">
             Ir a Preguntar
@@ -297,7 +285,7 @@ export default function AskPage() {
       <div className="stack">
         <form onSubmit={submit} className="ask-form">
           <label className="ask-question">
-            Pregunta sobre tus documentos
+            <span className="sr-only">Pregunta sobre tus documentos</span>
             <textarea
               rows={2}
               value={question}
@@ -319,10 +307,7 @@ export default function AskPage() {
                   checked={mode === m.value}
                   onChange={() => setMode(m.value)}
                 />
-                <span>
-                  <strong>{MODES[m.value].label}</strong>
-                  <span className="quiet">{MODES[m.value].hint}</span>
-                </span>
+                <span>{MODES[m.value].label}</span>
               </label>
             ))}
           </fieldset>
@@ -341,7 +326,7 @@ export default function AskPage() {
 
             {(scope.kind === "project" || scope.kind === "documents") && (
               <label>
-                {scope.kind === "project" ? "Proyecto" : "Ver solo los de un proyecto"}
+                {scope.kind === "project" ? "Proyecto" : "De qué proyecto"}
                 <select
                   value={scope.projectId}
                   onChange={(e) => setScope((s) => ({ ...s, projectId: e.target.value, documentIds: [] }))}
@@ -391,7 +376,8 @@ export default function AskPage() {
           {scope.kind === "documents" && (
             <fieldset>
               <legend>
-                Documentos elegidos: {scope.documentIds.length} de {MAX_SCOPE_DOCUMENTS} como máximo
+                Elige hasta {MAX_SCOPE_DOCUMENTS}
+                {scope.documentIds.length > 0 && ` (llevas ${scope.documentIds.length})`}
               </legend>
               {pickable.length === 0 ? (
                 <p>No hay documentos para elegir.</p>
@@ -419,7 +405,7 @@ export default function AskPage() {
             </button>
             {blocker && question.trim().length >= 3 && (
               <span>
-                {needsScope ? "Para esto elige primero dónde buscar: un proyecto, una etiqueta, un tipo o documentos." : blocker}
+                {needsScope ? "En «Dónde buscar», elige algo más acotado." : blocker}
               </span>
             )}
           </div>
@@ -440,8 +426,8 @@ export default function AskPage() {
             {Boolean(result.dropped_claims) && (
               <p className="quiet">
                 {result.dropped_claims === 1
-                  ? "Se dejó fuera una afirmación que no se pudo comprobar en los documentos."
-                  : `Se dejaron fuera ${result.dropped_claims} afirmaciones que no se pudieron comprobar en los documentos.`}
+                  ? "Quedó fuera una afirmación que no se pudo comprobar."
+                  : `Quedaron fuera ${result.dropped_claims} afirmaciones que no se pudieron comprobar.`}
               </p>
             )}
           </section>

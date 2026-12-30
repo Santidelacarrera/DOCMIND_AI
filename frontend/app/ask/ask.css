@@ -10,8 +10,9 @@
 }
 
 .ask-modes {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 32px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 26px;
 }
 
 .ask-modes legend,
@@ -20,15 +21,6 @@
 }
 
 .ask-modes .inline-check {
-  align-items: flex-start;
-}
-
-.ask-modes input {
-  margin-top: 2px;
-}
-
-.ask-modes strong {
-  display: block;
   font-size: 16px;
 }
 
@@ -49,11 +41,6 @@
 
 .ask-picks span {
   overflow-wrap: anywhere;
-}
-
-.ask-sources-title {
-  margin-bottom: 10px;
-  font-size: 16px;
 }
 
 /* One column per document; past three they scroll sideways inside their own frame. */
@@ -85,7 +72,6 @@
 }
 
 .ask-columns .assistant-slip {
-  height: auto;
   width: 100%;
 }
 
@@ -117,6 +103,19 @@
   margin-top: 4px;
 }
 
+/* Here the words of each paper are the finding: they stay whole, side by side. */
+.ask-sides .assistant-slip {
+  align-content: start;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-default);
+}
+
+.ask-sides blockquote {
+  font-size: 14.5px;
+  color: var(--ink-primary);
+}
+
 .ask-duties ul {
   list-style: none;
   margin: 10px 0 0;
@@ -126,13 +125,13 @@
 
 .ask-duties li {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 10px 36px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 6px 36px;
   padding: 14px 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.ask-duties li > p {
+.ask-duties li > p:first-child {
   color: var(--ink-primary);
 }
 
@@ -163,7 +162,6 @@
 }
 
 @media (max-width: 760px) {
-  .ask-modes,
   .ask-scope,
   .ask-picks,
   .ask-sides,
