@@ -3,6 +3,10 @@
   margin: 18px 0 22px;
 }
 
+.audit-note.section-head {
+  align-items: center;
+}
+
 .tabs + .empty-state {
   margin-top: 22px;
 }
@@ -43,7 +47,7 @@
   display: grid;
 }
 
-.audit-what a {
+.audit-day a {
   justify-self: start;
   color: var(--pen);
 }

@@ -170,7 +170,7 @@ export default function ProjectsPage() {
 
   return (
     <AppShell current="projects" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader title="Proyectos" description="Un proyecto por cliente, causa o mes. Cada uno lo ve solo quien tú digas." />
+      <PageHeader title="Proyectos" description="Un proyecto por cliente, causa o mes. En cada uno eliges qué miembros y lectores pueden verlo." />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
       {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
@@ -236,7 +236,7 @@ export default function ProjectsPage() {
           loaded && (
             <EmptyState
               title="Todavía no hay proyectos"
-              description="Crea el primero. Después eliges ahí mismo quién lo ve, y al subir documentos los guardas en él."
+              description="Crea el primero y guarda ahí los documentos que subas. Si en tu oficina ya hay proyectos y no los ves, pídele acceso a un administrador."
             />
           )
         ) : (
@@ -258,7 +258,7 @@ export default function ProjectsPage() {
                 la lista.
               </p>
               {projectAccess.length > 0 && (
-                <ul className="clean-list">
+                <ul className="clean-list projects-access">
                   {projectAccess.map((a) => (
                     <li key={a.user_id}>
                       <div>

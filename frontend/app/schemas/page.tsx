@@ -6,7 +6,8 @@ import AppShell from "../../components/AppShell";
 import SchemaFieldEditor from "../../components/SchemaFieldEditor";
 import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { count, fieldLabel, toShown } from "../../lib/fieldLabels";
+import { fieldLabel, toShown } from "../../lib/fieldLabels";
+import { formatNumberCL } from "../../lib/format";
 import {
   modelToSchema,
   problemsByField,
@@ -92,6 +93,7 @@ function issueText(issue: Issue): string {
 
 function show(value: unknown): string {
   if (value === null || value === undefined) return "(vacío)";
+  if (typeof value === "number") return formatNumberCL(value);
   return typeof value === "string" ? toShown(value) : JSON.stringify(value);
 }
 
@@ -376,6 +378,7 @@ export default function SchemasPage() {
     );
   }
 
+  const labelOf = (key: string) => model.fields.find((f) => f.name === key)?.label || fieldLabel(key);
   const saveTo = schemas.find((s) => s.id === target);
 
   return (
@@ -440,7 +443,9 @@ export default function SchemasPage() {
           {Object.keys(templates).length > 0 && (
             <p className="schemas-templates">
               Parte de una hecha:{" "}
-              {Object.entries(templates).map(([key, tpl]) => (
+              {Object.entries(templates)
+                .sort(([a], [b]) => Number(b === "dte_cl") - Number(a === "dte_cl"))
+                .map(([key, tpl]) => (
                 <button
                   key={key}
                   type="button"
@@ -620,14 +625,14 @@ export default function SchemasPage() {
               </p>
               {preview.missing.length > 0 && (
                 <AlertBanner tone="warn">
-                  A este documento nunca se le pidió: {preview.missing.map(fieldLabel).join(", ")}. Guarda la lista y léelo de
-                  nuevo con ella para tenerlos.
+                  A este documento nunca se le pidió: {preview.missing.map(labelOf).join(", ")}. Guarda la lista y léelo de
+                  nuevo con ella para tener ese dato.
                 </AlertBanner>
               )}
               <ul className="clean-list schemas-preview">
                 {preview.fields.map((f) => (
                   <li key={f.name}>
-                    <span>{fieldLabel(f.name)}</span>
+                    <span>{labelOf(f.name)}</span>
                     <div>
                       <strong className="printed">{show(f.normalization ? f.normalized_value : f.value)}</strong>
                       {f.normalization && show(f.normalized_value) !== show(f.value) && (

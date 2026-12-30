@@ -196,7 +196,11 @@ export default function MembersPage() {
         <section className="stack" aria-labelledby="members-list-title">
           <div className="section-head">
             <h2 id="members-list-title">
-              {loaded ? count(members.length, "persona entra", "personas entran") + " a esta oficina" : "Buscando a las personas"}
+              {!loaded
+                ? "Buscando a las personas"
+                : members.length === 0
+                  ? "Quién entra a esta oficina"
+                  : `${count(members.length, "persona entra", "personas entran")} a esta oficina`}
             </h2>
           </div>
           {loaded && members.length === 0 && (

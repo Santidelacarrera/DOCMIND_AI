@@ -82,7 +82,7 @@ export const ACTION_LABELS: Record<ActionType, string> = {
   add_tag: "etiquetar el documento como",
   set_category: "clasificar el documento como",
   request_approval: "pedir aprobación",
-  send_webhook: "avisar a otro sistema (webhook)",
+  send_webhook: "avisar a otro sistema",
 };
 export const ACTION_TYPES = Object.keys(ACTION_LABELS) as ActionType[];
 

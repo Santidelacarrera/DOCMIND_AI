@@ -147,6 +147,20 @@
   min-height: 42px;
 }
 
+.schemas-field-main .toolbar {
+  flex-wrap: nowrap;
+  min-height: 42px;
+}
+
+.schemas-field .btn-ghost:disabled {
+  background: transparent;
+}
+
+.schemas-columns > p {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
 .schemas-field-more > summary {
   width: fit-content;
   color: var(--pen);
@@ -216,9 +230,20 @@
 }
 
 @media (max-width: 560px) {
-  .schemas-pair,
-  .schemas-field-main {
+  .schemas-pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* El dato ocupa el ancho; lo demás va de a dos. */
+  .schemas-field-main label:first-child:not(:nth-last-child(3)) {
+    grid-column: 1 / -1;
+  }
+
+  .schemas-field-main .toolbar {
+    grid-column: auto;
+    justify-self: end;
+    margin: 0 -6px 0 0;
+    gap: 0;
   }
 
   .schemas-save label {

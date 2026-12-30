@@ -25,7 +25,7 @@ export const pages = [
   { name: "datos-error", path: "/schemas", do: async (p) => {
     await p.getByRole("button", { name: "Agregar dato" }).click();
     await p.getByLabel("Qué es").last().selectOption("list");
-    await p.getByRole("button", { name: "Guardar lista" }).click(); await p.waitForTimeout(300); } },
+    await p.getByLabel("Nombre de la lista").fill("Compras"); await p.getByRole("button", { name: "Guardar lista" }).click(); await p.waitForTimeout(300); } },
   { name: "datos-json", path: "/schemas", only: "pc", do: async (p) => { await p.getByText("Para quien conecta otros sistemas").click(); await p.getByRole("button", { name: "Editar el JSON" }).click(); } },
   { name: "datos-vacio", path: "/schemas", do: as("o2"), full: false },
   { name: "reglas", path: "/automations", do: async (p) => {
@@ -48,6 +48,7 @@ export const pages = [
     await p.getByLabel("Acción 2", { exact: true }).selectOption("send_webhook");
     await p.getByLabel("Webhook registrado").selectOption("h1");
     await p.waitForTimeout(200); } },
+  { name: "reglas-aprobacion", path: "/automations", full: false, do: async (p) => { await p.getByText("Probarla con un documento").nth(2).click(); await p.getByText("Escribir una regla").click(); await p.getByLabel("Cuando", { exact: true }).selectOption("approval.completed"); await p.getByRole("button", { name: "Agregar una condición" }).click(); await p.getByLabel("Condición 1", { exact: true }).selectOption("approval_outcome"); await p.getByLabel("Acción 1", { exact: true }).selectOption("set_category"); await p.getByLabel("Tipo que le pone").selectOption("*"); } },
   { name: "reglas-vacio", path: "/automations", do: as("o2") },
   { name: "reglas-miembro", path: "/automations", do: as("o3"), full: false },
   { name: "registro", path: "/audit" },

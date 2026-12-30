@@ -335,7 +335,9 @@ export default function ClassificationPage() {
                         </div>
                       </div>
                       <span>
-                        {item.category ? (
+                        {item.category === "general" ? (
+                          <mark>No se reconoció el tipo</mark>
+                        ) : item.category ? (
                           <>
                             Parece <mark>{categoryName(item.category)}</mark>
                           </>

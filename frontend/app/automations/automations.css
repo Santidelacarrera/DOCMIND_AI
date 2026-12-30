@@ -97,12 +97,25 @@
 .automations-parts select,
 .automations-parts input {
   width: auto;
-  flex: 0 1 230px;
+  flex: 0 1 210px;
   min-width: 0;
 }
 
+.automations-parts .narrow {
+  flex-basis: 145px;
+}
+
+.automations-parts .compare {
+  flex-basis: 176px;
+}
+
+.automations-parts .note {
+  order: 1;
+  flex-basis: 100%;
+}
+
 .automations-parts select.wide {
-  flex-basis: 330px;
+  flex-basis: 300px;
 }
 
 .automations-parts .short {
@@ -134,6 +147,11 @@
   max-width: 230px;
 }
 
+.automations-runs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .automations-runs a {
   color: var(--pen);
 }
@@ -160,6 +178,8 @@
   .automations-parts select,
   .automations-parts input,
   .automations-parts select.wide,
+  .automations-parts .narrow,
+  .automations-parts .compare,
   .automations-try select {
     flex: 1 1 100%;
   }

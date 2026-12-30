@@ -35,8 +35,8 @@
   font-weight: 700;
 }
 
-.projects-new {
-  gap: 12px;
+.new-project .projects-new {
+  gap: 14px;
 }
 
 .projects-new .btn-secondary {
@@ -86,4 +86,9 @@
   .projects-grant .btn-secondary {
     justify-self: start;
   }
+}
+
+.projects-access li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }

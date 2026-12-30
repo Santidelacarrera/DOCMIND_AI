@@ -527,7 +527,7 @@ export default function AutomationsPage() {
                     {row.type === "low_confidence" && (
                       <>
                         <label className="short">
-                          Datos dudosos, desde
+                          Datos dudosos, al menos
                           <input
                             type="number"
                             min={1}
@@ -546,7 +546,7 @@ export default function AutomationsPage() {
                             placeholder="0,7"
                           />
                         </label>
-                        <span className="quiet">La confianza va de 0 a 1. Si lo dejas vacío, se usa la de siempre.</span>
+                        <span className="quiet note">La confianza va de 0 a 1. Si lo dejas vacío, se usa la de siempre.</span>
                       </>
                     )}
                     {row.type === "field" && (
@@ -561,6 +561,7 @@ export default function AutomationsPage() {
                         />
                         <select
                           aria-label="Qué clase de dato es"
+                          className="narrow"
                           value={row.valueKind}
                           onChange={(e) =>
                             updateCondition(i, {
@@ -576,6 +577,7 @@ export default function AutomationsPage() {
                         </select>
                         <select
                           aria-label="Comparación"
+                          className="compare"
                           value={row.op}
                           onChange={(e) => updateCondition(i, { op: e.target.value })}
                         >
@@ -589,6 +591,7 @@ export default function AutomationsPage() {
                         </select>
                         <input
                           aria-label="Valor"
+                          className="narrow"
                           type={row.valueKind === "date" ? "date" : "text"}
                           inputMode={row.valueKind === "number" ? "decimal" : undefined}
                           value={row.value}
@@ -624,6 +627,7 @@ export default function AutomationsPage() {
                   <Line key={i} word={i === 0 ? "entonces" : "y"}>
                     <select
                       aria-label={`Acción ${i + 1}`}
+                      className="wide"
                       value={row.type}
                       onChange={(e) => updateAction(i, emptyAction(e.target.value as ActionType))}
                     >
@@ -653,7 +657,7 @@ export default function AutomationsPage() {
                           other="Otro, por su código"
                           placeholder="orden_compra"
                         />
-                        <span className="quiet">Si una persona ya eligió el tipo, no se cambia.</span>
+                        <span className="quiet note">Si una persona ya eligió el tipo, no se cambia.</span>
                       </>
                     )}
                     {row.type === "request_approval" && (
