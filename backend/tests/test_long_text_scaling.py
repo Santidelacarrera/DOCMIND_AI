@@ -1,15 +1,18 @@
-"""Long texts: e-mail patterns and PII span selection scale linearly, and docx / csv pages never
-carry a single line longer than an estimated page (same rule as plain text)."""
+"""Long texts: e-mail and amount patterns, entity detection and PII span selection scale
+linearly; values in long docx / csv lines stay whole and are masked; the csv header repeated on
+later pages is capped; csv files the reader refuses are reported as invalid."""
 
+import csv
 import random
 import time
 from collections.abc import Sequence
 
 import pytest
 
-from app import intelligence
+from app import clause_compare, intelligence
 from app.ingestion import docx, formats, pii
 from app.ingestion.docxgen import docx_bytes
+from app.ingestion.entities import RuleEntityDetector
 from app.ingestion.pii import Span
 
 PAGE = formats.ESTIMATED_PAGE_CHARS
@@ -23,6 +26,9 @@ LONG_TEXTS = {
     "after_at": "x@" + "1." * (LONG // 2),
     "many_at": "a@" * (LONG // 2),
     "mixed": "ab1-." * (LONG // 5),
+    "grouped_digits": "123 " * (LONG // 4),
+    "grouped_digits_dots": "123." * (LONG // 4),
+    "many_labels": ("a@" + "b1." * 35) * (LONG // 107),
 }
 
 
@@ -55,6 +61,46 @@ def test_pii_detect_scales_linearly(shape: str) -> None:
     assert _elapsed(pii.detect, LONG_TEXTS[shape]) < TIME_LIMIT_S
 
 
+@pytest.mark.parametrize("shape", sorted(LONG_TEXTS))
+def test_amount_pattern_scales_linearly(shape: str) -> None:
+    text = LONG_TEXTS[shape]
+    assert _elapsed(lambda t: list(intelligence._AMOUNT_RE.finditer(t)), text) < TIME_LIMIT_S
+
+
+@pytest.mark.parametrize("shape", sorted(LONG_TEXTS))
+def test_clause_compare_amount_pattern_scales_linearly(shape: str) -> None:
+    text = LONG_TEXTS[shape]
+    assert _elapsed(lambda t: list(clause_compare._AMOUNT_RE.finditer(t)), text) < TIME_LIMIT_S
+
+
+@pytest.mark.parametrize("shape", sorted(LONG_TEXTS))
+def test_rule_entity_detector_scales_linearly(shape: str) -> None:
+    assert _elapsed(RuleEntityDetector().detect, LONG_TEXTS[shape]) < TIME_LIMIT_S
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Total USD 1.500 a pagar", ["USD 1.500"]),
+        ("Monto $1,234,567.89 neto", ["$1,234,567.89"]),
+        ("Saldo € 12.000,50 al cierre", ["€ 12.000,50"]),
+        ("Pago de 1 500 000 CLP en marzo", ["1 500 000 CLP"]),
+        ("Ajuste -2.000 EUR aplicado", ["-2.000 EUR"]),
+        ("Cuota £99 mensual", ["£99"]),
+        ("Valor UF 1.234,56 reajustable", ["UF 1.234,56"]),
+        ("Capital 1.234.567.890 usd", ["1.234.567.890 usd"]),
+        (
+            "Tope $ 123.456.789.012.345.678.901.234.567 fijo",
+            ["$ 123.456.789.012.345.678.901.234.567"],
+        ),
+        ("Dos montos: USD 10 y 20 EUR", ["USD 10", "20 EUR"]),
+        ("Sin moneda 1.234.567 ni signo", []),
+    ],
+)
+def test_common_amounts_are_found_as_before(text: str, expected: list[str]) -> None:
+    assert [m.group(0) for m in intelligence._AMOUNT_RE.finditer(text)] == expected
+
+
 def test_email_that_starts_where_another_ends_is_still_found() -> None:
     text = "ana@uno.cl1beto@dos.cl y caro@tres.com-dani@cuatro.org"
     found = [m.group(0) for m in pii.EMAIL_PATTERN.finditer(text)]
@@ -73,7 +119,7 @@ def test_email_that_starts_where_another_ends_is_still_found() -> None:
         "first+tag@mail.sub.example.travel",
         "x" * 64 + "@example.com",
         "user@" + "d" * 63 + ".com",
-        "user@a.b.c.d.e.f.g.h.i.example.com",
+        "user@" + ".".join(f"l{i}" for i in range(29)) + ".example.com",
     ],
 )
 def test_common_addresses_still_match_whole(address: str) -> None:
@@ -170,47 +216,59 @@ def test_span_selection_scales_with_many_findings() -> None:
     assert len(spans) == LONG // 20
 
 
-# --------------------------------------------------------------------- docx / csv lines
-def _longest_line(pages: Sequence[str]) -> int:
-    return max(len(line) for p in pages for line in p.split("\n"))
+# --------------------------------------------------------------------- values in long lines
+EMAIL = "maria.fernandez@example.org"
+RUT = "12.345.678-5"
+CARD = "4111 1111 1111 1111"
 
 
-def test_docx_long_line_is_cut_like_plain_text() -> None:
+def _line_with_value_at(value: str, position: int = PAGE - 10) -> str:
+    # The value starts a few characters before the 3.000th character of the line and ends after it.
+    return "x" * position + " " + value + " " + "y" * 50
+
+
+def _pages_for(fmt: str, line: str) -> list[str]:
+    if fmt == "docx":
+        return docx.extract_docx(docx_bytes([["Inicio", line, "Fin"]])).pages
+    if fmt == "docx_explicit":
+        return docx.extract_docx(docx_bytes([["Portada"], [line], ["Cierre"]])).pages
+    return formats.extract_csv(f"id;nota\n1;{line}\n2;fin\n".encode()).pages
+
+
+@pytest.mark.parametrize("fmt", ["docx", "docx_explicit", "csv"])
+@pytest.mark.parametrize(
+    ("value", "kind"), [(EMAIL, "EMAIL"), (RUT, "CL_RUT"), (CARD, "CREDIT_CARD")]
+)
+@pytest.mark.parametrize("position", [PAGE - 20, PAGE - 5, PAGE])
+def test_value_near_the_3000th_character_stays_whole_and_is_masked(
+    fmt: str, value: str, kind: str, position: int
+) -> None:
+    line = _line_with_value_at(value, position)
+    pages = _pages_for(fmt, line)
+    holding = [p for p in pages if line in p]
+    assert len(holding) == 1
+    masked = pii.PiiMasker().mask(holding[0])
+    assert masked.counts.get(kind) == 1
+    assert value not in masked.text
+    for p in pages:
+        assert value not in pii.PiiMasker().mask(p).text
+
+
+def test_docx_long_line_is_kept_whole() -> None:
     line = "".join(chr(ord("a") + i % 26) for i in range(PAGE * 4 + 123))
     result = docx.extract_docx(docx_bytes([["Encabezado", line, "Cierre"]]))
-    txt = formats.extract_txt(f"Encabezado\n{line}\nCierre".encode())
     assert result.page_basis == "estimated"
-    assert result.pages == txt.pages
-    assert _longest_line(result.pages) <= PAGE
-    assert line in "".join(result.pages).replace("\n", "").replace("Encabezado", "").replace(
-        "Cierre", ""
-    )
+    assert any(line in p.split("\n") for p in result.pages)
 
 
-def test_docx_explicit_page_with_long_line_keeps_its_page_and_all_text() -> None:
-    line = "b" * (PAGE * 3 + 7)
-    result = docx.extract_docx(docx_bytes([["Portada"], [line]]))
-    assert result.page_basis == "explicit" and len(result.pages) == 2
-    assert _longest_line(result.pages) <= PAGE
-    assert result.pages[1].replace("\n", "") == line
-
-
-def test_csv_long_row_is_cut_and_keeps_all_text() -> None:
+def test_csv_long_row_is_kept_whole() -> None:
     cell = "c" * (PAGE * 3 + 50)
     data = f"id;nota\n1;corta\n2;{cell}\n3;otra\n".encode()
     result = formats.extract_csv(data)
-    assert _longest_line(result.pages) <= PAGE
-    body = "".join(line for p in result.pages for line in p.split("\n") if line != "id | nota")
-    assert "1 | corta" in body and "3 | otra" in body
-    assert f"2 | {cell}" in body
+    lines = [line for p in result.pages for line in p.split("\n")]
+    assert f"2 | {cell}" in lines
+    assert "1 | corta" in lines and "3 | otra" in lines
     assert all(p.startswith("id | nota") for p in result.pages)
-
-
-def test_csv_single_long_row_is_cut_and_keeps_all_text() -> None:
-    row = ",".join(["d" * 1000] * 10)
-    result = formats.extract_csv(row.encode())
-    assert _longest_line(result.pages) <= PAGE
-    assert "".join(result.pages).replace("\n", "") == " | ".join(["d" * 1000] * 10)
 
 
 def test_csv_short_rows_are_unchanged() -> None:
@@ -219,3 +277,79 @@ def test_csv_short_rows_are_unchanged() -> None:
     assert result.pages == [
         "item | amount | currency\nConsulting | 1500 | USD\nSupport | 500 | USD"
     ]
+
+
+# --------------------------------------------------------------------- csv repeated header
+def _long_header(columns: int = 100) -> tuple[str, str]:
+    names = [f"columna_{i:03d}_" + "n" * 40 for i in range(columns)]
+    return ";".join(names), " | ".join(names)
+
+
+def _total_chars(pages: Sequence[str]) -> int:
+    return sum(len(p) for p in pages)
+
+
+def test_csv_long_header_with_many_short_rows_stays_bounded() -> None:
+    raw_header, header = _long_header()
+    assert len(header) > PAGE
+    data = (raw_header + "\n" + "\n".join(f"{i};ok" for i in range(5000)) + "\n").encode()
+    result = formats.extract_csv(data)
+    assert _total_chars(result.pages) <= 3 * len(data)
+    # The whole header once, at the top of the first page; later pages start with the cut copy.
+    assert result.pages[0].split("\n")[0] == header
+    assert sum(p.count(header) for p in result.pages) == 1
+    label = formats._repeated_header(header.split(" | "))
+    assert label.endswith(formats.CSV_HEADER_CUT_MARK)
+    assert len(label) <= formats.CSV_REPEATED_HEADER_CHARS
+    assert header.startswith(label.removesuffix(formats.CSV_HEADER_CUT_MARK) + " | ")
+    assert all(p.split("\n")[0] == label for p in result.pages[1:])
+    rows = [line for p in result.pages for line in p.split("\n") if line.endswith(" | ok")]
+    assert rows == [f"{i} | ok" for i in range(5000)]
+
+
+def test_csv_long_header_with_a_long_row_stays_bounded() -> None:
+    raw_header, header = _long_header()
+    cell = " ".join("palabra" for _ in range(PAGE))
+    data = f"{raw_header}\n1;{cell}\n2;corta\n".encode()
+    result = formats.extract_csv(data)
+    assert _total_chars(result.pages) <= 3 * len(data)
+    lines = [line for p in result.pages for line in p.split("\n")]
+    assert lines.count(header) == 1
+    assert f"1 | {cell}" in lines and "2 | corta" in lines
+
+
+def test_csv_medium_header_is_whole_on_the_first_page_and_cut_on_later_ones() -> None:
+    names = [f"campo_{i:02d}" for i in range(60)]
+    raw_header, header = ";".join(names), " | ".join(names)
+    assert formats.CSV_REPEATED_HEADER_CHARS < len(header) <= PAGE
+    data = (raw_header + "\n" + "\n".join(f"{i};v" for i in range(300)) + "\n").encode()
+    result = formats.extract_csv(data)
+    assert result.pages[0].split("\n")[0] == header
+    assert len(result.pages) > 1
+    label = formats._repeated_header(names)
+    assert all(p.split("\n")[0] == label for p in result.pages[1:])
+    rows = [line for p in result.pages for line in p.split("\n") if line.endswith(" | v")]
+    assert rows == [f"{i} | v" for i in range(300)]
+
+
+def test_csv_short_header_is_repeated_whole() -> None:
+    data = ("id;nota\n" + "\n".join(f"{i};v" for i in range(300)) + "\n").encode()
+    result = formats.extract_csv(data)
+    assert len(result.pages) > 1
+    assert all(p.split("\n")[0] == "id | nota" for p in result.pages)
+
+
+def test_csv_repeated_header_keeps_whole_columns_only() -> None:
+    assert formats._repeated_header(["a" * 300, "b"]) == formats.CSV_HEADER_CUT_MARK.strip()
+    cells = ["x" * 90, EMAIL, "z" * 90]
+    label = formats._repeated_header(cells)
+    assert label == " | ".join(cells[:2]) + formats.CSV_HEADER_CUT_MARK
+    assert len(label) <= formats.CSV_REPEATED_HEADER_CHARS
+
+
+# --------------------------------------------------------------------- csv fields the reader refuses
+def test_csv_field_above_the_reader_limit_is_reported_as_invalid() -> None:
+    data = ("id;nota\n1;" + "z" * (csv.field_size_limit() + 10) + "\n").encode()
+    with pytest.raises(formats.UnsafeFormat) as excinfo:
+        formats.extract_csv(data, max_chars=len(data) + 10)
+    assert excinfo.value.code == "DOCUMENT_INVALID"

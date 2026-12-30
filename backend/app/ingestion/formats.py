@@ -50,6 +50,10 @@ MAX_ZIP_RATIO = 200
 MAX_CSV_ROWS = 50_000
 MAX_CSV_COLS = 200
 MAX_XLSX_ROWS_PER_PAGE = 80
+# CSV: the header goes whole on the first page; later pages repeat it cut to about this many
+# characters, at a column boundary, followed by CSV_HEADER_CUT_MARK.
+CSV_REPEATED_HEADER_CHARS = 200
+CSV_HEADER_CUT_MARK = " …"
 MAX_IMAGE_PIXELS = 25_000_000
 
 _BINARY_SIGNATURES = (
@@ -195,23 +199,36 @@ def _split_estimated_pages(text: str, *, max_chars: int = ESTIMATED_PAGE_CHARS) 
     return [p for p in pages if p], "estimated"
 
 
-def _cut_line(line: str, max_chars: int = ESTIMATED_PAGE_CHARS) -> list[str]:
-    """``line`` in consecutive pieces of at most ``max_chars`` characters (nothing dropped)."""
-    if len(line) <= max_chars:
-        return [line]
-    return [line[i : i + max_chars] for i in range(0, len(line), max_chars)]
-
-
-def _wrap_long_line(line: str, max_chars: int = ESTIMATED_PAGE_CHARS) -> str:
-    return "\n".join(_cut_line(line, max_chars))
-
-
 def extract_txt(content: bytes, *, mime_type: str = TXT_MIME, max_chars: int = 500_000) -> ExtractedContent:
     _assert_plain_text_bytes(content)
     decoded = _decode_text(content)[:max_chars]
     pages, basis = _split_estimated_pages(decoded)
     fmt = "md" if mime_type == MD_MIME else "txt"
     return ExtractedContent(fmt, mime_type, pages, page_basis=basis)
+
+
+def _repeated_header(cells: list[str], max_chars: int = CSV_REPEATED_HEADER_CHARS) -> str:
+    """The CSV header as repeated on the second and later pages.
+
+    A header of at most ``max_chars`` characters is repeated whole, as before. A longer one keeps
+    the leading columns that fit (whole cells only, so a value is never cut in half) followed by
+    ``CSV_HEADER_CUT_MARK``; when not even the first column fits, only the mark is repeated.
+    """
+    header = " | ".join(cells)
+    if len(header) <= max_chars:
+        return header
+    budget = max_chars - len(CSV_HEADER_CUT_MARK)
+    kept: list[str] = []
+    used = 0
+    for cell in cells:
+        extra = len(cell) + (3 if kept else 0)
+        if used + extra > budget:
+            break
+        kept.append(cell)
+        used += extra
+    if not kept:
+        return CSV_HEADER_CUT_MARK.strip()
+    return " | ".join(kept) + CSV_HEADER_CUT_MARK
 
 
 def extract_csv(content: bytes, *, max_chars: int = 500_000) -> ExtractedContent:
@@ -230,32 +247,43 @@ def extract_csv(content: bytes, *, max_chars: int = 500_000) -> ExtractedContent
 
     reader = csv.reader(io.StringIO(decoded), delimiter=delimiter)
     rows: list[list[str]] = []
-    for idx, row in enumerate(reader):
-        if idx >= MAX_CSV_ROWS:
-            break
-        trimmed = [cell.strip() for cell in row[:MAX_CSV_COLS]]
-        if any(trimmed):
-            rows.append(trimmed)
+    try:
+        for idx, row in enumerate(reader):
+            if idx >= MAX_CSV_ROWS:
+                break
+            trimmed = [cell.strip() for cell in row[:MAX_CSV_COLS]]
+            if any(trimmed):
+                rows.append(trimmed)
+    except csv.Error:
+        # The csv module refuses some files (for instance a field above its size limit): the file
+        # is reported as unreadable instead of failing the job with an unexpected error.
+        raise UnsafeFormat("DOCUMENT_INVALID") from None
     if not rows:
         raise UnsafeFormat("NO_TEXT")
 
-    header = _wrap_long_line(" | ".join(rows[0]))
-    # A row longer than an estimated page is cut into pieces of ESTIMATED_PAGE_CHARS, as plain
-    # text is, so no page carries a single oversized line; every character is kept.
-    body_rows = [piece for r in rows[1:] for piece in _cut_line(" | ".join(r))]
-    if not body_rows:
-        body_rows = _cut_line(" | ".join(rows[0]))
+    header = " | ".join(rows[0])
+    body_rows = [" | ".join(r) for r in rows[1:]] or [header]
+    # The whole header is the first line of the first page, whatever its length. When it is
+    # longer than a page, that page still takes one row and the next row starts a new page (the
+    # break below needs at least one row on the page), so the full header appears exactly once.
+    # Later pages repeat it cut by _repeated_header, so the copies stay small next to their rows.
+    first_header = header if len(rows) > 1 else None
+    later_header = _repeated_header(rows[0]) if len(rows) > 1 else None
     pages: list[str] = []
-    current_lines: list[str] = [header] if len(rows) > 1 else []
-    current_len = len(header) + 1 if len(rows) > 1 else 0
+    current_lines: list[str] = [first_header] if first_header is not None else []
+    current_len = len(first_header) + 1 if first_header is not None else 0
+    rows_on_page = 0
     for line in body_rows:
-        if len(current_lines) > 1 and (
-            current_len + len(line) + 1 > ESTIMATED_PAGE_CHARS or len(current_lines) >= MAX_XLSX_ROWS_PER_PAGE + 1
+        if rows_on_page and (
+            current_len + len(line) + 1 > ESTIMATED_PAGE_CHARS
+            or rows_on_page >= MAX_XLSX_ROWS_PER_PAGE
         ):
             pages.append("\n".join(current_lines))
-            current_lines = [header] if len(rows) > 1 else []
-            current_len = len(header) + 1 if len(rows) > 1 else 0
+            current_lines = [later_header] if later_header is not None else []
+            current_len = len(later_header) + 1 if later_header is not None else 0
+            rows_on_page = 0
         current_lines.append(line)
+        rows_on_page += 1
         current_len += len(line) + 1
     if current_lines:
         pages.append("\n".join(current_lines))

@@ -99,11 +99,11 @@ class Rule:
 
 
 # E-mail address. Every part has an upper bound (local part 64, each domain label 63, at most
-# ten labels, TLD 63) so the work per starting position stays constant and the scan of a long
-# text without spaces stays linear. No lookbehind: an address that starts right where another
-# one ends is still found.
+# thirty labels before the TLD, TLD 63) so the work per starting position stays constant and the
+# scan of a long text without spaces stays linear. No lookbehind: an address that starts right
+# where another one ends is still found.
 EMAIL_PATTERN = re.compile(
-    r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,9}\.[A-Za-z]{2,63}"
+    r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,29}\.[A-Za-z]{2,63}"
 )
 
 

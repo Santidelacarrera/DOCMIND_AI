@@ -156,9 +156,11 @@ _DATE_RE = re.compile(
     r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:de\s+)?\d{4})\b",
     re.IGNORECASE,
 )
+# Amount with a currency before or after it. The groups of three digits are capped at eight
+# (amounts up to the 10^26 range), so the work per starting position stays bounded.
 _AMOUNT_RE = re.compile(
-    r"(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN|\$|€|£)\s*-?\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?"
-    r"|-?\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN)\b",
+    r"(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN|\$|€|£)\s*-?\d{1,3}(?:[.,\s]\d{3}){0,8}(?:[.,]\d{1,2})?"
+    r"|-?\d{1,3}(?:[.,\s]\d{3}){0,8}(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN)\b",
     re.IGNORECASE,
 )
 _EMAIL_RE = EMAIL_PATTERN  # one bounded definition shared with PII masking
