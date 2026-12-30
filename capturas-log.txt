@@ -1,0 +1,60 @@
+PALABRAS ajustes pc 54
+PALABRAS ajustes-codigo pc 121
+PALABRAS ajustes-vacio pc 87
+PALABRAS ajustes-lector pc 60
+PALABRAS ajustes-abierto pc 120
+PALABRAS conexiones pc 43
+PALABRAS conexiones-abierta pc 192
+PALABRAS conexiones-vacio pc 43
+PALABRAS conexiones-clave pc 57
+CONSOLA conexiones-sin-permiso Failed to load resource: the server responded with a status of 403 (Forbidden)
+PALABRAS conexiones-sin-permiso pc 18
+PALABRAS pasos-nuevo pc 51
+PALABRAS pasos pc 91
+PALABRAS pasos-listo pc 38
+PALABRAS entrar pc 14
+CONSOLA entrar-codigo Failed to load resource: the server responded with a status of 401 (Unauthorized)
+PALABRAS entrar-codigo pc 36
+PALABRAS clave pc 17
+PALABRAS clave-enviada pc 32
+PALABRAS clave-enlace pc 19
+PALABRAS invitacion pc 27
+CONSOLA invitacion-codigo Failed to load resource: the server responded with a status of 403 (Forbidden)
+PALABRAS invitacion-codigo pc 57
+PALABRAS privacidad pc 151
+PALABRAS privacidad-abierta pc 267
+PALABRAS privacidad-borrar pc 199
+CONSOLA privacidad-publica Failed to load resource: the server responded with a status of 401 (Unauthorized)
+PALABRAS privacidad-publica pc 54
+PALABRAS ajustes cel 54
+PALABRAS ajustes-codigo cel 121
+PALABRAS ajustes-vacio cel 87
+PALABRAS ajustes-abierto cel 120
+PALABRAS ajustes-activada cel 65
+PALABRAS conexiones cel 43
+PALABRAS conexiones-abierta cel 192
+PALABRAS conexiones-vacio cel 43
+PALABRAS conexiones-clave cel 57
+CONSOLA conexiones-sin-permiso Failed to load resource: the server responded with a status of 403 (Forbidden)
+PALABRAS conexiones-sin-permiso cel 18
+PALABRAS pasos-nuevo cel 51
+PALABRAS pasos cel 91
+PALABRAS pasos-listo cel 38
+PALABRAS pasos-uno cel 64
+PALABRAS entrar cel 14
+CONSOLA entrar-codigo Failed to load resource: the server responded with a status of 401 (Unauthorized)
+PALABRAS entrar-codigo cel 36
+CONSOLA entrar-error Failed to load resource: the server responded with a status of 401 (Unauthorized)
+PALABRAS entrar-error cel 18
+PALABRAS clave cel 17
+PALABRAS clave-enviada cel 32
+PALABRAS clave-enlace cel 19
+PALABRAS clave-codigo cel 29
+PALABRAS invitacion cel 27
+CONSOLA invitacion-codigo Failed to load resource: the server responded with a status of 403 (Forbidden)
+PALABRAS invitacion-codigo cel 57
+PALABRAS privacidad cel 151
+PALABRAS privacidad-abierta cel 267
+PALABRAS privacidad-borrar cel 199
+CONSOLA privacidad-publica Failed to load resource: the server responded with a status of 401 (Unauthorized)
+PALABRAS privacidad-publica cel 54
