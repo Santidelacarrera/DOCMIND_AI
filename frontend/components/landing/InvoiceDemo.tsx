@@ -107,7 +107,7 @@ export default function InvoiceDemo({ children }: { children: ReactNode }) {
         </table>
 
         <div className="inv-bottom">
-          <figcaption>Ejemplo: esta factura y sus datos son inventados.</figcaption>
+          <figcaption>Factura inventada</figcaption>
           <dl className="inv-totals">
             <div>
               <dt>Neto</dt>
@@ -128,7 +128,7 @@ export default function InvoiceDemo({ children }: { children: ReactNode }) {
       <div className="demo-side">
         {children}
         <div className="reading">
-          <p id="reading-title">Lo que leyó DocuMind. Toca un dato y mira de dónde salió.</p>
+          <p id="reading-title">Toca un dato y mira de dónde salió</p>
           <ul aria-labelledby="reading-title">
             {FIELDS.map((f) => {
               const doubtful = f.id === "folio" && folio === null;
@@ -141,7 +141,7 @@ export default function InvoiceDemo({ children }: { children: ReactNode }) {
                   </button>
                   {doubtful && (
                     <div className="ask">
-                      <span>El timbre tapa el último número. ¿Cuál es?</span>
+                      <span>El timbre tapa un número. ¿Cuál es?</span>
                       <button
                         type="button"
                         onClick={() => {
