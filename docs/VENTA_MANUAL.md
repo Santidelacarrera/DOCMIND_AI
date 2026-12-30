@@ -27,11 +27,11 @@ python scripts/set_plan.py --owner-email duena@example.com --plan PROFESSIONAL -
   --until 2027-01-31 --reference TRF-000123 --amount 141550 --currency CLP
 ```
 
-- `--until` es el último día pagado. Sin esa opción se cuenta un mes (o un año) desde hoy.
+- `--until` es el último día pagado, completo hasta las 23:59 de Chile. Sin esa opción se cuenta un mes (o un año) desde hoy.
 - `--reference` identifica la venta: el número de la transferencia o de la factura. Repetir el mismo comando no registra la venta dos veces ni cambia el plan, y la misma referencia con otros datos se rechaza.
 - `--amount` va sin separador de miles: `141550` en CLP; `149.50` en USD o UF.
 - Si la persona es dueña de más de una organización, el script las muestra y no escribe nada. Repite con `--organization-id`.
-- Para corregir el plan o la fecha de una venta ya registrada, repite el comando sin `--reference` ni `--amount`.
+- Para corregir el plan o la fecha de una venta ya registrada, repite el comando sin `--reference` ni `--amount`, y siempre con `--until`. Sin `--until`, repetir el mismo plan cuenta como renovación: corregir solo el ciclo sumaría un período más al actual.
 
 Para ENTERPRISE, agrega los límites pactados. Lo que no indiques queda con el valor del plan, y `null` significa sin límite:
 
@@ -55,7 +55,7 @@ Con el pago recibido, repite el paso 3 con la referencia nueva. Si el plan es el
 
 ## 5. Dar de baja
 
-- **La pide el cliente:** `POST /api/v1/billing/subscription/cancel` al final del período. Conserva el plan hasta el último día pagado y después quedan los límites de Free, sin que tengas que hacer nada.
+- **La pide el cliente:** en Facturación, «Cancelar al terminar el período» (`POST /api/v1/billing/subscription/cancel`). Conserva el plan hasta el último día pagado y después quedan los límites de Free, sin que tengas que hacer nada.
 - **La haces tú, de inmediato:** `python scripts/set_plan.py --organization-id <ORG_ID> --plan FREE --yes`.
 
 La baja no borra documentos. Con más documentos que los que permite Free, la organización los sigue viendo, pero no puede subir otros. Para un reembolso, devuelve el dinero por transferencia y emite la nota de crédito en tu sistema de facturación: DocuMind no registra ni ejecuta ese movimiento.

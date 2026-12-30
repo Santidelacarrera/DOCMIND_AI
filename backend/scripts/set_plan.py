@@ -32,6 +32,7 @@ from dataclasses import fields
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -52,6 +53,7 @@ from app.models import (
 
 MAX_AMOUNT = 2_147_483_647  # billing_transactions.amount_cents is a 32-bit integer column
 MAX_REFERENCE = 100
+CHILE = ZoneInfo("America/Santiago")  # the last day paid is a Chilean calendar day
 GATEWAYS = ("stripe", "mercadopago", "transbank")
 
 
@@ -106,7 +108,11 @@ def parse_custom_limits(raw: str) -> dict[str, Any] | None:
 
 
 def _end_of_day(day: date) -> datetime:
-    return datetime.combine(day, time(23, 59, 59), tzinfo=UTC)
+    return datetime.combine(day, time(23, 59, 59), tzinfo=CHILE).astimezone(UTC)
+
+
+def _cycle(sub: OrganizationSubscription) -> str:
+    return "annual" if sub.billing_cycle == "annual" else "monthly"
 
 
 def _find_organization(db: Session, organization_id: uuid.UUID | None, owner_email: str | None) -> Organization:
@@ -140,7 +146,7 @@ def _summary(db: Session, org: Organization) -> dict[str, Any]:
     return {
         "plan": spec.code,
         "status": plans.effective_status(sub) if sub is not None else "active",
-        "billing_cycle": sub.billing_cycle if sub is not None else "monthly",
+        "billing_cycle": _cycle(sub) if sub is not None else "monthly",
         "payment_provider": sub.payment_provider if sub is not None else "none",
         "period_end": as_aware_utc(end).isoformat() if end is not None else None,
     }
@@ -212,7 +218,7 @@ def set_plan(
             start = now
             if (sub.plan, sub.payment_provider) == (plan, plans.MANUAL_PROVIDER) and plans.has_service(sub):
                 start = max(now, as_aware_utc(sub.current_period_end or now))
-            period_end = _end_of_day(plans.paid_period_end(cycle, start).date())
+            period_end = _end_of_day(plans.paid_period_end(cycle, start.astimezone(CHILE)).date())
         if custom_limits is not None or sub.plan != plan:
             sub.custom_limits = limits
         sub.plan = plan
@@ -274,7 +280,7 @@ def list_due(days: int) -> dict[str, Any]:
                 "organization_id": str(org.id),
                 "organization": org.name,
                 "plan": sub.plan,
-                "billing_cycle": sub.billing_cycle,
+                "billing_cycle": _cycle(sub),
                 "payment_provider": sub.payment_provider,
                 "period_end": end.isoformat(),
                 "ended": end <= now,

@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -66,6 +67,10 @@ def _period_end(org: str) -> datetime:
     return as_aware_utc(end)
 
 
+def _last_day(org: str) -> datetime:
+    return _period_end(org).astimezone(ZoneInfo("America/Santiago"))
+
+
 def _day(days: int) -> str:
     return (utcnow() + timedelta(days=days)).date().isoformat()
 
@@ -96,7 +101,7 @@ def test_a_sale_activates_the_plan_and_the_customer_sees_it(
     assert sub is not None
     assert (sub.plan, sub.status, sub.billing_cycle, sub.payment_provider) == (
         "PROFESSIONAL", "active", "annual", "manual")
-    assert _period_end(acct.org).date().isoformat() == until
+    assert _last_day(acct.org).strftime("%Y-%m-%d %H:%M:%S") == f"{until} 23:59:59"  # the whole day in Chile
     assert [(t.provider, t.kind, t.external_tx_id, t.amount_cents, t.currency, t.status) for t in sales] == [
         ("manual", "manual_sale", "TRF-0001", 141550, "CLP", "succeeded")]
     assert [(a.actor_id, a.metadata_["previous_plan"], a.metadata_["plan"], a.metadata_["reference"])
@@ -137,7 +142,7 @@ def test_renewing_before_the_end_keeps_the_days_already_paid(register: Any, caps
     _run(capsys, "--organization-id", acct.org, "--plan", "STARTER",
          "--reference", "TRF-0002", "--amount", "46550", "--yes")
     expected = plans.paid_period_end("monthly", datetime(*first_end.timetuple()[:3], tzinfo=UTC)).date()
-    assert _period_end(acct.org).date() == expected
+    assert _last_day(acct.org).date() == expected
 
 
 def test_a_manual_sale_clears_a_previous_cancellation(register: Any, client: Any, capsys: Any) -> None:
