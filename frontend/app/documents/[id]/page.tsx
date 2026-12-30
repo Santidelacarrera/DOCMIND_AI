@@ -16,8 +16,9 @@ import {
 import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
-import { formatDateCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
+import { formatBytesCL, formatDateCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
 import { count, fieldLabel, toShown, toStored } from "../../../lib/fieldLabels";
+import { looseRemarks, reviewHeading, type ValidationIssue } from "../../../lib/review";
 import { useWorkspace } from "../../../lib/workspace";
 
 // Excel first: it is what people take away. JSON is for whoever connects another system.
@@ -108,7 +109,7 @@ const KEY_FIELD_LABELS: Record<string, string> = { folio: "folio", total: "total
 type ExtractionPayload = {
   run_id: string;
   requires_review: boolean;
-  validation_issues: string[];
+  validation_issues: ValidationIssue[] | null;
   review: { status: string; pending_fields: string[]; approved_at: string | null };
   method: { kind: string; text_source: string; confidence_calibrated: boolean };
   model: string | null;
@@ -426,6 +427,7 @@ function DocumentViewerInner() {
     : pages;
   const fields = extraction?.fields ?? [];
   const doubtful = fields.filter((f) => !f.manually_verified && (f.needs_review || f.trust === "review_required"));
+  const remarks = looseRemarks(extraction?.validation_issues ?? [], fields.map((f) => f.name));
   // What the highlighter covers on the paper: the search, or else the passages nobody has confirmed yet.
   const passages = docSearch.trim() ? [docSearch] : doubtful.flatMap((f) => f.evidence.snippet ?? []);
   const visiblePage = pages.find((p) => p.page_number === activePage) ?? pages[0];
@@ -613,19 +615,14 @@ function DocumentViewerInner() {
 
           {rightTab === "fields" && (
             <div>
-              {extraction && fields.length > 0 && (
+              {/* A reading can end with no values and still wait for someone: the bar does not depend on them. */}
+              {extraction && (
                 <div className="pane-bar">
-                  <strong className="review-count">
-                    {extraction.review.status === "approved"
-                      ? "Revisado y aprobado"
-                      : doubtful.length > 0
-                        ? `${count(doubtful.length, "dato", "datos")} por confirmar`
-                        : "Todo confirmado, falta aprobar"}
-                  </strong>
+                  <strong className="review-count">{reviewHeading(extraction.review.status, doubtful.length)}</strong>
                   {extraction.review.status !== "approved" && (
                     <button
                       type="button"
-                      className={doubtful.length > 0 ? "btn-secondary" : undefined}
+                      className={doubtful.length + remarks.length > 0 ? "btn-secondary" : undefined}
                       onClick={() => void approveReview()}
                     >
                       Aprobar revisión
@@ -634,14 +631,24 @@ function DocumentViewerInner() {
                 </div>
               )}
 
+              {extraction && extraction.review.status !== "approved" && remarks.length > 0 && (
+                <ul className="review-remarks" aria-label="Observaciones de la lectura">
+                  {remarks.map((remark) => (
+                    <li key={remark}>{remark}</li>
+                  ))}
+                </ul>
+              )}
+
               {pendingRequest && extraction && extraction.fields.length > 0 && (
                 <div>
                   <AlertBanner tone="warn">{PENDING_REQUEST_CORRECTION_WARNING}</AlertBanner>
                 </div>
               )}
 
-              {!extraction || extraction.fields.length === 0 ? (
+              {!extraction ? (
                 <EmptyState title="Todavía no hay datos" description="Aparecen aquí cuando termine la lectura." />
+              ) : extraction.fields.length === 0 ? (
+                <EmptyState title="No se encontraron datos" description="La lectura terminó. Mira el documento antes de aprobar." />
               ) : (
                 extraction.fields.map((field) => {
                   const label = fieldLabel(field.name);
@@ -741,7 +748,7 @@ function DocumentViewerInner() {
                   );
                 })
               )}
-              {extraction && fields.length > 0 && !extraction.method.confidence_calibrated && (
+              {extraction && fields.length > 0 && (
                 <div className="scores">
                   <button
                     type="button"
@@ -751,7 +758,9 @@ function DocumentViewerInner() {
                   >
                     {showScores ? "Ocultar porcentajes" : "Ver porcentajes de lectura"}
                   </button>
-                  {showScores && <p className="quiet">Son una pista de un modelo no calibrado, no una garantía.</p>}
+                  {showScores && !extraction.method.confidence_calibrated && (
+                    <p className="quiet">Son una pista de un modelo no calibrado, no una garantía.</p>
+                  )}
                 </div>
               )}
             </div>
@@ -914,6 +923,12 @@ function DocumentViewerInner() {
 
           {rightTab === "metadata" && (
             <div className="stack tab-body">
+              {doc && (
+                <p className="quiet">
+                  {formatBytesCL(doc.size_bytes)}
+                  {doc.category_source && `. Tipo: ${sourceLabel(doc.category_source).toLowerCase()}`}
+                </p>
+              )}
               <form onSubmit={saveMetadata}>
                 <label>
                   Tipo de documento
