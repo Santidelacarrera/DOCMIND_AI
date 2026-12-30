@@ -8,6 +8,11 @@ It is deliberately *not* a stand-in for an LLM: it understands English and Spani
 labels and a handful of date/amount formats. Its misses (German labels, free-form
 sentences, OCR-damaged digits) are exactly what an LLM provider is expected to improve
 on -- compare with ``python -m app.evaluation --provider openai``.
+
+It is also ``LLM_PROVIDER=rules`` (development and demos only, refused in staging/production): the values
+shown then come from the document, without a key and without a model. For that use it also reads the
+fields of the built-in ``dte_cl`` and ``contract`` templates (``app.intelligence.SCHEMA_TEMPLATES``) as
+printed in Spanish. Any other field comes back empty, never guessed.
 """
 
 import re
@@ -52,7 +57,29 @@ LABELS: dict[str, list[str]] = {
     "nombre": ["señor", "senor", "señores", "cliente", "razón social receptor", "receptor"],
     "rut": ["rut receptor", "rut cliente", "rut del receptor"],
     "monto": ["monto total", "total a pagar", "total"],
+    # Built-in dte_cl and contract templates (app.intelligence.SCHEMA_TEMPLATES)
+    "emisor_rut": ["rut emisor", "rut del emisor", "rut"],
+    "fecha_vencimiento": ["fecha de vencimiento", "vencimiento"],
+    "monto_neto": ["monto neto", "neto"],
+    "monto_exento": ["monto exento", "exento"],
+    "iva": ["monto iva", "iva"],
+    "effective_date": ["fecha de inicio", "inicio de vigencia"],
+    "expiration_date": ["expiration date", "fecha de término", "término de vigencia"],
+    "governing_law": ["governing law", "ley aplicable"],
+    "contract_value": ["contract value", "valor del contrato", "valor total"],
+    "payment_terms": ["payment terms", "condiciones de pago", "forma de pago"],
 }
+# The only fields the rules read. A tenant schema can name a field anything ("amount", "text_field"): a name
+# outside this list is reported as missing, never looked up as a method of the class.
+FIELDS = frozenset({
+    "invoice_number", "invoice_date", "vendor_name", "customer_name", "currency", "total_amount", "tax_amount",
+    "effective_date", "counterparty", "term_months", "governing_law", "total_fee",
+    "applicant_name", "date_of_birth", "id_number", "email", "country",
+    "tipo_documento", "numero_documento", "fecha", "entidad", "nombre", "rut", "monto",
+    "tipo_dte", "folio", "fecha_emision", "fecha_vencimiento", "emisor_nombre", "emisor_rut",
+    "receptor_nombre", "receptor_rut", "monto_neto", "monto_exento", "iva", "monto_total",
+    "titulo", "contract_title", "expiration_date", "contract_value", "payment_terms", "termination_notice_days",
+})
 # Document types printed in capitals (often without accents on scans) -> canonical name.
 DTE_TYPES = {
     "factura electronica": "Factura Electrónica",
@@ -127,7 +154,7 @@ def _valid(year: int, month: int, day: int) -> bool:
 
 
 class RuleBasedProvider:
-    """Deterministic ``LLMProvider`` for the invoice / contract / form schemas."""
+    """Deterministic ``LLMProvider`` for the invoice / contract / form / Chilean tax document schemas."""
 
     name = "baseline-rules"
 
@@ -138,7 +165,8 @@ class RuleBasedProvider:
         fields: dict[str, Any] = {}
         confidence: dict[str, float] = {}
         for name in wanted:
-            value, score = getattr(self, f"_{name}", self._missing)(text)
+            read = getattr(self, f"_{name}") if name in FIELDS else self._missing
+            value, score = read(text)
             fields[name] = value
             confidence[name] = score
         return {"fields": fields, "confidence": confidence}
@@ -152,6 +180,14 @@ class RuleBasedProvider:
     def _text_field(text: str, name: str) -> tuple[str | None, float]:
         value, _ = _line_value(text, LABELS[name])
         return (value.strip(), 0.95) if value else (None, 0.0)
+
+    @staticmethod
+    def _date_field(text: str, name: str) -> tuple[str | None, float]:
+        raw, _ = _line_value(text, LABELS[name])
+        if raw is None:
+            return None, 0.0
+        iso, certain = parse_date(raw)
+        return (iso, 0.95 if certain else 0.6) if iso else (None, 0.0)
 
     # ------------------------------------------------------------------ invoice
     def _invoice_number(self, text: str) -> tuple[str | None, float]:
@@ -206,12 +242,12 @@ class RuleBasedProvider:
         if raw:
             iso, certain = parse_date(raw)
             return (iso, 0.9 if certain else 0.6) if iso else (None, 0.0)
-        return None, 0.0
+        return self._date_field(text, "effective_date")
 
     def _counterparty(self, text: str) -> tuple[str | None, float]:
         if m := re.search(r'and\s+(.+?)\s*\(\s*"?Client"?\s*\)', text.replace("\n", " ")):
             return m.group(1).strip(), 0.85
-        value, _ = _line_value(text, ["supplier", "counterparty", "provider"])
+        value, _ = _line_value(text, ["supplier", "counterparty", "provider", "proveedor", "contraparte"])
         return (value, 0.6) if value else (None, 0.0)
 
     def _term_months(self, text: str) -> tuple[int | None, float]:
@@ -225,7 +261,7 @@ class RuleBasedProvider:
         flat = text.replace("\n", " ")
         if m := re.search(r"governed by the laws of the\s+(.+?)\.(?:\s|$)", flat, re.IGNORECASE):
             return m.group(1).strip(), 0.9
-        value, _ = _line_value(text, ["governing law"])
+        value, _ = _line_value(text, LABELS["governing_law"])
         return (value, 0.9) if value else (None, 0.0)
 
     def _total_fee(self, text: str) -> tuple[float | None, float]:
@@ -309,3 +345,68 @@ class RuleBasedProvider:
             return None, 0.0
         amount = parse_amount(raw)
         return (amount, 0.95) if amount is not None else (None, 0.0)
+
+    # ------------------------------------------------------------------ built-in dte_cl template
+    _tipo_dte = _tipo_documento
+    _folio = _numero_documento
+    _fecha_emision = _fecha
+    _emisor_nombre = _entidad
+    _receptor_nombre = _nombre
+    _monto_total = _monto
+
+    @staticmethod
+    def _if_printed(text: str, name: str, read: tuple[Any, float]) -> tuple[Any, float]:
+        """A boleta prints no net amount and a credit note no due date: when the label is not on the page the
+        field is empty with a high score. A label whose value could not be read keeps 0.0 and goes to review."""
+        raw, _ = _line_value(text, LABELS[name])
+        return (None, 0.9) if raw is None else read
+
+    def _fecha_vencimiento(self, text: str) -> tuple[str | None, float]:
+        return self._if_printed(text, "fecha_vencimiento", self._date_field(text, "fecha_vencimiento"))
+
+    @staticmethod
+    def _printed_rut(text: str, name: str) -> tuple[str | None, float]:
+        """Canonical when the check digit is right. A wrong one is returned as printed, with a low score:
+        the template's ``cl-rut`` format sends it to review and the tax review can show it."""
+        raw, _ = _line_value(text, LABELS[name])
+        if raw is None:
+            return None, 0.0
+        canonical = rut.normalize(raw)
+        return (canonical, 0.95) if canonical else (raw, 0.5)
+
+    def _emisor_rut(self, text: str) -> tuple[str | None, float]:
+        return self._printed_rut(text, "emisor_rut")
+
+    def _receptor_rut(self, text: str) -> tuple[str | None, float]:
+        return self._printed_rut(text, "rut")
+
+    def _monto_neto(self, text: str) -> tuple[float | None, float]:
+        return self._if_printed(text, "monto_neto", self._amount(text, "monto_neto"))
+
+    def _monto_exento(self, text: str) -> tuple[float | None, float]:
+        return self._if_printed(text, "monto_exento", self._amount(text, "monto_exento"))
+
+    def _iva(self, text: str) -> tuple[float | None, float]:
+        return self._if_printed(text, "iva", self._amount(text, "iva"))
+
+    # ------------------------------------------------------------------ built-in contract template
+    def _contract_title(self, text: str) -> tuple[str | None, float]:
+        return self._vendor_name(text)
+
+    _titulo = _contract_title
+
+    def _expiration_date(self, text: str) -> tuple[str | None, float]:
+        return self._date_field(text, "expiration_date")
+
+    def _contract_value(self, text: str) -> tuple[float | None, float]:
+        return self._amount(text, "contract_value")
+
+    def _payment_terms(self, text: str) -> tuple[str | None, float]:
+        return self._text_field(text, "payment_terms")
+
+    def _termination_notice_days(self, text: str) -> tuple[int | None, float]:
+        flat = text.replace("\n", " ")
+        if m := re.search(r"(\d{1,3}) (?:days' notice|días (?:corridos )?de (?:aviso previo|anticipación|preaviso))",
+                          flat, re.IGNORECASE):
+            return int(m.group(1)), 0.85
+        return None, 0.0

@@ -546,7 +546,7 @@ export default function SchemasPage() {
                     <thead>
                       <tr>
                         <th>Campo</th>
-                        <th>Valor del modelo</th>
+                        <th>Valor extraído</th>
                         <th>Normalizado</th>
                         <th>Confianza / mínimo</th>
                         <th>Problemas</th>

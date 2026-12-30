@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from app.core import OFFLINE_LLM_PROVIDERS
 from app.rag.reasoning import is_reasoning_llm, order_hits_by_document
 from app.rag.safety import contains_secret_leak, defang_tag, has_active_content, safe_attribute
 from app.rag.text import content_tokens, split_sentences
@@ -276,9 +277,9 @@ def generate_verified(
 
 # ------------------------------------------------------------------------------------------- generators
 class ExtractiveGenerator:
-    """Offline generator (``LLM_PROVIDER=mock``): the passage sentence sharing most terms with the
-    question, quoted and cited. Deterministic and free; it exists for tests, demos without credentials
-    and as a zero-invention baseline, not as a language model."""
+    """Offline generator (``LLM_PROVIDER=mock`` or ``rules``): the passage sentence sharing most
+    terms with the question, quoted and cited. Deterministic and free; it exists for tests, demos without
+    credentials and as a zero-invention baseline, not as a language model."""
 
     name = "extractive"
 
@@ -370,4 +371,4 @@ class ChatGenerator:
 
 
 def build_generator(provider: str) -> Generator:
-    return ExtractiveGenerator() if provider == "mock" else ChatGenerator(provider)
+    return ExtractiveGenerator() if provider in OFFLINE_LLM_PROVIDERS else ChatGenerator(provider)
