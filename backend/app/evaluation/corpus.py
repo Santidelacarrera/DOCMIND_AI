@@ -9,7 +9,9 @@ Field values are annotated the way a reviewer would want them exported: dates as
 ``YYYY-MM-DD``, amounts as plain numbers, text as printed.
 """
 
+import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -652,7 +654,22 @@ def build(directory: Path = CORPUS_DIR, *, only_digital: bool = False) -> dict[s
 
 
 def load(directory: Path = CORPUS_DIR) -> dict[str, Any]:
-    return json.loads((directory / "manifest.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+    # utf-8-sig: Windows editors and PowerShell add a byte order mark that json refuses.
+    return json.loads((directory / "manifest.json").read_text(encoding="utf-8-sig"))  # type: ignore[no-any-return]
+
+
+def is_reference(directory: Path) -> bool:
+    return directory.resolve() == CORPUS_DIR.resolve()
+
+
+def calibration_fit_ids(doc_ids: Iterable[str]) -> frozenset[str]:
+    """The documents of a corpus of your own that a confidence calibration is fitted on: about three in
+    four, chosen by a hash of the document id. The rest are the holdout.
+
+    Whole documents, not values, go to one side: values of one document share its layout and scan, so
+    splitting them would let the fit see its own holdout. The hash makes the split the same on every run
+    and machine, and adding documents never moves the ones already there (renaming an id can)."""
+    return frozenset(i for i in doc_ids if int(hashlib.sha256(i.encode()).hexdigest(), 16) % 4)
 
 
 if __name__ == "__main__":

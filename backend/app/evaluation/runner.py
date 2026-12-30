@@ -17,11 +17,15 @@ import uuid
 from pathlib import Path
 from typing import Any, Protocol
 
+from app import schema_keywords
 from app.evaluation import corpus as corpus_mod
 from app.evaluation import metrics as m
-from app.processing import estimate_cost, extraction_envelope
+from app.processing import ProcessingError, estimate_cost, extraction_envelope
 
 PASSWORD = "evaluation-password-123"
+SYNTHETIC_NOTE = ("Synthetic corpus: fictitious documents written for this project. This rate is a regression "
+                  "number and says nothing about client documents.")
+CUSTOM_NOTE = "Corpus given with --corpus-dir: the rate describes those documents and the configuration of this run."
 
 
 class Provider(Protocol):
@@ -40,7 +44,8 @@ def tesseract_version() -> str | None:
 
 
 def _truth_text(entry: dict[str, Any]) -> list[str]:
-    return ["\n".join(lines) for lines in entry["pages"]]
+    """The annotated page text; empty when the document has none (``"pages": []``)."""
+    return ["\n".join(lines) for lines in entry.get("pages") or []]
 
 
 def _api(client: Any, method: str, url: str, headers: dict[str, str], **kwargs: Any) -> Any:
@@ -87,24 +92,53 @@ def run_evaluation(
     for entry in manifest["documents"]:
         results.append(
             _process_one(client, headers, org, project, schema_ids, entry, corpus_dir, SessionLocal,
-                         DocumentPage, ExtractionRun, select, worker, provider)
+                         DocumentPage, ExtractionRun, select, worker, provider, manifest["schemas"])
         )
 
-    report = _summarize(results, manifest, provider_name)
+    report = _summarize(results, manifest, provider_name, reference=corpus_mod.is_reference(corpus_dir))
     if review:
         report["review_workflow"] = _review_pass(client, headers, org, results, manifest)
     return report
 
 
 # --------------------------------------------------------------------------------------
+def _run_job(worker: Any, job_id: str) -> None:
+    """Process one job, redelivering it as Celery would. Called directly, the task raises when a transient
+    failure (a provider outage) leaves the job queued for another attempt; its last attempt ends in FAILED."""
+    from celery.exceptions import Retry
+
+    from app.job_state import MAX_RETRIES
+
+    for attempt in range(MAX_RETRIES):
+        try:
+            worker.process_document.run(job_id)
+            return
+        except (ProcessingError, Retry):
+            time.sleep(worker.RETRY_BACKOFF_SECONDS * 2 ** (attempt + 1))
+    worker.process_document.run(job_id)
+
+
+def _oracle_fields(provider: Provider, entry: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any] | None:
+    """Same extractor, perfect text: isolates extraction errors from OCR/text-layer errors. None when it
+    cannot be known: the document has no annotated page text, or the provider gave no usable answer."""
+    truth_text = "\n".join(_truth_text(entry))
+    if not truth_text.strip():
+        return None
+    try:
+        fields = provider.extract(truth_text, extraction_envelope(schema)).get("fields")
+    except ProcessingError:
+        return None
+    return schema_keywords.normalize_fields(schema, fields)[0] if isinstance(fields, dict) else None
+
+
 def _process_one(
     client: Any, headers: dict[str, str], org: str, project: str, schema_ids: dict[str, str],
     entry: dict[str, Any], corpus_dir: Path, SessionLocal: Any, DocumentPage: Any, ExtractionRun: Any,
-    select: Any, worker: Any, provider: Provider,
+    select: Any, worker: Any, provider: Provider, schemas: dict[str, Any],
 ) -> dict[str, Any]:
     content = (corpus_dir / entry["file"]).read_bytes()
     row: dict[str, Any] = {"id": entry["id"], "kind": entry["kind"], "doc_type": entry["doc_type"],
-                           "bytes": len(content), "pages": len(entry["pages"]) or None}
+                           "bytes": len(content), "pages": len(_truth_text(entry)) or None}
     t0 = time.perf_counter()
     upload = client.post(
         f"/api/v1/documents?organization_id={org}&project_id={project}&schema_id={schema_ids[entry['doc_type']]}",
@@ -119,7 +153,7 @@ def _process_one(
     body = upload.json()
     row["document_id"] = body["document_id"]
     t1 = time.perf_counter()
-    worker.process_document.run(body["job_id"])
+    _run_job(worker, body["job_id"])
     row["process_seconds"] = time.perf_counter() - t1
     status = client.get(f"/api/v1/documents/{body['document_id']}/status?organization_id={org}", headers=headers).json()
     row["job_status"] = status["status"]
@@ -140,20 +174,40 @@ def _process_one(
         row["pipeline_text"] = [p.text or "" for p in pages]
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == uuid.UUID(body["document_id"])))
         row["tokens"] = (run.prompt_tokens, run.completion_tokens) if run else (None, None)
-    # Same extractor, perfect text: isolates extraction errors from OCR/text-layer errors.
-    truth_text = "\n".join(_truth_text(entry))
-    envelope = extraction_envelope(None)
-    del envelope
-    schema = corpus_mod.SCHEMAS[entry["doc_type"]]
-    oracle = provider.extract(truth_text, extraction_envelope(schema))
-    row["oracle_fields"] = oracle["fields"]
+    row["oracle_fields"] = _oracle_fields(provider, entry, schemas[entry["doc_type"]])
     row["total_seconds"] = time.perf_counter() - t0
     return row
 
 
-def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider_name: str) -> dict[str, Any]:
+def _auto_approval(results: list[dict[str, Any]], entries: dict[str, Any], reference: bool) -> dict[str, Any]:
+    """Documents approved without review / documents processed. Files the corpus expects to be refused
+    (``expect_reject``) test the input checks and are left out."""
+    outcomes = []
+    for r in results:
+        if entries[r["id"]].get("expect_reject"):
+            continue
+        if r["outcome"] != "completed":
+            outcome = "not_completed"
+        else:
+            outcome = "needs_review" if r["extraction"]["requires_review"] else "approved"
+        outcomes.append((r["doc_type"], outcome))
+    return {
+        **m.auto_approval(outcomes),
+        "synthetic_corpus": reference,
+        "definition": "Approved without review: the extraction completed and the worker left requires_review false "
+                      "(app.validation.issues_require_review: no validation issue waits for a person). Processed: "
+                      "every document except the invalid files the corpus expects to be refused; one that was "
+                      "refused or failed counts as processed and not approved. It says nothing about whether the "
+                      "approved values are right: see review_routing.silent_errors.",
+        "note": SYNTHETIC_NOTE if reference else CUSTOM_NOTE,
+    }
+
+
+def _summarize(
+    results: list[dict[str, Any]], manifest: dict[str, Any], provider_name: str, *, reference: bool = True
+) -> dict[str, Any]:
     entries = {e["id"]: e for e in manifest["documents"]}
-    completed = [r for r in results if r["outcome"] == "completed" and entries[r["id"]]["truth"]]
+    completed = [r for r in results if r["outcome"] == "completed" and entries[r["id"]].get("truth")]
 
     per_doc: list[dict[str, m.Counts]] = []
     per_kind: dict[str, list[dict[str, m.Counts]]] = {}
@@ -163,7 +217,7 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
     # extractor gets it right from the clean text (OCR / text layer), otherwise extraction.
     attribution = {
         "correct": 0, "validation_error": 0, "normalization_error": 0,
-        "ocr_or_text_layer_error": 0, "extraction_error": 0,
+        "ocr_or_text_layer_error": 0, "extraction_error": 0, "not_attributed": 0,
     }
     doc_rows = []
     for r in completed:
@@ -185,7 +239,7 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
                     source=(f or {}).get("evidence", {}).get("source") if f else None,
                 )
             )
-            oracle_ok = m.values_match(expected, r["oracle_fields"].get(name))
+            oracle = r["oracle_fields"]
             value = f["original_value"] if f else None
             if correct:
                 attribution["correct"] += 1
@@ -195,7 +249,10 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
             elif m.semantic_match(expected, value):
                 attribution["normalization_error"] += 1
                 wrong_fields.append(name)
-            elif oracle_ok:
+            elif oracle is None:  # no annotated page text: OCR and extraction cannot be told apart
+                attribution["not_attributed"] += 1
+                wrong_fields.append(name)
+            elif m.values_match(expected, oracle.get(name)):
                 attribution["ocr_or_text_layer_error"] += 1
                 wrong_fields.append(name)
             else:
@@ -210,15 +267,21 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
         )
 
     # --- text error rates (OCR for scans, text layer for digital PDFs) ----------------------
-    text_rows = []
+    text_rows: list[dict[str, Any]] = []
     for r in completed:
-        reference = "\n".join(_truth_text(entries[r["id"]]))
+        annotated = "\n".join(_truth_text(entries[r["id"]]))
         hypothesis = "\n".join(r["pipeline_text"])
+        known = bool(annotated.strip())  # without annotated page text the error rates are unknown, not zero
         text_rows.append(
             {"id": r["id"], "source": "ocr" if r["ocr_used"] else "text_layer",
-             "cer": round(m.cer(reference, hypothesis), 4), "wer": round(m.wer(reference, hypothesis), 4)}
+             "cer": round(m.cer(annotated, hypothesis), 4) if known else None,
+             "wer": round(m.wer(annotated, hypothesis), 4) if known else None}
         )
-    ocr_rows = [t for t in text_rows if t["source"] == "ocr"]
+    ocr_rows = [t for t in text_rows if t["source"] == "ocr" and t["cer"] is not None]
+    unknown_causes = (
+        {"ocr_or_text_layer_error": None, "extraction_error": None}
+        if completed and all(r["oracle_fields"] is None for r in completed) else {}
+    )
 
     # --- rejection handling ----------------------------------------------------------------
     malformed = [r for r in results if r["kind"] == corpus_mod.MALFORMED]
@@ -251,12 +314,16 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
     digital_secs = [r["total_seconds"] for r in results if "total_seconds" in r and not r.get("ocr_used")]
     prompt = sum((r.get("tokens") or (0, 0))[0] or 0 for r in completed)
     completion = sum((r.get("tokens") or (0, 0))[1] or 0 for r in completed)
+    fit_ids = corpus_mod.DEVELOPMENT_IDS if reference else corpus_mod.calibration_fit_ids(entries)
+    fit_group, rest_group = ("development", "added_later") if reference else ("calibration_fit", "calibration_holdout")
+    prices = "GEMINI" if provider_name in ("gemini", "vertex") else "OPENAI"
     return {
         "meta": {
             "provider": provider_name,
             "documents": len(results),
             "scored_documents": len(completed),
             "tesseract": tesseract_version(),
+            "corpus": "reference (synthetic)" if reference else "custom (--corpus-dir)",
             "note": "Deterministic sections are reproducible for a given corpus, provider and OCR engine; "
                     "'timing' is machine-dependent.",
         },
@@ -265,7 +332,8 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
             "by_kind": {kind: m.aggregate(docs)["micro"] for kind, docs in sorted(per_kind.items())},
             "documents": doc_rows,
         },
-        "error_attribution": attribution,
+        "auto_approval": _auto_approval(results, entries, reference),
+        "error_attribution": {**attribution, **unknown_causes},
         "text_quality": {
             "ocr_mean_cer": round(sum(t["cer"] for t in ocr_rows) / len(ocr_rows), 4) if ocr_rows else None,
             "ocr_mean_wer": round(sum(t["wer"] for t in ocr_rows) / len(ocr_rows), 4) if ocr_rows else None,
@@ -275,8 +343,8 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
         "confidence_breakdown": m.calibration_breakdown(
             observations,
             {
-                "development": corpus_mod.DEVELOPMENT_IDS,
-                "added_later": frozenset(e["id"] for e in manifest["documents"]) - corpus_mod.DEVELOPMENT_IDS,
+                fit_group: fit_ids,
+                rest_group: frozenset(e["id"] for e in manifest["documents"]) - fit_ids,
             },
         ),
         "review_routing": m.review_routing(observations),
@@ -304,7 +372,7 @@ def _summarize(results: list[dict[str, Any]], manifest: dict[str, Any], provider
                 (estimate_cost(prompt, completion) or 0.0) / max(1, len(completed)), 6
             ),
             "note": "Projected from token counts at the configured per-1M-token prices "
-                    "(OPENAI_INPUT_PRICE_PER_1M / OPENAI_OUTPUT_PRICE_PER_1M); a rule-based "
+                    f"({prices}_INPUT_PRICE_PER_1M / {prices}_OUTPUT_PRICE_PER_1M); a rule-based "
                     "provider actually costs nothing. Token counts are character-based estimates "
                     "unless the provider reports usage.",
         },
@@ -337,7 +405,7 @@ def _review_pass(
     approved = blocked = 0
     exports: list[tuple[str, int]] = []
     for r in results:
-        if r["outcome"] != "completed" or not entries[r["id"]]["truth"]:
+        if r["outcome"] != "completed" or not entries[r["id"]].get("truth"):
             continue
         truth = entries[r["id"]]["truth"]
         extraction = r["extraction"]
@@ -459,15 +527,37 @@ def to_markdown(report: dict[str, Any]) -> str:
     for kind, c in ext["by_kind"].items():
         lines.append(f"| {kind} | {pct(c['precision'])} | {pct(c['recall'])} | {pct(c['f1'])} |")
 
-    a = report["error_attribution"]
+    approval = report["auto_approval"]
+    lines += ["", "## Documents approved without review", ""]
+    if approval["synthetic_corpus"]:
+        lines += [f"> {approval['note']}", ""]
+    total = approval["total"]
     lines += [
-        "", "## Where errors come from", "",
-        _p(f"Of {sum(a.values())} annotated fields: {a['correct']} correct, ",
-           f"{a['validation_error']} breaking their schema or checksum (validation), ",
-           f"{a['normalization_error']} right value in a non-canonical form (normalization), ",
-           f"{a['ocr_or_text_layer_error']} wrong only because the text was damaged (OCR / text layer), ",
-           f"{a['extraction_error']} wrong even on perfect text (extraction)."),
+        _p(f"**{total['approved_without_review']} of {total['processed']}** processed documents ",
+           f"(**{pct(total['rate'])}**) were approved without review."),
+        "", "| Document type | Processed | Approved without review | Needs review | Not completed | Rate |",
+        "|---|---:|---:|---:|---:|---:|",
     ]
+    for doc_type, row in [*approval["by_type"].items(), ("**Total**", total)]:
+        lines.append(_p(f"| {doc_type} | {row['processed']} | {row['approved_without_review']} | ",
+                        f"{row['needs_review']} | {row['not_completed']} | {pct(row['rate'])} |"))
+    lines += ["", approval["definition"]]
+    if not approval["synthetic_corpus"]:
+        lines += ["", approval["note"]]
+
+    a = report["error_attribution"]
+    causes = [
+        f"Of {sum(n or 0 for n in a.values())} annotated fields: {a['correct']} correct, ",
+        f"{a['validation_error']} breaking their schema or checksum (validation), ",
+        f"{a['normalization_error']} right value in a non-canonical form (normalization)",
+    ]
+    if a["extraction_error"] is not None:
+        causes += [f", {a['ocr_or_text_layer_error']} wrong only because the text was damaged (OCR / text layer), ",
+                   f"{a['extraction_error']} wrong even on perfect text (extraction)"]
+    if a["not_attributed"] or a["extraction_error"] is None:
+        causes.append(f", {a['not_attributed']} wrong with no cause assigned (without a re-extraction from "
+                      "annotated page text, OCR and extraction errors cannot be told apart)")
+    lines += ["", "## Where errors come from", "", _p(*causes, ".")]
     t = report["text_quality"]
     if t["ocr_mean_cer"] is not None:
         lines += ["",
@@ -559,6 +649,23 @@ def to_markdown(report: dict[str, Any]) -> str:
                  f"({cost['prompt_tokens']} prompt + {cost['completion_tokens']} completion tokens in total). ",
                  cost["note"])]
     return "\n".join(lines) + "\n"
+
+
+def aggregates(report: dict[str, Any]) -> str:
+    """The numbers of a report without anything read from a document. Plain ASCII, for any console."""
+    approval, micro, routing = report["auto_approval"], report["extraction"]["micro"], report["review_routing"]
+    lines = [f"{report['meta']['provider']}: documents approved without review / processed"]
+    for doc_type, row in [("total", approval["total"]), *approval["by_type"].items()]:
+        lines.append(f"  {doc_type}: {row['approved_without_review']}/{row['processed']} ({_pct(row['rate'])}), "
+                     f"{row['needs_review']} need review, {row['not_completed']} not completed")
+    lines += [
+        _p(f"field precision {_pct(micro['precision'])}, recall {_pct(micro['recall'])}, F1 {_pct(micro['f1'])} ",
+           f"({report['meta']['scored_documents']} scored documents)"),
+        _p(f"wrong fields sent to review {_pct(routing['error_capture_rate'])}, ",
+           f"not flagged {len(routing['silent_errors'])}, review load {_pct(routing['review_load'])} of the fields"),
+        f"projected cost per document: {report['cost']['per_document_usd_projected']} USD",
+    ]
+    return "\n".join(lines)
 
 
 def write_reports(report: dict[str, Any], directory: Path, stem: str) -> None:
