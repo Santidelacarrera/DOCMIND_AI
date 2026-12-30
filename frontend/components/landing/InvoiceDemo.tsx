@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { PenCircle, PenTick } from "../PenMark";
+import { useFolio } from "./Folio";
 
 // A made-up invoice. The RUTs are repeated digits, and the paper says "Ejemplo" where a real one
 // carries the tax service's stamp.
@@ -40,7 +41,7 @@ const LINES = [
 
 export default function InvoiceDemo({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<FieldId>("total");
-  const [folio, setFolio] = useState<"1846" | "1848" | null>(null);
+  const [folio, setFolio] = useFolio();
 
   // The place on the paper that a field came from, circled while that field is chosen.
   const spot = (id: FieldId, content: ReactNode) => (
