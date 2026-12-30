@@ -146,7 +146,8 @@ ROLE_LABELS = {
     "moneda": "moneda",
 }
 
-_RUT_SHAPE = re.compile(r"^(\d{1,2}\.?\d{3}\.?\d{3})-?([\dkK])$")
+# ASCII digits only, like app/rut.py: a RUT written in other digits has no RUT shape.
+_RUT_SHAPE = re.compile(r"^([0-9]{1,2}\.?[0-9]{3}\.?[0-9]{3})-?([0-9kK])$")
 _LEADING_CODE = re.compile(r"^(\d{2,3})\b")
 
 
