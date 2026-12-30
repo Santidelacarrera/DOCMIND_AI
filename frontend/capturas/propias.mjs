@@ -9,8 +9,8 @@ export function fixtures(path, q, method) {
   }
   const r = previas(path, q, method);
   if (path.endsWith("/billing/plans")) {
-    const todos = { extraction: "Lectura de datos con respaldo en el documento", review: "Revisión de los datos dudosos", export: "Exportación a Excel, CSV y JSON" };
-    const pro = { ...todos, summaries: "Resúmenes de documentos", entities: "Montos, fechas y RUT de cada documento", comparison: "Comparación de documentos", webhooks: "Webhooks", api_keys: "Claves de API" };
+    const todos = { pdf: "Documentos PDF", docx: "Documentos Word (.docx)", txt: "Archivos de texto (.txt y .md)", csv: "Planillas CSV", xlsx: "Planillas Excel (.xlsx)", pptx: "Presentaciones PowerPoint (.pptx)", image_ocr: "Lectura de escaneados e imágenes", extractive_ask: "Preguntas sobre tus documentos, con la cita de la fuente", exports: "Exportación de tus datos", auto_classification: "Clasificación automática de documentos" };
+    const pro = { ...todos, api_keys: "API keys para conectar otros sistemas", entity_extraction: "Entidades de cada documento: RUT, montos, fechas y contactos", document_comparison: "Comparación de documentos", summarization: "Resúmenes de documentos", webhooks: "Webhooks: avisos automáticos a tus sistemas" };
     return { features_enforced: true, plans: r.plans.map((p, i) => ({ ...p, feature_labels: i < 2 ? todos : pro })) };
   }
   return r;

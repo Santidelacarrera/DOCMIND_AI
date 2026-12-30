@@ -350,7 +350,11 @@ export default function BillingPage() {
               <summary>
                 {featuresEnforced ? "Qué incluyen todos los planes" : "Todos los planes incluyen lo mismo; cambian los límites"}
               </summary>
-              <p>{features.shared.join(", ")}.</p>
+              <ul className="billing-features">
+                {features.shared.map((label) => (
+                  <li key={label}>{label}</li>
+                ))}
+              </ul>
             </details>
           )}
 
@@ -394,7 +398,14 @@ export default function BillingPage() {
                     )}
                   </div>
                   {features.byPlan[plan.code]?.length > 0 && (
-                    <p className="billing-extra">{features.byPlan[plan.code].join(", ")}</p>
+                    <details className="billing-more billing-extra">
+                      <summary>Qué más incluye</summary>
+                      <ul className="billing-features">
+                        {features.byPlan[plan.code].map((label) => (
+                          <li key={label}>{label}</li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                 </article>
               );
