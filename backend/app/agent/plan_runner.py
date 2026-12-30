@@ -196,6 +196,11 @@ def _visible_live(db: Session, org_id: uuid.UUID, user: User, ids: set[str]) -> 
 
 
 # ------------------------------------------------------------------------------------------ creation
+def _check_plan_feature(db: Session, org_id: uuid.UUID, tool: str) -> None:
+    if feature := tools.TOOL_FEATURES.get(tool):
+        plans.require_feature(db, org_id, feature)
+
+
 def create_plan(
     db: Session,
     org_id: uuid.UUID,
@@ -226,6 +231,19 @@ def create_plan(
         proposal = planner.ProposedPlan(planner.validate_steps(steps, scope_ids), "manual")
     else:
         proposal = planner.propose(order, scope_ids, provider)
+    if proposal.planner == "llm":
+        model = cfg.gemini_model if provider in ("gemini", "vertex") else (cfg.openai_model if provider == "openai" else provider)
+        cost.record_ai_usage(
+            db, org_id=org_id, user_id=user.id, provider=provider, model=model, operation="agent_plan",
+            prompt_tokens=proposal.prompt_tokens, completion_tokens=proposal.completion_tokens,
+        )
+        plans.record_query_usage(db, org_id, tokens=proposal.prompt_tokens + proposal.completion_tokens)
+    try:
+        for step in proposal.steps:
+            _check_plan_feature(db, org_id, step.tool)
+    except plans.PlanFeatureNotIncluded:
+        db.commit()  # the model was already paid for: its usage counts even though the order is refused
+        raise
 
     plan_id = uuid.uuid4()
     state: dict[str, Any] = {
@@ -259,13 +277,6 @@ def create_plan(
         expires_at=utcnow() + timedelta(days=cfg.plan_retention_days),
     )
     db.add(plan)
-    if proposal.planner == "llm":
-        model = cfg.gemini_model if provider in ("gemini", "vertex") else (cfg.openai_model if provider == "openai" else provider)
-        cost.record_ai_usage(
-            db, org_id=org_id, user_id=user.id, provider=provider, model=model, operation="agent_plan",
-            prompt_tokens=proposal.prompt_tokens, completion_tokens=proposal.completion_tokens,
-        )
-        plans.record_query_usage(db, org_id, tokens=proposal.prompt_tokens + proposal.completion_tokens)
     audit(db, "assistant.plan.created", "agent_plan", str(plan_id), user, org_id)
     db.commit()
     return plan
@@ -759,6 +770,7 @@ def execute(db: Session, org_id: uuid.UUID, plan_id: uuid.UUID, token: str) -> N
         try:
             user = _active_owner(db, org_id, plan.user_id)
             ctx = _context(db, org_id, user, plan_id, state)
+            _check_plan_feature(db, org_id, step["tool"])  # the subscription may have changed since
             if step["tool"] in planner.SENSITIVE_PLAN_TOOLS:
                 pending = _propose_sensitive(ctx, plan_id, index, step)
                 step["status"] = "awaiting_confirmation"

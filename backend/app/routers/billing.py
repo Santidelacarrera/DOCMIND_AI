@@ -80,6 +80,8 @@ def org_plans(
         "current_plan": active.code,
         "subscription_status": plans.effective_status(sub) if sub is not None else "active",
         "plans": plans.all_plans(),
+        # False: every organization has every feature, so the plans differ only in their limits.
+        "features_enforced": settings().plan_features_enforced,
     }
 
 

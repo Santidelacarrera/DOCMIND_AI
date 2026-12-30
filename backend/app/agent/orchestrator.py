@@ -211,6 +211,17 @@ def run_assistant_turn(
     citation_buckets: list[list[dict[str, Any]]] = []
     answer_fragments: list[str] = []
     pending_action_payload: dict[str, Any] | None = None
+    plan_notes: list[str] = []
+    generative = plans.generative_ask(db, org_id)
+
+    def in_plan(tool: str) -> bool:
+        """Whether the plan includes the tool. If not it is skipped, the answer says so and the rest goes on."""
+        feature = tools.TOOL_FEATURES[tool]
+        if plans.has_feature(db, org_id, feature):
+            return True
+        tool_calls.append({"tool": tool, "status": "plan_feature_not_included"})
+        plan_notes.append(f"Tu plan no incluye esta funci\u00f3n: {plans.FEATURES[feature]}.")
+        return False
 
     # Bounded tool execution respecting agent_max_steps
     max_steps = max(1, min(cfg.agent_max_steps, 6))
@@ -321,7 +332,7 @@ def run_assistant_turn(
             )
         steps_used += 1
 
-    if "compare" in intents and steps_used < max_steps:
+    if "compare" in intents and steps_used < max_steps and in_plan("compare_documents"):
         cmp_res = tools.compare_documents_tool(
             db,
             org_id,
@@ -355,7 +366,7 @@ def run_assistant_turn(
             )
         steps_used += 1
 
-    if "entities" in intents and steps_used < max_steps:
+    if "entities" in intents and steps_used < max_steps and in_plan("identify_entities"):
         ent_res = tools.identify_entities_tool(
             db,
             org_id,
@@ -373,7 +384,7 @@ def run_assistant_turn(
             )
         steps_used += 1
 
-    if "summarize" in intents and steps_used < max_steps:
+    if "summarize" in intents and steps_used < max_steps and in_plan("summarize_document"):
         sum_res = tools.summarize_documents_tool(
             db,
             org_id,
@@ -430,6 +441,7 @@ def run_assistant_turn(
 
         rag_res = run_rag_answer(
             vector_index.get_pipeline(),
+            generative=generative,
             tenant_id=str(org_id),
             question=question,
             top_k=max(1, min(top_k, 12)),
@@ -491,7 +503,7 @@ def run_assistant_turn(
     if not rag_abstained and rag_text and rag_citations:
         evidence_texts = [str(c["excerpt"]) for c in all_citations]
         if evidence_texts:
-            threshold = cfg.ask_generation_threshold if cfg.ask_mode == "generative" else 0.05
+            threshold = cfg.ask_generation_threshold if generative else 0.05
             verdicts = verify_grounded(
                 rag_text,
                 evidence_texts,
@@ -500,9 +512,9 @@ def run_assistant_turn(
             verified_claims = [v.claim for v in verdicts if v.supported]
             if verified_claims:
                 answer_fragments.append(" ".join(verified_claims))
-            elif cfg.ask_mode != "generative":
+            elif not generative:
                 answer_fragments.append(rag_text)
-        elif cfg.ask_mode != "generative":
+        elif not generative:
             answer_fragments.append(rag_text)
 
     if rag_conflicts:
@@ -525,6 +537,8 @@ def run_assistant_turn(
     else:
         final_answer = redact_leaked_secrets("\n\n".join(answer_fragments))
         final_abstained = False
+    if plan_notes:
+        final_answer = "\n\n".join([final_answer, *plan_notes])
 
     # Estimate tokens cleanly for local/mock + configured provider accounting
     prompt_tokens = max(1, len(question.split()) * 2 + sum(len(c["excerpt"].split()) for c in all_citations))
@@ -599,7 +613,7 @@ def run_assistant_turn(
         )
         conv.updated_at = utcnow()
         next_seq = seq + 1
-        if cfg.ask_mode == "generative":
+        if generative:
             try:
                 from app.rag.generation import build_generator
 

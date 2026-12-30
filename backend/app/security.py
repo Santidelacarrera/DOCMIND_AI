@@ -11,7 +11,7 @@ from pwdlib import PasswordHash
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import rls
+from app import plans, rls
 from app.core import settings
 from app.db import get_db
 from app.models import ApiKey, OrganizationMember, Role, User, as_aware_utc
@@ -128,7 +128,14 @@ def membership(
     db: Session,
     minimum: Role = Role.viewer,
     scope: str | tuple[str, ...] | None = None,
+    exporting: bool = False,
 ) -> OrganizationMember | None:
+    """The caller's membership of the organization, or 403.
+
+    A key issued before the plan stopped including API keys is refused here (403
+    PLAN_FEATURE_NOT_INCLUDED), not revoked: it works again when the plan does. Taking data out is never
+    cut by plan, so it still opens the exports: scope ``exports:read``, or ``exporting`` where an export
+    also asks for another scope."""
     if isinstance(user, ApiPrincipal):
         if user.organization_id != org_id:
             raise HTTPException(403, "FORBIDDEN")
@@ -137,6 +144,8 @@ def membership(
         if not allowed_scopes or not (key_scopes & set(allowed_scopes)):
             raise HTTPException(403, "INSUFFICIENT_SCOPE")
         rls.set_context(db, org_id)
+        if scope != "exports:read" and not exporting:
+            plans.require_feature(db, org_id, "api_keys")
         return None
     # Row-Level Security context first: the membership row is itself behind the policy.
     rls.set_context(db, org_id)

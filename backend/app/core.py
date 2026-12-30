@@ -209,6 +209,9 @@ class Settings(BaseSettings):
     storage_reconcile_max_delete_fraction: float = 0.5
     free_pages_per_month: int = 20
     plans_config_json: str | None = None
+    # Whether each organization gets only the features of its plan (app.plans.FEATURES). Off, every
+    # organization has them all: turning it on cuts features of the plans that do not include them.
+    plan_features_enforced: bool = False
     billing_provider: Literal["sandbox", "stripe", "mercadopago", "transbank"] = "sandbox"
     billing_live_enabled: bool = False
     billing_webhook_secret: SecretStr | None = None

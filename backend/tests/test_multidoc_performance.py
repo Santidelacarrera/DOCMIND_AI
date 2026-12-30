@@ -52,6 +52,11 @@ class CountingEmbedder(HashingEmbedder):
         return super().embed(texts)
 
 
+def _run_mode(payload: Any, docs: Any, pipeline: Any, common: dict[str, Any]) -> Any:
+    """As the endpoint calls it for a plan that includes generated answers."""
+    return multidoc_router._run_mode(payload, docs, pipeline, common, settings().ask_mode == "generative")
+
+
 class Corpus:
     def __init__(self, semantic: bool) -> None:
         self.embedder = CountingEmbedder(semantic=semantic)
@@ -73,7 +78,7 @@ class Corpus:
         payload = multidoc_router.MultiDocInput(
             question=question, mode=mode, document_ids=[uuid.UUID(d.id) for d in self.docs],
         )
-        return multidoc_router._run_mode(payload, self.docs, self.pipeline, {**self.common, "question": question})
+        return _run_mode(payload, self.docs, self.pipeline, {**self.common, "question": question})
 
     def question_embeddings(self, question: str) -> int:
         return self.embedder.texts.count(self.pipeline.mask_query(tenant_id=self.tenant, question=question))
@@ -156,7 +161,7 @@ def _run_in_request(corpus: Corpus, request: IngestionPipeline, mode: str, quest
     payload = multidoc_router.MultiDocInput(
         question=question, mode=mode, document_ids=[uuid.UUID(d.id) for d in corpus.docs],
     )
-    return multidoc_router._run_mode(payload, corpus.docs, request, {**corpus.common, "question": question})
+    return _run_mode(payload, corpus.docs, request, {**corpus.common, "question": question})
 
 
 @pytest.mark.parametrize("mode", list(QUESTIONS))
@@ -233,7 +238,7 @@ def test_the_model_is_still_asked_when_a_slot_is_free(corpus: Corpus, monkeypatc
     two = corpus.docs[:2]
     payload = multidoc_router.MultiDocInput(question=FINE_Q, mode="contradictions",
                                             document_ids=[uuid.UUID(d.id) for d in two])
-    result = multidoc_router._run_mode(payload, two, corpus.pipeline, {**corpus.common, "question": FINE_Q})
+    result = _run_mode(payload, two, corpus.pipeline, {**corpus.common, "question": FINE_Q})
     assert 0 < result.findings < multidoc.MAX_CONTRADICTIONS and stub.calls == 1
 
 
