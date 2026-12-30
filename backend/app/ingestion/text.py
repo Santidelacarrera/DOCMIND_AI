@@ -24,6 +24,26 @@ def normalise(text: str) -> str:
     return _BLANKS.sub("\n\n", text).strip()
 
 
+def normalised_chars(text: str) -> tuple[str, list[int]]:
+    """``text`` folded character by character (NFKC, invisible and control characters dropped)
+    and, for each character of the result, the index in ``text`` it came from.
+
+    Unlike :func:`normalise` it keeps spaces and newlines as they are, so offsets found in the
+    result map back to ``text`` exactly. Used to find values that the PII rules see (they run on
+    normalised text) without changing the text itself.
+    """
+    if text.isascii() and not _CONTROL.search(text):
+        return text, list(range(len(text)))
+    chars: list[str] = []
+    origin: list[int] = []
+    for index, ch in enumerate(text):
+        folded = _CONTROL.sub("", unicodedata.normalize("NFKC", ch).translate(_INVISIBLE))
+        for out in folded:
+            chars.append(out)
+            origin.append(index)
+    return "".join(chars), origin
+
+
 # Heuristic only -- an attacker can paraphrase. It exists to *flag* (never to rely on).
 _INJECTION = re.compile(
     r"(ignore|disregard|forget|override)\W+(all\W+|any\W+|the\W+)?(previous|prior|above|earlier|system)\W+"

@@ -353,3 +353,70 @@ def test_csv_field_above_the_reader_limit_is_reported_as_invalid() -> None:
     with pytest.raises(formats.UnsafeFormat) as excinfo:
         formats.extract_csv(data, max_chars=len(data) + 10)
     assert excinfo.value.code == "DOCUMENT_INVALID"
+
+
+# ------------------------------------------------------------------- txt: cuts keep values whole
+FULLWIDTH_RUT = "\uff11\uff12.\uff13\uff14\uff15.\uff16\uff17\uff18-\uff15"
+
+
+def _txt_line(value: str, position: int, fill: str) -> str:
+    # ``position`` filler characters, then the value, then more text: a cut at the 3.000th
+    # character of the line would fall inside the value for most positions.
+    pad = (fill * position)[:position]
+    return pad + " " + value + " " + "y" * 50
+
+
+@pytest.mark.parametrize("fmt", ["txt", "md"])
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [(EMAIL, "EMAIL"), (RUT, "CL_RUT"), (CARD, "CREDIT_CARD"), (FULLWIDTH_RUT, "CL_RUT")],
+)
+@pytest.mark.parametrize("fill", ["x", "ab ", "a,"])
+def test_txt_value_around_the_cut_stays_whole_and_is_masked(
+    fmt: str, value: str, kind: str, fill: str
+) -> None:
+    mime = formats.MD_MIME if fmt == "md" else formats.TXT_MIME
+    for position in range(PAGE - len(value) - 3, PAGE + 3):
+        line = _txt_line(value, position, fill)
+        pages = formats.extract_txt(f"Inicio\n{line}\nFin".encode(), mime_type=mime).pages
+        holding = [p for p in pages if value in p]
+        assert len(holding) == 1, position
+        assert pii.PiiMasker().mask(holding[0]).counts.get(kind) == 1, position
+        for p in pages:
+            assert value not in pii.PiiMasker().mask(p).text, position
+
+
+@pytest.mark.parametrize("value", [EMAIL, RUT, CARD])
+def test_txt_value_with_no_separator_before_it_stays_whole(value: str) -> None:
+    # No separator in the 200 characters before the limit: the value still goes whole to a page.
+    for position in (PAGE - len(value) // 2, PAGE - 2):
+        text = "z" * position + "," + value + "," + "q" * 100
+        pages = formats.extract_txt(text.encode()).pages
+        assert sum(value in p for p in pages) == 1
+        for p in pages:
+            assert value not in pii.PiiMasker().mask(p).text
+
+
+def test_txt_long_line_keeps_every_character() -> None:
+    words = [f"w{i}" for i in range(PAGE)]
+    line = " ".join(words)
+    pages = formats.extract_txt(line.encode()).pages
+    assert len(pages) > 1
+    assert " ".join(pages).split() == words
+    assert all(len(p) <= PAGE for p in pages)
+
+
+def test_txt_long_line_without_separators_is_cut_at_the_page_size() -> None:
+    line = "".join(chr(ord("a") + i % 26) for i in range(PAGE * 4 + 123))
+    pages = formats.extract_txt(line.encode()).pages
+    assert [len(p) for p in pages] == [PAGE] * 4 + [123]
+    assert "".join(pages) == line
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["letters", "dotted", "digits", "many_at", "mixed", "grouped_digits", "many_labels", "accents"],
+)
+def test_txt_long_line_cut_scales_linearly(shape: str) -> None:
+    text = "\u00e1" * LONG if shape == "accents" else LONG_TEXTS[shape]
+    assert _elapsed(lambda t: formats.extract_txt(t.encode(), max_chars=len(t)), text) < TIME_LIMIT_S

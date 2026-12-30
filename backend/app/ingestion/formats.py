@@ -13,6 +13,7 @@ a list of page strings, explicit vs estimated ``page_basis``, sanitisation findi
 image frames for OCR.
 """
 
+import bisect
 import csv
 import io
 import re
@@ -23,6 +24,9 @@ from xml.etree.ElementTree import Element
 
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
+
+from app.ingestion import pii
+from app.ingestion import text as text_mod
 
 TXT_MIME = "text/plain"
 MD_MIME = "text/markdown"
@@ -175,6 +179,62 @@ def _decode_text(content: bytes) -> str:
     return content.decode("cp1252", errors="replace")
 
 
+# A line longer than a page is cut. The cut goes right after the nearest separator (whitespace,
+# ``,``, ``;`` or ``|``) within the last LINE_CUT_WINDOW characters before the page limit, and
+# never inside a value the PII rules recognise (e-mail, RUT, card, ...): such a value is moved
+# whole to the next piece, or, when it starts the piece, kept whole on it.
+LINE_CUT_WINDOW = 200
+_LINE_SEPARATORS = frozenset(",;|")
+
+
+def _protected_spans(line: str) -> list[tuple[int, int]]:
+    """Start and end (in ``line``) of every value the PII rules find in it, in order."""
+    folded, origin = text_mod.normalised_chars(line)
+    return [(origin[s.start], origin[s.end - 1] + 1) for s in pii.detect(folded)]
+
+
+def _cut_point(line: str, start: int, max_chars: int, spans: list[tuple[int, int]],
+               span_starts: list[int]) -> int:
+    """End (exclusive) of the piece of ``line`` that begins at ``start``."""
+    hard = start + max_chars
+    cut = hard
+    fallback = -1
+    for i in range(hard - 1, max(start, hard - LINE_CUT_WINDOW) - 1, -1):
+        ch = line[i]
+        if not (ch.isspace() or ch in _LINE_SEPARATORS):
+            continue
+        if line[i - 1 : i].isdigit() and line[i + 1 : i + 2].isdigit():
+            # Between two digits (groups of a card or phone number): only if nothing better.
+            if fallback < 0:
+                fallback = i + 1
+            continue
+        cut = i + 1
+        break
+    else:
+        if fallback > 0:
+            cut = fallback
+    pos = bisect.bisect_left(span_starts, cut) - 1
+    if pos >= 0:
+        span_start, span_end = spans[pos]
+        if span_start < cut < span_end:
+            cut = span_start if span_start > start else span_end
+    return cut
+
+
+def _cut_long_line(line: str, max_chars: int) -> list[str]:
+    """``line`` in consecutive pieces of about ``max_chars`` characters; nothing is dropped."""
+    spans = _protected_spans(line)
+    span_starts = [s for s, _ in spans]
+    pieces: list[str] = []
+    start = 0
+    while len(line) - start > max_chars:
+        end = _cut_point(line, start, max_chars, spans, span_starts)
+        pieces.append(line[start:end])
+        start = end
+    pieces.append(line[start:])
+    return pieces
+
+
 def _split_estimated_pages(text: str, *, max_chars: int = ESTIMATED_PAGE_CHARS) -> tuple[list[str], str]:
     cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not cleaned:
@@ -187,12 +247,14 @@ def _split_estimated_pages(text: str, *, max_chars: int = ESTIMATED_PAGE_CHARS) 
         if current and len(current) + len(line) + 1 > max_chars:
             pages.append(current.strip())
             current = ""
-        while len(line) > max_chars:
-            if current:
-                pages.append(current.strip())
-                current = ""
-            pages.append(line[:max_chars].strip())
-            line = line[max_chars:]
+        if len(line) > max_chars:
+            pieces = _cut_long_line(line, max_chars)
+            for piece in pieces[:-1]:
+                if current:
+                    pages.append(current.strip())
+                    current = ""
+                pages.append(piece.strip())
+            line = pieces[-1]
         current += line + "\n"
     if current.strip():
         pages.append(current.strip())
