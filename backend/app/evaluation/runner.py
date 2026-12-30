@@ -207,7 +207,7 @@ def _summarize(
     results: list[dict[str, Any]], manifest: dict[str, Any], provider_name: str, *, reference: bool = True
 ) -> dict[str, Any]:
     entries = {e["id"]: e for e in manifest["documents"]}
-    completed = [r for r in results if r["outcome"] == "completed" and entries[r["id"]]["truth"]]
+    completed = [r for r in results if r["outcome"] == "completed" and entries[r["id"]].get("truth")]
 
     per_doc: list[dict[str, m.Counts]] = []
     per_kind: dict[str, list[dict[str, m.Counts]]] = {}
@@ -405,7 +405,7 @@ def _review_pass(
     approved = blocked = 0
     exports: list[tuple[str, int]] = []
     for r in results:
-        if r["outcome"] != "completed" or not entries[r["id"]]["truth"]:
+        if r["outcome"] != "completed" or not entries[r["id"]].get("truth"):
             continue
         truth = entries[r["id"]]["truth"]
         extraction = r["extraction"]

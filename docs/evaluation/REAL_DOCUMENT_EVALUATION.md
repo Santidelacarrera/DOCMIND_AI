@@ -144,7 +144,7 @@ python -m app.evaluation --provider vertex --corpus-dir eval_private/extraction 
   --fit-calibration eval_private/reports/calibracion-vertex.json
 ```
 
-Sin `--output-dir`, el informe va a `eval_private/extraction/reports/`. Si la carpeta de salida quedaría registrada por git, el comando se niega: **los informes contienen texto real** (valores extraídos y corregidos). `MAX_COST_PER_DOCUMENT_USD` limita el gasto por documento, siempre que los precios estén definidos. No uses `--provider gemini` con documentos de clientes: la vía cubierta por contrato es Vertex.
+Sin `--output-dir`, el informe va a `eval_private/extraction/reports/`. Si la carpeta de salida quedaría registrada por git, el comando se niega: **los informes contienen texto real** (valores extraídos y corregidos). Las copias temporales de los documentos se borran al terminar, también si detienes el comando o cierras la terminal; solo un cierre forzado (`kill -9` o un corte de luz) las deja, y entonces hay que borrar a mano la carpeta `docmind-eval-*` de la carpeta temporal del sistema. `MAX_COST_PER_DOCUMENT_USD` limita el gasto por documento, siempre que los precios estén definidos. No uses `--provider gemini` con documentos de clientes: la vía cubierta por contrato es Vertex.
 
 ### 7.3 Cómo leer el resultado
 

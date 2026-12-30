@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -119,6 +120,17 @@ def test_a_short_provider_outage_does_not_lose_the_run(client, restore_llm, tmp_
     assert report["auto_approval"]["total"] == {"processed": 4, "approved_without_review": 0, "needs_review": 0,
                                                 "not_completed": 4, "rate": 0.0}
     assert "**0 of 4**" in runner.to_markdown(runner.strip_internal(report))
+
+
+def test_a_file_that_should_have_been_refused_does_not_lose_the_report(client, restore_llm, tmp_path) -> None:
+    manifest = build(tmp_path / "c")
+    entry = manifest["documents"][0]
+    entry.update(kind=corpus.MALFORMED, expect_reject=["DOCUMENT_INVALID"])
+    del entry["truth"]  # optional for these files; this one is a good PDF, so it is processed
+    save(tmp_path / "c", manifest)
+    assert private_corpus.validate(tmp_path / "c")[0] == []
+    report = runner.run_evaluation(client, RuleBasedProvider(), corpus_dir=tmp_path / "c")
+    assert report["auto_approval"]["total"]["processed"] == 3
 
 
 def test_the_approval_rate_keeps_failed_documents_in_the_denominator() -> None:
@@ -269,6 +281,24 @@ def test_the_command_writes_next_to_the_corpus_and_leaves_no_copy(tmp_path) -> N
     assert report["auto_approval"]["total"]["approved_without_review"] == 2
     assert (tmp_path / "c" / "reports" / "report-baseline.md").is_file() and (tmp_path / "maps" / "m.json").is_file()
     assert list((tmp_path / "scratch").glob("docmind-eval-*")) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a process without telling it")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_stopping_the_command_leaves_no_copy(name: str, tmp_path: Path) -> None:
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    code = ("import time; from app.evaluation import __main__ as cli; "
+            "cli._run = lambda args, work: ((work / 'copia.pdf').write_bytes(b'x'), print('listo', flush=True), "
+            "time.sleep(60)); cli.main([])")
+    process = subprocess.Popen([sys.executable, "-c", code], cwd=BACKEND, stdout=subprocess.PIPE, text=True,
+                               env={**os.environ, "TMPDIR": str(temporary)})
+    assert process.stdout is not None and process.stdout.readline() == "listo\n"
+    assert len(list(temporary.glob("docmind-eval-*/copia.pdf"))) == 1
+    number = getattr(signal, name)
+    process.send_signal(number)
+    process.communicate(timeout=30)
+    assert process.returncode == 128 + number and list(temporary.iterdir()) == []
 
 
 def test_the_command_stops_before_a_paid_call_when_something_is_missing(tmp_path) -> None:
