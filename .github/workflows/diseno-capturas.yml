@@ -1,9 +1,9 @@
 name: Capturas de diseño
 on:
   push:
-    branches: ["claude/capturas-**"]
+    branches: ["claude/capturas-**", "!claude/capturas-**-img"]
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: capturas-${{ github.ref }}
   cancel-in-progress: true
@@ -26,11 +26,11 @@ jobs:
           npm run start > /tmp/web.log 2>&1 &
           for i in $(seq 30); do curl -sf http://localhost:3000/login >/dev/null && break; sleep 1; done
           node capturas/shots.mjs | tee capturas-log.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: capturas
-          retention-days: 5
-          path: |
-            frontend/shots/
-            frontend/capturas-log.txt
+      # Las imágenes vuelven por git, en una rama aparte sin historia, que se borra al terminar.
+      - if: always()
+        run: |
+          mkdir -p /tmp/img && cp -r shots capturas-log.txt /tmp/img/ 2>/dev/null || true
+          cd /tmp/img && git init -q -b img
+          git -c user.name=ci -c user.email=ci@example.invalid add -A
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "capturas"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" "img:${{ github.ref_name }}-img"
