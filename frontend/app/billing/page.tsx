@@ -349,11 +349,7 @@ export default function BillingPage() {
                   ? "Todos los planes incluyen:"
                   : "Todos los planes incluyen las mismas funciones; lo que cambia son los límites:"}
               </p>
-              <div className="chip-list" style={{ marginTop: 6 }}>
-                {features.shared.map((label) => (
-                  <Badge key={label}>{label}</Badge>
-                ))}
-              </div>
+              <p style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>{features.shared.join(" · ")}</p>
             </div>
           )}
 
@@ -386,11 +382,7 @@ export default function BillingPage() {
                     {plan.max_pages_per_month ? `${formatNumberCL(plan.max_pages_per_month)} págs/mes` : "Páginas a medida"}
                   </div>
                   {features.byPlan[plan.code]?.length > 0 && (
-                    <div className="chip-list">
-                      {features.byPlan[plan.code].map((label) => (
-                        <Badge key={label}>{label}</Badge>
-                      ))}
-                    </div>
+                    <p style={{ fontSize: 12.5 }}>{features.byPlan[plan.code].join(" · ")}</p>
                   )}
                   {options?.selfService && !isCurrent && plan.code !== "ENTERPRISE" && (
                     <button
