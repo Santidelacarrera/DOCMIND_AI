@@ -14,6 +14,7 @@ ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 def test_env_example_loads_into_settings() -> None:
     cfg = Settings(_env_file=ENV_EXAMPLE)  # type: ignore[call-arg]
     assert cfg.environment == "development"
+    assert cfg.ocr_languages == "spa+eng"  # as in the backend image
     assert cfg.qdrant_url and cfg.embedding_provider == "hashing"
 
 

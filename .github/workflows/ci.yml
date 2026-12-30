@@ -244,7 +244,17 @@ jobs:
       - name: Backup script syntax
         run: sh -n deploy/backup/pg_backup.sh
       - name: Build images
-        run: docker compose build
+        # A fixed project name, so that the steps below know the image names (docmind-ci-api).
+        run: docker compose -p docmind-ci build
+      - name: Spanish OCR in the backend image
+        run: |
+          docker run --rm docmind-ci-api tesseract --list-langs 2>&1 | grep -x spa
+          docker run --rm docmind-ci-api python -c "from app.core import settings; assert settings().ocr_languages == 'spa+eng'"
+      - name: Extraction quality gate inside the backend image (spa+eng)
+        # Same corpus and thresholds as the backend job, which reads the scans with English only.
+        run: >-
+          docker run --rm docmind-ci-api python -m app.evaluation
+          --min-f1 0.89 --max-wrong-evidenced-auto 0 --output-dir /tmp/eval_reports
 
   e2e:
     runs-on: ubuntu-latest

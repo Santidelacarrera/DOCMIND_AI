@@ -8,11 +8,14 @@ This guide prepares configuration only. It does not contain credentials and must
 |---|---|---:|---:|---|---|
 | `ENVIRONMENT` | API/worker | Yes | No | `staging` | Enables fail-closed staging validation. |
 | `DATABASE_URL` | API/worker/Alembic | Yes | Yes | `postgresql+psycopg://<user>:<password>@<host>:5432/<db>` | Managed PostgreSQL connection. |
+| `MIGRATION_DATABASE_URL` | Migration step only | With RLS enabled | Yes | `postgresql+psycopg://<owner>:<password>@<host>:5432/<db>` | Table owner's connection for Alembic; empty = `DATABASE_URL`. Never on API, worker or scheduler: it bypasses every RLS policy. |
 | `REDIS_URL` | API/worker | Yes | Yes | `redis://:<password>@<host>:6379/0` | Redis broker, result backend and rate limiter. |
 | `JWT_SECRET` | API/worker | Yes | Yes | `<secret-manager-reference>` | At least 32 random characters; signs sessions. |
 | `COOKIE_SECURE` | API | Yes | No | `true` | Requires HTTPS-only session cookies. |
 | `COOKIE_SAMESITE` / `CSRF_ENABLED` | API/web | Yes | No | `lax` / `true` | Browser session and CSRF policy. |
 | `CORS_ORIGINS` | API | Yes | No | `https://staging.example.invalid` | Comma-separated explicit HTTPS web origins. |
+| `FRONTEND_BASE_URL` | API | Yes | No | `https://staging.example.invalid` | HTTPS origin used in email links. |
+| `SMTP_HOST` and `SMTP_*` | API | Yes | Password only | `<smtp-host>` | Invitation and password-reset emails; startup fails without a host. |
 | `NEXT_PUBLIC_API_URL` | Web build | Yes | No | `https://api.staging.example.invalid` | Public API origin; this value is intentionally browser-visible. |
 | `STORAGE_PROVIDER` | API/worker | Yes | No | `s3` | `local` is rejected in staging. |
 | `S3_BUCKET`, `S3_REGION`, `S3_KMS_KEY_ID` | Storage | Yes | No | `<private-bucket>`, `<region>`, `<kms-key-id>` | Private encrypted object-storage target. |
@@ -20,7 +23,9 @@ This guide prepares configuration only. It does not contain credentials and must
 | `AWS_SESSION_TOKEN` | Supabase S3 storage | No | Yes | `<secret-manager-reference>` | Only for temporary credentials. |
 | `S3_ENDPOINT_URL` | Storage | No | No | `https://object.example.invalid` | Only for S3-compatible providers. |
 | `ANTIVIRUS_PROVIDER` | API/worker | Yes | No | `clamav` | Upload scanning provider. |
-| `CLAMAV_HOST`, `CLAMAV_PORT` | Antivirus | Yes | No | `<clamav-service>`, `3310` | Clamd endpoint; unavailable scanning fails closed. |
+| `CLAMAV_HOST`, `CLAMAV_PORT` | Antivirus | Yes | No | `<clamav-service>`, `3310` | Clamd endpoint (`clamav:3310` with the overlay's own service); unavailable scanning fails closed. |
+| `QDRANT_URL`, `QDRANT_API_KEY` | API/worker | Only for `/ask` | Key only | `https://<qdrant-host>:6333` | Must be `https://` with a key. The bundled `qdrant` service speaks http and is rejected: use a managed one or one behind TLS. Empty disables indexing and `/ask`. |
+| `OCR_LANGUAGES` | Worker | No | No | `spa+eng` | Tesseract languages. The backend image already sets this value and has both installed; a language that is not installed fails the document with `OCR_LANGUAGE_MISSING`. |
 | `LLM_PROVIDER` | Worker | Yes | No | `mock` or `openai` | Keep `mock` until the external provider is approved. |
 | `OPENAI_API_KEY` | Worker | Only when OpenAI is enabled | Yes | `<secret-manager-reference>` | Required only with `LLM_PROVIDER=openai`. |
 | `OPENAI_MODEL` and `OPENAI_*` limits | Worker | Yes | No | `gpt-4o-mini` | Model, timeout, retries, token/input and concurrency limits. |
@@ -33,11 +38,11 @@ No monitoring-specific runtime variable exists today; send container logs/metric
 
 ## Configuration order
 
-1. Provision managed PostgreSQL, Redis, private encrypted object storage, ClamAV, HTTPS ingress, DNS, Secret Manager and centralized monitoring.
+1. Provision managed PostgreSQL, Redis, private encrypted object storage, ClamAV (the overlay brings one that needs 3-4 GiB of memory and outbound access for its signatures), HTTPS ingress, DNS, Secret Manager and centralized monitoring.
 2. Create least-privilege Supabase S3 credentials and place them in the Secret Manager. Inject database, Redis, JWT, Supabase S3 and optional OpenAI secrets at runtime.
 3. Set `ENVIRONMENT=staging`, exact HTTPS CORS origin, secure cookies, S3 settings and ClamAV endpoint. Startup deliberately fails if required staging values are absent.
 4. Build with `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` and deploy with the same files. The API/worker receive `.env` through `env_file`; replace that mechanism with platform secret injection in real staging. Web receives `NEXT_PUBLIC_API_URL` only at build/deploy time.
-5. Run `docker compose exec api alembic upgrade head` as the release migration step, before rolling worker replicas.
+5. Migrations: the overlay's `migrate` service runs `alembic upgrade head` once, and the API, worker and scheduler start only after it succeeds. With RLS enabled, set `MIGRATION_DATABASE_URL`; the overlay blanks it on every other service. Without Compose, run `alembic upgrade head` as its own release step before rolling replicas (Railway: [DEPLOYMENT.md](DEPLOYMENT.md), «Railway»).
 
 ## Healthchecks and smoke tests
 
