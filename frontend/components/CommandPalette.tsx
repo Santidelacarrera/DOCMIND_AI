@@ -3,33 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { translateCategory } from "../lib/format";
+import { findPlaces } from "../lib/navigation";
 
 type PaletteItem = {
   id: string;
   title: string;
   subtitle: string;
   href: string;
-  kind: "Vista" | "Documento" | "Proyecto";
 };
-
-const WORKSPACE_ROUTES: PaletteItem[] = [
-  { id: "r-dashboard", title: "Panel principal", subtitle: "Métricas y actividad reciente", href: "/dashboard", kind: "Vista" },
-  { id: "r-assistant", title: "DocMind Assistant", subtitle: "Asistente multimodal verificable", href: "/assistant", kind: "Vista" },
-  { id: "r-documents", title: "Documentos", subtitle: "Biblioteca documental y carga", href: "/documents", kind: "Vista" },
-  { id: "r-review", title: "Revisión humana", subtitle: "Bandeja de validación de campos", href: "/review", kind: "Vista" },
-  { id: "r-intelligence", title: "Inteligencia documental", subtitle: "Comparación, contradicciones y resúmenes", href: "/intelligence", kind: "Vista" },
-  { id: "r-ask", title: "Consulta rápida (/ask)", subtitle: "Preguntas con citas literales", href: "/ask", kind: "Vista" },
-  { id: "r-conversations", title: "Conversaciones", subtitle: "Historial cifrado por organización", href: "/conversations", kind: "Vista" },
-  { id: "r-projects", title: "Proyectos y expedientes", subtitle: "Carpetas aisladas por permisos", href: "/projects", kind: "Vista" },
-  { id: "r-schemas", title: "Esquemas JSON", subtitle: "Campos personalizados y DTE Chile", href: "/schemas", kind: "Vista" },
-  { id: "r-members", title: "Miembros y roles", subtitle: "Accesos e invitaciones", href: "/members", kind: "Vista" },
-  { id: "r-webhooks", title: "Webhooks y API keys", subtitle: "Integraciones firmadas HMAC", href: "/webhooks", kind: "Vista" },
-  { id: "r-billing", title: "Facturación y planes", subtitle: "Cuotas, consumo IA y pasarelas", href: "/billing", kind: "Vista" },
-  { id: "r-audit", title: "Registro de auditoría", subtitle: "Trazabilidad de acciones", href: "/audit", kind: "Vista" },
-  { id: "r-settings", title: "Configuración y MFA", subtitle: "Seguridad, contraseña y sesiones", href: "/settings", kind: "Vista" },
-  { id: "r-privacy", title: "Privacidad (Ley 21.719)", subtitle: "Derechos ARCOP y exportación personal", href: "/privacy", kind: "Vista" },
-  { id: "r-onboarding", title: "Guía de inicio rápido", subtitle: "Configuración inicial de espacio", href: "/onboarding", kind: "Vista" },
-];
 
 export default function CommandPalette({ orgId }: { orgId?: string }) {
   const router = useRouter();
@@ -90,9 +72,8 @@ export default function CommandPalette({ orgId }: { orgId?: string }) {
             collected.push({
               id: `doc-${d.id}`,
               title: d.filename,
-              subtitle: d.category ? `Documento · ${d.category}` : "Documento",
+              subtitle: translateCategory(d.category),
               href: `/documents/${d.id}`,
-              kind: "Documento",
             });
           }
         }
@@ -103,9 +84,8 @@ export default function CommandPalette({ orgId }: { orgId?: string }) {
               collected.push({
                 id: `proj-${p.id}`,
                 title: p.name,
-                subtitle: "Proyecto / expediente",
+                subtitle: "Proyecto",
                 href: `/documents?project_id=${p.id}`,
-                kind: "Proyecto",
               });
             }
           }
@@ -122,16 +102,8 @@ export default function CommandPalette({ orgId }: { orgId?: string }) {
   }, [open, orgId, query]);
 
   const items = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const filteredRoutes = q
-      ? WORKSPACE_ROUTES.filter(
-          (r) =>
-            r.title.toLowerCase().includes(q) ||
-            r.subtitle.toLowerCase().includes(q) ||
-            r.href.toLowerCase().includes(q),
-        )
-      : WORKSPACE_ROUTES.slice(0, 8);
-    return [...remoteItems, ...filteredRoutes];
+    const places = findPlaces(query).map((p) => ({ id: `r-${p.key}`, title: p.label, subtitle: p.hint, href: p.href }));
+    return [...remoteItems, ...places];
   }, [query, remoteItems]);
 
   function navigateTo(href: string) {
@@ -154,14 +126,14 @@ export default function CommandPalette({ orgId }: { orgId?: string }) {
         className="cmd-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Paleta de comandos"
+        aria-label="Búsqueda rápida"
       >
         <div className="cmd-search-row">
           <input
             ref={inputRef}
             type="search"
             aria-label="Buscar vista, documento o proyecto"
-            placeholder="Ir a vista, documento o proyecto…"
+            placeholder="Un documento, un proyecto o una sección"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -181,13 +153,13 @@ export default function CommandPalette({ orgId }: { orgId?: string }) {
             }}
           />
           <button type="button" className="btn-secondary btn-sm" onClick={() => setOpen(false)}>
-            Esc
+            Cerrar
           </button>
         </div>
 
         <div className="cmd-list" role="listbox" aria-label="Resultados rápidos">
           {items.length === 0 ? (
-            <div className="cmd-empty">Sin coincidencias en este espacio.</div>
+            <div className="cmd-empty">No hay nada con ese nombre. Prueba con otra palabra.</div>
           ) : (
             items.map((item, idx) => (
               <button
@@ -199,11 +171,8 @@ export default function CommandPalette({ orgId }: { orgId?: string }) {
                 onMouseEnter={() => setActiveIndex(idx)}
                 onClick={() => navigateTo(item.href)}
               >
-                <div>
-                  <div className="cmd-item-title">{item.title}</div>
-                  <div className="cmd-item-sub">{item.subtitle}</div>
-                </div>
-                <span className="badge">{item.kind}</span>
+                <span className="cmd-item-title">{item.title}</span>
+                <span className="cmd-item-sub">{item.subtitle}</span>
               </button>
             ))
           )}

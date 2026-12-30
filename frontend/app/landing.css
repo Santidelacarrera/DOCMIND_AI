@@ -1,0 +1,544 @@
+/* The public page: an invoice pad. Each band is one of its coloured copies. */
+.landing {
+  font-size: 17px;
+}
+
+.landing .sheet,
+.landing-top {
+  width: min(100% - 48px, 1200px);
+  margin-inline: auto;
+}
+
+.copy-pink {
+  background: var(--copy-pink);
+}
+
+.copy-sky {
+  background: var(--copy-sky);
+}
+
+.copy-yellow {
+  background: var(--copy-yellow);
+}
+
+.landing section .sheet {
+  padding-block: 88px 96px;
+}
+
+.landing h2 {
+  font-size: clamp(2.1rem, 4.2vw, 3.3rem);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+}
+
+.landing h3 {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.landing p,
+.landing dd {
+  color: var(--ink-primary);
+}
+
+.landing .lead {
+  font-size: 20px;
+  line-height: 1.42;
+  max-width: 34em;
+}
+
+.landing-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 22px;
+}
+
+.landing-top .brand-mark {
+  font-size: 23px;
+}
+
+.landing-top nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.landing-top nav a:not(.btn),
+.landing-cta a:not(.btn) {
+  font-weight: 700;
+  color: var(--pen);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px;
+}
+
+.landing-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 24px;
+}
+
+.landing h1 {
+  padding-block: 34px 40px;
+  font-size: clamp(3.3rem, 9.6vw, 8.1rem);
+  font-weight: 800;
+  line-height: 0.86;
+  letter-spacing: -0.035em;
+}
+
+/* The invoice hangs over the edge of its band, on to the next copy. */
+.demo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+  padding-bottom: 72px;
+}
+
+.invoice {
+  margin: 0;
+  padding: 34px 36px 26px;
+  background: var(--paper);
+  font-family: var(--font-printed);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 1px rgba(70, 20, 30, 0.16), 0 34px 44px -34px rgba(70, 20, 30, 0.6);
+}
+
+.inv-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.inv-issuer {
+  display: grid;
+  align-content: start;
+}
+
+.inv-issuer strong {
+  font-size: 20px;
+  font-stretch: 86%;
+  line-height: 1.3;
+}
+
+.inv-box {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 12px 20px 14px;
+  border: 3px solid var(--box);
+  color: var(--box);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.inv-worn {
+  opacity: 0.55;
+  filter: blur(0.6px);
+}
+
+.inv-stamp {
+  position: absolute;
+  right: -20px;
+  bottom: -36px;
+  display: grid;
+  padding: 3px 12px 4px;
+  border: 2.5px solid currentColor;
+  border-radius: 5px;
+  color: #4c3f97;
+  font-size: 13px;
+  font-weight: 600;
+  font-stretch: 80%;
+  line-height: 1.2;
+  opacity: 0.78;
+  transform: rotate(-8deg);
+  mix-blend-mode: multiply;
+}
+
+.inv-stamp b {
+  font-size: 19px;
+  text-transform: uppercase;
+}
+
+.inv-client {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 20px;
+  margin: 40px 0 0;
+  padding: 12px 14px;
+  border: 1.5px solid var(--ink-primary);
+}
+
+.inv-client > div {
+  display: flex;
+  gap: 8px;
+}
+
+.inv-client dt {
+  color: var(--ink-tertiary);
+}
+
+.inv-client dd,
+.inv-totals dd {
+  margin: 0;
+}
+
+.inv-lines {
+  width: 100%;
+  margin-top: 14px;
+  border: 1.5px solid var(--ink-primary);
+  border-collapse: collapse;
+}
+
+.inv-lines th {
+  padding: 6px 12px;
+  background: var(--surface-subtle);
+  border-bottom: 1.5px solid var(--ink-primary);
+  font-weight: 600;
+  text-align: left;
+}
+
+.inv-lines td {
+  padding: 6px 12px;
+  border-right: 1px solid var(--border-default);
+}
+
+.inv-lines tr:last-child td {
+  padding-bottom: 54px;
+}
+
+.inv-lines :is(th, td):is(:first-child, :nth-child(3), :last-child) {
+  text-align: right;
+}
+
+.inv-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 14px;
+}
+
+.inv-bottom figcaption {
+  max-width: 22ch;
+  color: var(--ink-tertiary);
+}
+
+.inv-totals {
+  width: 218px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1.5px solid var(--ink-primary);
+}
+
+.inv-totals > div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.inv-totals > div:last-child {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.inv-spot {
+  position: relative;
+  display: inline-block;
+}
+
+.demo-side {
+  display: grid;
+  gap: 26px;
+}
+
+.reading > p {
+  font-weight: 700;
+}
+
+.reading ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.reading li {
+  border-bottom: 1px solid rgba(29, 33, 48, 0.22);
+}
+
+.reading li > button {
+  width: 100%;
+  min-height: 38px;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.reading li > button > span:first-child {
+  width: 104px;
+  text-align: left;
+}
+
+.reading li > button .printed {
+  font-weight: 600;
+}
+
+.reading li > button .pen-tick {
+  margin-left: 12px;
+}
+
+.reading li > button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.reading li > button[aria-pressed="true"] {
+  background: var(--paper);
+}
+
+.reading li.doubtful,
+.reading li.doubtful > button,
+.reading li.doubtful > button:hover:not(:disabled) {
+  background: var(--highlight);
+}
+
+.reading .ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 10px 112px;
+}
+
+.reading .ask span {
+  flex-basis: 100%;
+  line-height: 1.3;
+}
+
+.reading .ask button {
+  min-height: 34px;
+  padding: 4px 14px;
+  font-family: var(--font-printed);
+}
+
+/* Asking a contract */
+.ask-contract {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
+  gap: 64px;
+  align-items: center;
+}
+
+.ask-contract .lead {
+  margin-top: 20px;
+}
+
+.talk {
+  display: grid;
+  gap: 26px;
+  margin: 38px 0 0;
+}
+
+.talk dt {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--pen);
+}
+
+.talk dd {
+  margin: 4px 0 0;
+  font-size: 19px;
+}
+
+.talk cite,
+.talk dd span {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  font-style: normal;
+  color: var(--ink-secondary);
+}
+
+.contract {
+  margin: 0;
+  padding: 54px 52px 30px;
+  background: var(--paper);
+  font-family: var(--font-printed);
+  font-size: 15px;
+  line-height: 1.75;
+  box-shadow: 0 1px 1px rgba(20, 45, 60, 0.16), 0 34px 44px -34px rgba(20, 45, 60, 0.6);
+}
+
+.contract p + p {
+  margin-top: 1.1em;
+}
+
+.contract figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 40px;
+  color: var(--ink-tertiary);
+}
+
+/* From the inbox to the spreadsheet */
+.route,
+.offices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 48px;
+  margin: 44px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route li {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.route h3 {
+  color: var(--pen);
+}
+
+.offices h3 {
+  margin-bottom: 8px;
+}
+
+/* Questions */
+.landing section .doubts {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 64px;
+}
+
+.doubts dl {
+  margin: 0;
+  display: grid;
+  gap: 28px;
+}
+
+.doubts dt {
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.doubts dd {
+  margin: 4px 0 0;
+  max-width: 60ch;
+}
+
+.landing-end .sheet {
+  padding-block: 84px 92px;
+}
+
+.landing-end .landing-cta {
+  margin-top: 30px;
+}
+
+@media (max-width: 960px) {
+  .landing .sheet,
+  .landing-top {
+    width: min(100% - 32px, 640px);
+  }
+
+  .landing section .sheet {
+    padding-block: 60px 64px;
+  }
+
+  .landing h1 {
+    padding-block: 18px 24px;
+  }
+
+  .demo,
+  .ask-contract,
+  .landing section .doubts,
+  .route,
+  .offices {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 34px;
+  }
+
+  /* On a phone the promise comes first, then the paper, then what was read from it. */
+  .demo-side {
+    display: contents;
+  }
+
+  .demo .lead {
+    order: -2;
+  }
+
+  .demo .landing-cta {
+    order: -1;
+  }
+
+  .invoice {
+    padding: 20px 16px 18px;
+    font-size: 11.5px;
+  }
+
+  .inv-top {
+    gap: 12px;
+  }
+
+  .inv-issuer strong {
+    font-size: 15px;
+  }
+
+  .inv-box {
+    padding: 8px 10px 9px;
+    border-width: 2px;
+    font-size: 12px;
+  }
+
+  .inv-stamp {
+    right: -8px;
+    bottom: -30px;
+    font-size: 11px;
+  }
+
+  .inv-stamp b {
+    font-size: 15px;
+  }
+
+  .inv-client {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 34px;
+    padding: 8px 10px;
+  }
+
+  .inv-lines :is(th, td) {
+    padding-inline: 7px;
+  }
+
+  .inv-totals {
+    width: 160px;
+    padding: 6px 10px;
+  }
+
+  .inv-totals > div:last-child {
+    font-size: 14px;
+  }
+
+  .contract {
+    padding: 30px 24px 20px;
+    font-size: 14px;
+  }
+
+  .landing-top nav {
+    gap: 14px;
+  }
+}

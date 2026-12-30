@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 export function Badge({
@@ -12,20 +13,27 @@ export function Badge({
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
+  back,
   actions,
 }: {
+  /** Not shown any more. Kept so the pages that still send it compile; each one drops it when it is redone. */
   eyebrow?: string;
   title: string;
   description?: string;
+  /** Where this page hangs from: a link above the title. */
+  back?: { href: string; label: string };
   actions?: ReactNode;
 }) {
   return (
     <header className="page-header">
       <div>
-        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        {back && (
+          <Link href={back.href} className="back-link">
+            {back.label}
+          </Link>
+        )}
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>
