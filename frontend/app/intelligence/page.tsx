@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AppShell from "../../components/AppShell";
+import PaperIcon from "../../components/PaperIcon";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
   type ClauseComparison,
   type ClauseItem,
   type ClauseReport,
-  type DiffOp,
+  clauseReasons,
+  type ClauseSide,
+  compareErrorMessage,
   EXPORT_FORMATS,
   type ExportFormat,
   exportFilename,
@@ -24,12 +27,16 @@ import {
   STATUS_LABEL,
   visibleClauses,
 } from "../../lib/compare";
+import { count, fieldLabel, toShown } from "../../lib/fieldLabels";
+import { translateStatus } from "../../lib/format";
+import { contradictionKindLabel } from "../../lib/multidoc";
 import { useWorkspace } from "../../lib/workspace";
+import "./intelligence.css";
 
 type DocRow = { id: string; filename: string; category: string | null; status: string | null };
 type Project = { id: string; name: string };
 
-type ConflictSource = { document?: string; page?: number; text?: string };
+type ConflictSource = { document_id?: string; document?: string; page?: number; text?: string };
 type ConflictItem = {
   kind?: string;
   topic?: string;
@@ -62,94 +69,213 @@ type CompareResult = {
       };
 };
 
-const diffBox = {
-  margin: "4px 0 0",
-  fontSize: 13,
-  lineHeight: 1.5,
-  whiteSpace: "pre-wrap" as const,
-  overflowWrap: "anywhere" as const,
-  background: "var(--surface-subtle)",
-  borderRadius: 6,
-  padding: "8px 10px",
-};
+const MAX_DOCS = 5;
+const FORMAT_NAME: Record<ExportFormat, string> = { docx: "Word", pdf: "PDF" };
+const AND = new Intl.ListFormat("es-CL", { type: "conjunction" });
 
-function DiffText({ ops, side }: { ops: DiffOp[]; side: "before" | "after" }) {
-  const parts = side === "before" ? splitDiff(ops).before : splitDiff(ops).after;
+const pageHref = (documentId: string, page: number) => `/documents/${encodeURIComponent(documentId)}?page=${page}`;
+
+function shownValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  return typeof value === "object" ? JSON.stringify(value) : toShown(String(value));
+}
+
+function valuesOf(values: unknown): Array<{ document_id?: string; filename?: string; value?: unknown }> {
+  return Array.isArray(values) ? values : [];
+}
+
+/** One document's side of a clause, on its own sheet; the words the other one does not have are highlighted. */
+function ClauseSheet({
+  item,
+  side,
+  documentId,
+  filename,
+  which,
+}: {
+  item: ClauseItem;
+  side: ClauseSide | null;
+  documentId: string;
+  filename: string;
+  which: "before" | "after";
+}) {
+  const modified = item.status === "modificada" && item.word_diff.length > 0;
   return (
-    <p style={diffBox}>
-      {parts.map((op, idx) => {
-        if (op.op === "delete") {
-          return (
-            <del key={idx} style={{ background: "var(--danger-bg)", color: "var(--danger)" }}>
-              {op.text}{" "}
-            </del>
-          );
-        }
-        if (op.op === "insert") {
-          return (
-            <ins key={idx} style={{ background: "var(--ok-bg)", color: "var(--ok)", textDecoration: "underline" }}>
-              {op.text}{" "}
-            </ins>
-          );
-        }
-        return <span key={idx}>{op.text} </span>;
-      })}
-    </p>
+    <div className="intelligence-sheet">
+      <div className="intelligence-sheet-head">
+        <span className="printed">{filename}</span>
+        {side && (
+          <Link href={pageHref(documentId, side.page)} className="back-link">
+            {pageLabel(side)}
+          </Link>
+        )}
+      </div>
+      {side ? (
+        <p className="intelligence-text">
+          {modified
+            ? splitDiff(item.word_diff)[which].map((op, idx) => {
+                const Word = op.op === "delete" ? "del" : op.op === "insert" ? "ins" : "span";
+                return (
+                  <span key={idx}>
+                    <Word>{op.text}</Word>{" "}
+                  </span>
+                );
+              })
+            : side.text}
+        </p>
+      ) : (
+        <p>
+          <mark>Esta cláusula no está en este documento.</mark>
+        </p>
+      )}
+      {side?.text_truncated && (
+        <p className="quiet">El texto sigue: aquí se muestra solo la primera parte. Ábrelo en su página para leerlo entero.</p>
+      )}
+    </div>
   );
 }
 
-function ClauseCard({ item, comparison }: { item: ClauseItem; comparison: ClauseComparison }) {
-  const modified = item.status === "modificada" && item.word_diff.length > 0;
+function ClausePair({ item, comparison, nested }: { item: ClauseItem; comparison: ClauseComparison; nested: boolean }) {
+  const Title = nested ? "h5" : "h4";
+  const reasons = clauseReasons(item);
+  const severity = item.severity ? SEVERITY_LABEL[item.severity].toLowerCase() : "";
+  const highlighted = severityTone(item.severity) === "warn";
   return (
-    <li style={{ display: "block", padding: "12px 0", borderTop: "1px solid var(--border-subtle)" }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        {item.severity && (
-          <Badge tone={severityTone(item.severity)}>Severidad {SEVERITY_LABEL[item.severity].toLowerCase()}</Badge>
-        )}
-        <Badge tone="accent">{STATUS_LABEL[item.status]}</Badge>
-        <strong style={{ fontSize: 14 }}>{item.label}</strong>
+    <li>
+      <div className="intelligence-clause-head">
+        <Title>{item.label}</Title>
+        {highlighted && <Badge tone="warn">Severidad {severity}</Badge>}
+        <span className="quiet">
+          {STATUS_LABEL[item.status]}
+          {severity && !highlighted ? `, severidad ${severity}` : ""}
+        </span>
       </div>
-      {item.reasons.length > 0 && (
-        <ul style={{ margin: "6px 0 0 18px", fontSize: 13 }}>
-          {item.reasons.map((reason, idx) => (
-            <li key={idx}>{reason}</li>
-          ))}
-        </ul>
-      )}
-      <div className="grid-2" style={{ marginTop: 8 }}>
-        <div>
-          <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-            {comparison.base_filename} · {pageLabel(item.base)}
-          </span>
-          {item.base ? (
-            modified ? (
-              <DiffText ops={item.word_diff} side="before" />
-            ) : (
-              <p style={diffBox}>{item.base.text}</p>
-            )
-          ) : (
-            <p style={{ ...diffBox, color: "var(--ink-tertiary)" }}>No existe en el documento base.</p>
-          )}
-        </div>
-        <div>
-          <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-            {comparison.filename} · {pageLabel(item.compared)}
-          </span>
-          {item.compared ? (
-            modified ? (
-              <DiffText ops={item.word_diff} side="after" />
-            ) : (
-              <p style={diffBox}>{item.compared.text}</p>
-            )
-          ) : (
-            <p style={{ ...diffBox, color: "var(--ink-tertiary)" }}>No existe en el documento comparado.</p>
-          )}
-        </div>
+      {reasons.map((reason, idx) => (
+        <p key={idx}>{reason}</p>
+      ))}
+      <div className="intelligence-pair">
+        <ClauseSheet
+          item={item}
+          side={item.base}
+          documentId={comparison.base_document_id}
+          filename={comparison.base_filename}
+          which="before"
+        />
+        <ClauseSheet
+          item={item}
+          side={item.compared}
+          documentId={comparison.document_id}
+          filename={comparison.filename}
+          which="after"
+        />
       </div>
-      {(item.base?.text_truncated || item.compared?.text_truncated) && (
-        <p style={{ fontSize: 12, color: "var(--ink-tertiary)", marginTop: 4 }}>
-          Texto recortado por largo; el informe DOCX/PDF indica la página completa.
+    </li>
+  );
+}
+
+/** The fields that do not match, one column per document; the ones that do, folded below. */
+function FieldDifferences({ fields }: { fields: FieldComparison[] }) {
+  const same = fields.filter((f) => f.status === "identical");
+  const different = fields.filter((f) => f.status !== "identical");
+  const columns = valuesOf(different[0]?.values);
+  return (
+    <>
+      {different.length === 0 ? (
+        <p>
+          {same.length > 0
+            ? "Los datos que sacamos de cada documento coinciden."
+            : "Todavía no hay datos sacados de estos documentos para comparar."}
         </p>
+      ) : (
+        <div className="table-wrap intelligence-fields" role="region" aria-label="Datos que no coinciden" tabIndex={0}>
+          <table role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">
+                  Dato
+                </th>
+                {columns.map((v, idx) => (
+                  <th key={v.document_id ?? idx} role="columnheader" scope="col">
+                    {v.filename ?? `Documento ${idx + 1}`}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              {different.map((f) => (
+                <tr key={f.field} role="row">
+                  <th role="rowheader" scope="row">
+                    {fieldLabel(f.field)}
+                    {f.severity && <div className="quiet">Severidad {SEVERITY_LABEL[f.severity].toLowerCase()}</div>}
+                  </th>
+                  {valuesOf(f.values).map((v, idx) => {
+                    const text = shownValue(v.value);
+                    return (
+                      <td key={v.document_id ?? idx} role="cell" className="printed">
+                        <span className="intelligence-cell-doc" aria-hidden="true">
+                          {v.filename}
+                        </span>
+                        {!text ? (
+                          <span className="quiet">No aparece</span>
+                        ) : f.status === "different" ? (
+                          <mark>{text}</mark>
+                        ) : (
+                          text
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {same.length > 0 && different.length > 0 && (
+        <details className="more-filters">
+          <summary>{same.length === 1 ? "Ver el dato que coincide" : `Ver los ${same.length} datos que coinciden`}</summary>
+          <ul className="clean-list">
+            {same.map((f) => (
+              <li key={f.field}>
+                <span>{fieldLabel(f.field)}</span>
+                <span className="printed">
+                  {valuesOf(f.values).map((v) => shownValue(v.value)).find(Boolean) ?? "No aparece en ninguno"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+function Contradiction({ item }: { item: ConflictItem }) {
+  const known = item.kind === "value_mismatch" || item.kind === "negation";
+  const title = item.topic || (known ? contradictionKindLabel(item.kind as string) : item.kind) || "No dicen lo mismo";
+  return (
+    <li>
+      <div className="intelligence-clause-head">
+        <h4>{title}</h4>
+      </div>
+      {item.description && <p>{item.description}</p>}
+      {item.sources && item.sources.length > 0 && (
+        <div className="intelligence-pair">
+          {item.sources.map((source, idx) => (
+            <div key={idx} className="intelligence-sheet">
+              <div className="intelligence-sheet-head">
+                <span className="printed">{source.document ?? `Documento ${idx + 1}`}</span>
+                {source.document_id ? (
+                  <Link href={pageHref(source.document_id, source.page ?? 1)} className="back-link">
+                    Página {source.page ?? 1}
+                  </Link>
+                ) : (
+                  <span>Página {source.page ?? 1}</span>
+                )}
+              </div>
+              {source.text && <p className="intelligence-text">{source.text}</p>}
+            </div>
+          ))}
+        </div>
       )}
     </li>
   );
@@ -159,6 +285,8 @@ export default function IntelligencePage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [docs, setDocs] = useState<DocRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [docFilter, setDocFilter] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [summaryProjectId, setSummaryProjectId] = useState("");
   const [projectSummary, setProjectSummary] = useState("");
@@ -170,6 +298,12 @@ export default function IntelligencePage() {
   const [compared, setCompared] = useState<{ ids: string[]; topic: string } | null>(null);
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("todas");
   const [downloading, setDownloading] = useState<ExportFormat | null>(null);
+  const resultTitle = useRef<HTMLHeadingElement>(null);
+
+  // The form folds once there is something to read: take the reader to it.
+  useEffect(() => {
+    if (compared) resultTitle.current?.focus();
+  }, [compared]);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -187,6 +321,8 @@ export default function IntelligencePage() {
       api(`/api/v1/projects?organization_id=${orgId}`),
     ]);
     if (dRes.ok) setDocs((await dRes.json()) as DocRow[]);
+    else setError("No se pudieron cargar tus documentos. Recarga la página.");
+    setLoaded(true);
     if (pRes.ok) {
       const pList = (await pRes.json()) as Project[];
       setProjects(pList);
@@ -203,7 +339,7 @@ export default function IntelligencePage() {
   function toggleDoc(id: string) {
     setSelectedIds((prev) => {
       if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= 5) return prev;
+      if (prev.length >= MAX_DOCS) return prev;
       return [...prev, id];
     });
   }
@@ -221,8 +357,8 @@ export default function IntelligencePage() {
         body: JSON.stringify({ document_ids: ids, topic: trimmedTopic }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || "No se pudo ejecutar la comparación.");
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        setError(compareErrorMessage(body.detail, "No se pudieron comparar los documentos."));
         return;
       }
       setResult((await res.json()) as CompareResult);
@@ -243,8 +379,8 @@ export default function IntelligencePage() {
         body: JSON.stringify({ document_ids: compared.ids, topic: compared.topic }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || `No se pudo generar el informe ${format.toUpperCase()}.`);
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        setError(compareErrorMessage(body.detail, `No se pudo preparar el informe en ${FORMAT_NAME[format]}.`));
         return;
       }
       const url = URL.createObjectURL(await res.blob());
@@ -256,7 +392,7 @@ export default function IntelligencePage() {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
-      setError(`No se pudo descargar el informe ${format.toUpperCase()}.`);
+      setError(`No se pudo descargar el informe en ${FORMAT_NAME[format]}.`);
     } finally {
       setDownloading(null);
     }
@@ -270,15 +406,15 @@ export default function IntelligencePage() {
       { method: "POST", body: JSON.stringify({ max_sentences: 6 }) },
     );
     if (!res.ok) {
-      setError("No se pudo generar el resumen del proyecto.");
+      setError("No se pudo resumir el proyecto. Prueba de nuevo en un momento.");
       return;
     }
     const data = (await res.json()) as { summary?: string; documents_included?: number };
     const prefix =
       typeof data.documents_included === "number"
-        ? `Basado en ${data.documents_included} documento(s):\n`
+        ? `Según ${count(data.documents_included, "documento", "documentos")}:\n\n`
         : "";
-    setProjectSummary(data.summary ? `${prefix}${data.summary}` : "Sin contenido procesado suficiente.");
+    setProjectSummary(data.summary ? `${prefix}${data.summary}` : "Los documentos de este proyecto todavía no tienen texto suficiente para resumir.");
   }
 
   if (ready && !authenticated) {
@@ -294,230 +430,222 @@ export default function IntelligencePage() {
     );
   }
 
+  const folded = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  // What is ticked stays in sight even if the search no longer matches it.
+  const listed = docs.filter((d) => selectedIds.includes(d.id) || folded(d.filename).includes(folded(docFilter.trim())));
+
+  const form = (
+    <form onSubmit={runCompare} className="intelligence-form">
+      <fieldset>
+        <legend>¿Qué documentos comparamos?</legend>
+        <p>
+          Marca de 2 a {MAX_DOCS}. El primero que marques es la base: los demás se comparan contra ese.
+        </p>
+        {docs.length > 8 && (
+          <input
+            type="search"
+            aria-label="Buscar un documento"
+            placeholder="Buscar por nombre"
+            value={docFilter}
+            onChange={(e) => setDocFilter(e.target.value)}
+          />
+        )}
+        <ul className="clean-list intelligence-docs">
+          {listed.map((d) => {
+            const checked = selectedIds.includes(d.id);
+            return (
+              <li key={d.id}>
+                <label className="inline-check">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!checked && selectedIds.length >= MAX_DOCS}
+                    onChange={() => toggleDoc(d.id)}
+                  />
+                  <PaperIcon category={d.category} />
+                  <span>
+                    {d.filename}
+                    {(d.status || "").toUpperCase() !== "COMPLETED" && (
+                      <span className="quiet"> {translateStatus(d.status).toLowerCase()}</span>
+                    )}
+                    {selectedIds[0] === d.id && <span className="intelligence-base">Base</span>}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+        {listed.length === 0 && <p className="quiet">Ningún documento se llama así.</p>}
+        {selectedIds.length >= MAX_DOCS && <p className="quiet">Ya marcaste {MAX_DOCS}, que es el máximo.</p>}
+      </fieldset>
+      <div className="intelligence-go">
+        <label>
+          Tema que te interesa (opcional)
+          <input
+            type="text"
+            value={topic}
+            maxLength={200}
+            onChange={(e) => setTopic(e.target.value)}
+            placeholder="Plazo de pago, multa por atraso, vigencia"
+          />
+        </label>
+        <button type="submit" disabled={busy || selectedIds.length < 2}>
+          {busy ? "Comparando" : "Comparar"}
+        </button>
+      </div>
+    </form>
+  );
+
+  const comparisons = result?.clause_comparison?.comparisons ?? [];
+  const conflicts = result?.conflicts ?? result?.contradictions ?? [];
+  const fields = result?.field_comparisons ?? result?.divergences ?? [];
+  const clauseDifferences = comparisons.reduce(
+    (total, c) => total + c.summary.by_status.modificada + c.summary.by_status.agregada + c.summary.by_status.eliminada,
+    0,
+  );
+  const fieldDifferences = fields.filter((f) => f.status !== "identical").length;
+  const found = [
+    clauseDifferences ? count(clauseDifferences, "cláusula distinta", "cláusulas distintas") : "",
+    fieldDifferences ? count(fieldDifferences, "dato que no coincide", "datos que no coinciden") : "",
+    conflicts.length ? count(conflicts.length, "posible contradicción", "posibles contradicciones") : "",
+  ].filter(Boolean);
+  const severity = result?.severity_summary;
+  const rules = result?.clause_comparison?.severity_rules;
+
   return (
     <AppShell current="intelligence" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Inteligencia documental"
-        title="Comparación y detección de contradicciones"
-        description="Selecciona entre 2 y 5 documentos para contrastar montos, fechas de vigencia, cláusulas divergentes y diferencias de entidades."
-      />
+      <PageHeader title="Comparar" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
       <div className="stack">
-        <div className="grid-2">
-          <section className="panel stack">
+        {!loaded ? (
+          <p role="status">Buscando tus documentos.</p>
+        ) : docs.length < 2 ? (
+          <EmptyState
+            title="Para comparar hacen falta dos documentos"
+            description="Sube el contrato y su versión anterior, o dos ofertas parecidas. Cuando se lean, vuelve aquí y márcalos."
+            action={
+              <Link href="/documents" className="btn">
+                Subir documentos
+              </Link>
+            }
+          />
+        ) : result && compared ? (
+          <details className="more-filters intelligence-again" key={`${compared.ids.join()} ${compared.topic}`}>
+            <summary>Comparar otros documentos</summary>
+            {form}
+          </details>
+        ) : (
+          form
+        )}
+
+        {result && (
+          <section className="stack" aria-labelledby="result-title">
             <div className="section-head">
-              <h2>Seleccionar documentos (2 a 5)</h2>
-              <Badge tone="accent">{selectedIds.length} seleccionados</Badge>
-            </div>
-
-            {docs.length < 2 ? (
-              <EmptyState
-                title="Se necesitan al menos 2 documentos"
-                description="Carga dos o más documentos procesados en la biblioteca para compararlos."
-                action={
-                  <Link href="/documents" className="btn btn-secondary">
-                    Ir a documentos
-                  </Link>
-                }
-              />
-            ) : (
-              <form onSubmit={runCompare}>
-                <div style={{ maxHeight: 320, overflowY: "auto", display: "grid", gap: 6 }}>
-                  {docs.map((d) => (
-                    <label key={d.id} className="inline-check">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(d.id)}
-                        onChange={() => toggleDoc(d.id)}
-                      />
-                      <span>{d.filename}</span>
-                    </label>
-                  ))}
-                </div>
-
-                <label>
-                  Foco o cláusula a contrastar (opcional)
-                  <input
-                    type="text"
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                    placeholder="Ej. plazo de pago, multa por atraso, vigencia"
-                  />
-                </label>
-
-                <button type="submit" disabled={busy || selectedIds.length < 2}>
-                  {busy ? "Comparando..." : "Comparar seleccionados"}
-                </button>
-              </form>
-            )}
-          </section>
-
-          <section className="panel stack">
-            <h2>Resultado de comparación ({selectedIds.length} documentos)</h2>
-            {!result ? (
-              <EmptyState
-                title="Sin comparación ejecutada"
-                description="Marca al menos dos documentos y presiona Comparar seleccionados."
-              />
-            ) : (
-              <div className="stack">
-                {result.summary && (
-                  <div className="page-card">
-                    <strong>Síntesis comparativa</strong>
-                    {typeof result.summary === "string" ? (
-                      <pre>{result.summary}</pre>
-                    ) : (
-                      <p style={{ marginTop: 6, fontSize: 13 }}>
-                        Documentos comparados: {result.summary.documents_compared ?? 0} · Campos comparados:{" "}
-                        {result.summary.fields_compared ?? 0} · Diferencias: {result.summary.differences_found ?? 0} ·
-                        Conflictos: {result.summary.conflicts_found ?? 0}
-                        {typeof result.summary.clause_differences_found === "number" &&
-                          ` · Diferencias por cláusula: ${result.summary.clause_differences_found}`}
-                      </p>
-                    )}
-                    {result.severity_summary && (
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-                        {SEVERITY_ORDER.map((sev) => (
-                          <Badge key={sev} tone={severityTone(sev)}>
-                            {SEVERITY_LABEL[sev]}: {result.severity_summary?.[sev] ?? 0}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-                    <div className="toolbar" style={{ marginTop: 10 }}>
-                      {EXPORT_FORMATS.map(({ format, label }) => (
-                        <button
-                          key={format}
-                          type="button"
-                          className="btn-secondary"
-                          disabled={downloading !== null || !compared}
-                          onClick={() => void downloadReport(format)}
-                        >
-                          {downloading === format ? "Generando..." : label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <h3 style={{ fontSize: 14, marginBottom: 8 }}>Contradicciones detectadas</h3>
-                  {(() => {
-                    const conflictList = result.conflicts ?? result.contradictions ?? [];
-                    if (conflictList.length === 0) {
-                      return (
-                        <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                          No se detectaron contradicciones textuales o numéricas directas.
-                        </p>
-                      );
-                    }
-                    return (
-                      <ul className="clean-list">
-                        {conflictList.map((c, idx) => (
-                          <li key={idx}>
-                            <span>
-                              <strong>{c.topic || c.kind || "Discrepancia"}</strong>:{" "}
-                              {c.description ||
-                                (c.sources && c.sources.length >= 2
-                                  ? `${c.sources[0].document ?? "Doc 1"} (p.${c.sources[0].page ?? 1}) vs ${c.sources[1].document ?? "Doc 2"} (p.${c.sources[1].page ?? 1})`
-                                  : JSON.stringify(c.sources ?? []))}
-                            </span>
-                            <Badge tone="warn">Contradicción</Badge>
-                          </li>
-                        ))}
-                      </ul>
-                    );
-                  })()}
-                </div>
-
-                <div>
-                  <h3 style={{ fontSize: 14, marginBottom: 8 }}>Diferencias por campo extraído</h3>
-                  {(() => {
-                    const compList = result.field_comparisons ?? result.divergences ?? [];
-                    if (compList.length === 0) {
-                      return (
-                        <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                          Sin divergencias entre campos extraídos comparables.
-                        </p>
-                      );
-                    }
-                    return (
-                      <ul className="clean-list">
-                        {compList.map((div, idx) => (
-                          <li key={idx}>
-                            <div>
-                              <strong>{div.field}</strong>{" "}
-                              {div.status && <Badge>{div.status}</Badge>}{" "}
-                              {div.severity && (
-                                <Badge tone={severityTone(div.severity)}>{SEVERITY_LABEL[div.severity]}</Badge>
-                              )}
-                              <div style={{ fontSize: 12, color: "var(--ink-tertiary)", marginTop: 2 }}>
-                                {Array.isArray(div.values)
-                                  ? div.values
-                                      .map((v: { filename?: string; value?: unknown }) =>
-                                        `${v.filename ?? "doc"}: ${v.value ?? "—"}`,
-                                      )
-                                      .join(" · ")
-                                  : JSON.stringify(div.values)}
-                              </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    );
-                  })()}
-                </div>
+              <h2 id="result-title" ref={resultTitle} tabIndex={-1} className="intelligence-result">
+                {count(compared?.ids.length ?? 0, "documento comparado", "documentos comparados")}
+              </h2>
+              <div className="toolbar">
+                {EXPORT_FORMATS.map(({ format, label }) => (
+                  <button
+                    key={format}
+                    type="button"
+                    className="btn-secondary"
+                    disabled={downloading !== null || !compared}
+                    onClick={() => void downloadReport(format)}
+                  >
+                    {downloading === format ? "Preparando" : label}
+                  </button>
+                ))}
               </div>
+            </div>
+            {typeof result.summary === "string" ? (
+              <p className="intelligence-lead">{result.summary}</p>
+            ) : (
+              <p className="intelligence-lead">
+                {found.length > 0 ? `Encontramos ${AND.format(found)}.` : "No encontramos diferencias."}
+                {severity &&
+                  found.length > 0 &&
+                  ` Por severidad: ${SEVERITY_ORDER.map((s) => `${severity[s] ?? 0} ${SEVERITY_LABEL[s].toLowerCase()}`).join(", ")}.`}
+              </p>
+            )}
+            {rules && (
+              <details className="more-filters">
+                <summary>Cómo se decide la severidad</summary>
+                <ul className="clean-list">
+                  {SEVERITY_ORDER.map((s) => (
+                    <li key={s}>
+                      <span>
+                        <strong>{SEVERITY_LABEL[s]}.</strong> {rules[s]}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
           </section>
-        </div>
+        )}
 
-        {result?.clause_comparison && result.clause_comparison.comparisons.length > 0 && (
+        {comparisons.length > 0 && (
           <section className="panel stack" aria-labelledby="clause-diff-title">
             <div className="section-head">
-              <h2 id="clause-diff-title">Diferencias por cláusula</h2>
+              <h3 id="clause-diff-title" className="intelligence-title">Diferencias por cláusula</h3>
               <select
+                className="intelligence-filter"
                 aria-label="Filtrar por severidad"
                 value={severityFilter}
                 onChange={(e) => setSeverityFilter(e.target.value as SeverityFilter)}
-                style={{ maxWidth: 220 }}
               >
-                <option value="todas">Todas las severidades</option>
+                <option value="todas">Todas</option>
                 {SEVERITY_ORDER.map((sev) => (
                   <option key={sev} value={sev}>
-                    Severidad {SEVERITY_LABEL[sev].toLowerCase()}
+                    Solo severidad {SEVERITY_LABEL[sev].toLowerCase()}
                   </option>
                 ))}
               </select>
             </div>
-            {result.clause_comparison.comparisons.map((comparison) => {
+            {comparisons.map((comparison) => {
               const items = visibleClauses(comparison.clauses, severityFilter);
+              const by = comparison.summary.by_status;
+              const total = by.igual + by.modificada + by.agregada + by.eliminada;
               return (
                 <div key={comparison.document_id} className="stack">
-                  <h3 style={{ fontSize: 14 }}>
-                    {comparison.base_filename} (base) frente a {comparison.filename}
-                  </h3>
-                  <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                    Iguales: {comparison.summary.by_status.igual} · Modificadas:{" "}
-                    {comparison.summary.by_status.modificada} · Agregadas: {comparison.summary.by_status.agregada} ·
-                    Eliminadas: {comparison.summary.by_status.eliminada}
+                  {comparisons.length > 1 && (
+                    <h4>
+                      {comparison.filename} frente a {comparison.base_filename}
+                    </h4>
+                  )}
+                  <p>
+                    {total === 0
+                      ? "Estos documentos no tienen texto leído para comparar."
+                      : `${AND.format(
+                          [
+                            by.modificada ? count(by.modificada, "modificada", "modificadas") : "",
+                            by.agregada ? count(by.agregada, "agregada", "agregadas") : "",
+                            by.eliminada ? count(by.eliminada, "eliminada", "eliminadas") : "",
+                            count(by.igual, "igual", "iguales"),
+                          ].filter(Boolean),
+                        )}.`}
                   </p>
                   {comparison.alignment?.truncated && (
-                    <p role="status" style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
+                    <AlertBanner tone="warn">
                       {comparison.alignment.note ??
                         "Los documentos son demasiado extensos para alinear todas sus cláusulas en una consulta."}
-                    </p>
+                    </AlertBanner>
                   )}
                   {items.length === 0 ? (
-                    <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                      Sin diferencias por cláusula para este filtro.
-                    </p>
+                    total > 0 && (
+                      <p>
+                        {severityFilter === "todas"
+                          ? "No hay diferencias entre las cláusulas."
+                          : "No hay cláusulas con esa severidad."}
+                      </p>
+                    )
                   ) : (
-                    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                    <ul className="intelligence-clauses">
                       {items.map((item, idx) => (
-                        <ClauseCard key={idx} item={item} comparison={comparison} />
+                        <ClausePair key={idx} item={item} comparison={comparison} nested={comparisons.length > 1} />
                       ))}
                     </ul>
                   )}
@@ -527,33 +655,61 @@ export default function IntelligencePage() {
           </section>
         )}
 
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Resumen consolidado por proyecto</h2>
-          </div>
-          <div className="toolbar">
-            <select
-              aria-label="Proyecto a resumir"
-              value={summaryProjectId}
-              onChange={(e) => setSummaryProjectId(e.target.value)}
-              style={{ maxWidth: 340 }}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <button type="button" onClick={() => void summarizeProject()} disabled={!summaryProjectId}>
-              Resumir proyecto
-            </button>
-          </div>
-          {projectSummary && (
-            <div className="page-card">
-              <pre style={{ marginTop: 0 }}>{projectSummary}</pre>
+        {result && (
+          <section className="panel stack" aria-labelledby="conflicts-title">
+            <h3 id="conflicts-title" className="intelligence-title">Frases que se contradicen</h3>
+            {conflicts.length === 0 ? (
+              <p>No encontramos frases con fechas o cifras distintas, ni una que afirme lo que otra niega.</p>
+            ) : (
+              <>
+                <p>Se buscan por fechas, cifras y negaciones, no por el sentido: lee las dos antes de darlas por contradictorias.</p>
+                <ul className="intelligence-clauses">
+                  {conflicts.map((c, idx) => (
+                    <Contradiction key={idx} item={c} />
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        )}
+
+        {result && (
+          <section className="panel stack" aria-labelledby="fields-title">
+            <h3 id="fields-title" className="intelligence-title">{fieldDifferences > 0 ? "Datos que no coinciden" : "Datos de cada documento"}</h3>
+            <FieldDifferences fields={fields} />
+          </section>
+        )}
+
+        {projects.length > 0 && (
+          <details className="panel more-filters">
+            <summary>Resumir un proyecto completo</summary>
+            <div className="intelligence-summary-form">
+              <label>
+                Proyecto
+                <select
+                  aria-label="Proyecto a resumir"
+                  value={summaryProjectId}
+                  onChange={(e) => setSummaryProjectId(e.target.value)}
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void summarizeProject()}
+                disabled={!summaryProjectId}
+              >
+                Resumir proyecto
+              </button>
             </div>
-          )}
-        </section>
+            {projectSummary && <pre className="intelligence-summary">{projectSummary}</pre>}
+          </details>
+        )}
       </div>
     </AppShell>
   );

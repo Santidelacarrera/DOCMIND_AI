@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import AppShell from "../../../components/AppShell";
+import FilePicker from "../../../components/FilePicker";
+import { PenTick } from "../../../components/PenMark";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
 import {
@@ -15,7 +17,13 @@ import { errorMessage as classificationErrorMessage, sourceLabel } from "../../.
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
 import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
+import { count, fieldLabel, toShown, toStored } from "../../../lib/fieldLabels";
 import { useWorkspace } from "../../../lib/workspace";
+
+// Excel first: it is what people take away. JSON is for whoever connects another system.
+const DOWNLOAD_FORMATS = [...EXTRACTION_EXPORT_FORMATS].sort(
+  (a, b) => Number(b.format === "xlsx") - Number(a.format === "xlsx") || Number(a.format === "json") - Number(b.format === "json"),
+);
 
 type DocDetail = {
   id: string;
@@ -67,7 +75,12 @@ type FieldHistory = {
 
 function shownValue(value: unknown): string {
   if (value === null || value === undefined) return "(vacío)";
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
+  return typeof value === "object" ? JSON.stringify(value) : toShown(String(value));
+}
+
+/** The stored value as text, before it is put the way people read it. */
+function storedText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value ?? "");
 }
 
 type DuplicateCandidate = {
@@ -127,14 +140,18 @@ type VersionDiffPayload = {
   lines: { type: "context" | "add" | "remove" | "hunk"; text: string }[];
 };
 
-function highlightMatch(text: string, query: string): ReactNode {
-  const clean = query.trim();
-  if (!clean) return text;
-  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-  return parts.map((part, idx) =>
-    part.toLowerCase() === clean.toLowerCase() ? <mark key={idx}>{part}</mark> : part,
-  );
+/** The page's text with each of these passages under the highlighter. */
+function highlight(text: string, passages: string[]): ReactNode {
+  const wanted = passages.map((p) => p.trim()).filter((p) => p.length > 1);
+  if (wanted.length === 0) return text;
+  // Longest first, so "N° 1846" wins over "1846" where both start at the same place.
+  const escaped = [...new Set(wanted)]
+    .sort((x, y) => y.length - x.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = new Set(wanted.map((p) => p.toLowerCase()));
+  return text
+    .split(new RegExp(`(${escaped.join("|")})`, "gi"))
+    .map((part, idx) => (found.has(part.toLowerCase()) ? <mark key={idx}>{part}</mark> : part));
 }
 
 function DocumentViewerInner() {
@@ -245,7 +262,7 @@ function DocumentViewerInner() {
       setExtraction(exData);
       const nextEdits: Record<string, string> = {};
       for (const f of exData.fields) {
-        nextEdits[f.id] = typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? "");
+        nextEdits[f.id] = toShown(storedText(f.value));
       }
       setEdits(nextEdits);
     }
@@ -313,7 +330,7 @@ function DocumentViewerInner() {
     if (!orgId) return;
     setError(null);
     setNotice(null);
-    const raw = edits[field.id] ?? "";
+    const raw = toStored(edits[field.id] ?? "", storedText(field.value));
     const q = new URLSearchParams({ organization_id: orgId });
     const r = (reasons[field.id] ?? "").trim();
     if (r) q.set("reason", r);
@@ -405,23 +422,32 @@ function DocumentViewerInner() {
   const matchingPages = docSearch.trim()
     ? pages.filter((p) => p.text.toLowerCase().includes(docSearch.trim().toLowerCase()))
     : pages;
+  const fields = extraction?.fields ?? [];
+  const doubtful = fields.filter((f) => !f.manually_verified && (f.needs_review || f.trust === "review_required"));
+  // What the highlighter covers on the paper: the search, or else the passages nobody has confirmed yet.
+  const passages = docSearch.trim() ? [docSearch] : doubtful.flatMap((f) => f.evidence.snippet ?? []);
   const visiblePage = pages.find((p) => p.page_number === activePage) ?? pages[0];
 
   return (
     <AppShell current="documents" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Visor documental"
-        title={doc?.filename ?? "Cargando documento..."}
+        back={{ href: "/documents", label: "Documentos" }}
+        title={doc?.filename ?? "Abriendo el documento"}
         description={
           doc
-            ? `${translateCategory(doc.category)}${doc.category_source ? ` (${sourceLabel(doc.category_source)})` : ""}${doc.category_needs_review ? " · categoría pendiente de revisión" : ""} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
+            ? [
+                translateCategory(doc.category),
+                doc.category_needs_review ? "tipo por confirmar" : "",
+                count(doc.pages, "página", "páginas"),
+                formatBytesCL(doc.size_bytes),
+                `subido el ${formatDateTimeCL(doc.created_at)}`,
+              ]
+                .filter(Boolean)
+                .join(", ")
             : undefined
         }
         actions={
           <>
-            <Link href="/documents" className="btn btn-secondary">
-              Volver a biblioteca
-            </Link>
             {orgId && docId && (
               <>
                 {downloadUrl !== DEAD_LINK && (
@@ -431,7 +457,7 @@ function DocumentViewerInner() {
                 )}
                 <ExportButton
                   label="Exportar extracción"
-                  formats={EXTRACTION_EXPORT_FORMATS}
+                  formats={DOWNLOAD_FORMATS}
                   pathFor={(format) => extractionExportPath(docId, orgId, format)}
                   fallbackName={(format) => `extraccion.${format}`}
                 />
@@ -454,52 +480,54 @@ function DocumentViewerInner() {
             <div className="toolbar">
               <button
                 type="button"
-                className={viewMode === "text" ? "btn-sm" : "btn-secondary btn-sm"}
+                aria-pressed={viewMode === "text"}
+                className={viewMode === "text" ? "btn-sm" : "btn-ghost btn-sm"}
                 onClick={() => setViewMode("text")}
               >
-                Texto por página
+                Texto
               </button>
               {(isPdf || isImage) && (
                 <button
                   type="button"
-                  className={viewMode === "embed" ? "btn-sm" : "btn-secondary btn-sm"}
+                  aria-pressed={viewMode === "embed"}
+                  className={viewMode === "embed" ? "btn-sm" : "btn-ghost btn-sm"}
                   onClick={() => setViewMode("embed")}
                 >
-                  Vista original
+                  Original
                 </button>
               )}
             </div>
 
-            <div className="toolbar">
+            {pages.length > 1 && <div className="toolbar">
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className="btn-ghost btn-sm"
                 disabled={activePage <= 1}
                 onClick={() => setActivePage((p) => Math.max(1, p - 1))}
               >
                 Anterior
               </button>
-              <span className="tabular" style={{ fontSize: 12.5 }}>
-                Pág. {activePage} / {Math.max(1, pages.length)}
+              <span>
+                Página {activePage} de {pages.length}
               </span>
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className="btn-ghost btn-sm"
                 disabled={activePage >= pages.length}
                 onClick={() => setActivePage((p) => Math.min(pages.length, p + 1))}
               >
                 Siguiente
               </button>
-            </div>
+            </div>}
           </div>
 
-          <div style={{ padding: "10px 14px", borderBottom: "1px solid var(--border-subtle)" }}>
+          <div className="paper-search">
             <input
               type="search"
               aria-label="Buscar texto en el documento"
               value={docSearch}
               onChange={(e) => setDocSearch(e.target.value)}
-              placeholder="Buscar cláusula, RUT, monto o frase dentro del documento..."
+              placeholder="Buscar en el documento"
             />
           </div>
 
@@ -518,34 +546,36 @@ function DocumentViewerInner() {
           )}
 
           {viewMode === "text" && (
-            <div className="page-preview">
+            <div className="page-preview" tabIndex={0} role="region" aria-label="Texto del documento">
               {pages.length === 0 ? (
                 <EmptyState
-                  title="Sin páginas extraídas aún"
-                  description="Ejecuta o espera a que finalice el procesamiento del documento."
+                  title="Todavía no hay texto"
+                  description="El documento se está leyendo. Esta página se actualiza sola."
                 />
               ) : (
                 <>
                   {docSearch.trim() && (
-                    <p style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                      Coincidencias encontradas en {matchingPages.length} de {pages.length} página(s).
+                    <p>
+                      {matchingPages.length === 0
+                        ? "No aparece en el documento."
+                        : `Aparece en ${count(matchingPages.length, "página", "páginas")} de ${pages.length}.`}
                     </p>
                   )}
                   {(docSearch.trim() ? matchingPages : visiblePage ? [visiblePage] : pages).map((p) => (
                     <article
                       key={p.page_number}
-                      className={`page-card${p.page_number === activePage ? " active-page" : ""}`}
+                      className="page-card"
                     >
-                      <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                        <strong>Página {p.page_number}</strong>
-                        <div className="toolbar">
-                          {p.ocr_used && <Badge tone="accent">OCR aplicado</Badge>}
-                          {p.ocr_confidence !== null && (
-                            <Badge>{Math.round(p.ocr_confidence * 100)}% lectura OCR</Badge>
-                          )}
-                        </div>
+                      <div className="page-card-head">
+                        <span>Página {p.page_number}</span>
+                        {p.ocr_used && (
+                          <span>
+                            Leída de una imagen
+                            {p.ocr_confidence !== null && `, ${Math.round(p.ocr_confidence * 100)}% de lectura`}
+                          </span>
+                        )}
                       </div>
-                      <pre>{highlightMatch(p.text || "(Página sin texto legible)", docSearch)}</pre>
+                      <pre>{highlight(p.text || "(Página sin texto legible)", passages)}</pre>
                     </article>
                   ))}
                 </>
@@ -555,73 +585,55 @@ function DocumentViewerInner() {
         </section>
 
         <aside className="inspector-pane" aria-label="Campos extraídos y evidencia">
-          <div className="tabs" role="tablist">
-            <button
-              type="button"
-              className={rightTab === "fields" ? "active" : ""}
-              onClick={() => setRightTab("fields")}
-            >
-              Campos ({extraction?.fields.length ?? 0})
-            </button>
-            <button
-              type="button"
-              className={rightTab === "entities" ? "active" : ""}
-              onClick={() => setRightTab("entities")}
-            >
-              Entidades
-            </button>
-            <button
-              type="button"
-              className={rightTab === "summary" ? "active" : ""}
-              onClick={() => {
-                setRightTab("summary");
-                if (!summaryText) void runSummary();
-              }}
-            >
-              Resumen
-            </button>
-            <button
-              type="button"
-              className={rightTab === "versions" ? "active" : ""}
-              onClick={() => setRightTab("versions")}
-            >
-              Versiones ({versions.length})
-            </button>
-            <button
-              type="button"
-              className={rightTab === "duplicates" ? "active" : ""}
-              onClick={() => {
-                setRightTab("duplicates");
-                if (!dupes) void loadDuplicates();
-              }}
-            >
-              Duplicados
-            </button>
-            <button
-              type="button"
-              className={rightTab === "metadata" ? "active" : ""}
-              onClick={() => setRightTab("metadata")}
-            >
-              Metadatos
-            </button>
+          <div className="tabs" role="group" aria-label="Qué ver del documento">
+            {(
+              [
+                ["fields", `Datos (${fields.length})`],
+                ["entities", "Montos y fechas"],
+                ["summary", "Resumen"],
+                ["versions", `Versiones (${versions.length})`],
+                ["duplicates", "Duplicados"],
+                ["metadata", "Tipo y etiquetas"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={rightTab === id ? "active" : ""}
+                aria-pressed={rightTab === id}
+                onClick={() => {
+                  setRightTab(id);
+                  if (id === "summary" && !summaryText) void runSummary();
+                  if (id === "duplicates" && !dupes) void loadDuplicates();
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           {rightTab === "fields" && (
             <div>
-              {extraction && (
+              {extraction && fields.length > 0 && (
                 <div className="pane-bar">
-                  <div className="toolbar">
-                    <Badge tone={extraction.review.status === "approved" ? "ok" : "warn"}>
-                      {extraction.review.status === "approved" ? "Revisión aprobada" : "Pendiente de revisión"}
-                    </Badge>
+                  <div>
+                    <strong className="review-count">
+                      {extraction.review.status === "approved"
+                        ? "Revisado y aprobado"
+                        : doubtful.length > 0
+                          ? `${count(doubtful.length, "dato", "datos")} por confirmar`
+                          : "Todo confirmado, falta aprobar"}
+                    </strong>
                     {!extraction.method.confidence_calibrated && (
-                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                        Puntaje orientativo del modelo (no calibrado)
-                      </span>
+                      <p className="quiet">El porcentaje es una pista de un modelo no calibrado.</p>
                     )}
                   </div>
                   {extraction.review.status !== "approved" && (
-                    <button type="button" className="btn-sm" onClick={() => void approveReview()}>
+                    <button
+                      type="button"
+                      className={doubtful.length > 0 ? "btn-secondary" : undefined}
+                      onClick={() => void approveReview()}
+                    >
                       Aprobar revisión
                     </button>
                   )}
@@ -629,159 +641,128 @@ function DocumentViewerInner() {
               )}
 
               {pendingRequest && extraction && extraction.fields.length > 0 && (
-                <div style={{ padding: "8px 16px 0" }}>
+                <div>
                   <AlertBanner tone="warn">{PENDING_REQUEST_CORRECTION_WARNING}</AlertBanner>
                 </div>
               )}
 
               {!extraction || extraction.fields.length === 0 ? (
-                <div style={{ padding: 16 }}>
+                <div style={{ paddingTop: 16 }}>
                   <EmptyState
-                    title="Sin extracción disponible"
-                    description="Cuando finalice la extracción aparecerán aquí los campos con su cita documental."
+                    title="Todavía no hay datos"
+                    description="Cuando termine la lectura, aquí aparecen el RUT, los montos y las fechas, cada uno con la página de donde salió."
                   />
                 </div>
               ) : (
-                extraction.fields.map((field) => (
-                  <div
-                    key={field.id}
-                    className={`field${field.needs_review || field.trust === "review_required" ? " low-confidence" : ""}`}
-                  >
-                    <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                      <strong>{field.name}</strong>
-                      <div className="toolbar">
-                        <Badge
-                          tone={
-                            field.trust === "human_reviewed" ||
-                            field.trust === "automatic_evidenced" ||
-                            field.manually_verified
-                              ? "ok"
-                              : field.needs_review
-                                ? "warn"
-                                : "neutral"
-                          }
-                        >
-                          {field.manually_verified
-                            ? "Verificado manualmente"
-                            : field.needs_review
-                              ? "Revisar"
-                              : `Orientativo ${Math.round(field.confidence * 100)}%`}
-                        </Badge>
+                extraction.fields.map((field) => {
+                  const label = fieldLabel(field.name);
+                  const waiting = doubtful.includes(field);
+                  const changed = (edits[field.id] ?? "") !== toShown(storedText(field.value));
+                  const history = histories[field.id];
+                  return (
+                    <div key={field.id} className={`field${waiting ? " low-confidence" : ""}`}>
+                      <div className="field-head">
+                        <strong>{label}</strong>
+                        {field.manually_verified ? (
+                          <span className="field-by-hand">
+                            <PenTick seed={field.id} />
+                            Revisado por una persona
+                          </span>
+                        ) : (
+                          <span className="quiet">{Math.round(field.confidence * 100)}%</span>
+                        )}
                       </div>
-                    </div>
 
-                    {field.evidence.snippet ? (
-                      <blockquote className="citation-quote">
-                        {field.evidence.snippet}
-                      </blockquote>
-                    ) : (
-                      <div style={{ display: "grid", gap: 4 }}>
-                        <span style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          El valor no pudo ubicarse en el texto del documento.
-                        </span>
-                        <span
-                          role="status"
-                          style={{ fontSize: 12, color: "var(--warn)", fontWeight: 500 }}
-                        >
-                          No encontrado en el texto del documento
-                        </span>
+                      <div className="field-edit">
+                        <input
+                          type="text"
+                          aria-label={`Valor de ${field.name}`}
+                          value={edits[field.id] ?? ""}
+                          onChange={(e) => setEdits((p) => ({ ...p, [field.id]: e.target.value }))}
+                        />
+                        {(changed || !field.manually_verified) && (
+                          <button
+                            type="button"
+                            className={changed ? undefined : waiting ? "btn-secondary" : "btn-ghost"}
+                            onClick={() => void saveField(field)}
+                          >
+                            {changed ? "Guardar" : "Está bien"}
+                          </button>
+                        )}
                       </div>
-                    )}
-                    {(field.trust === "automatic_unverified" ||
-                      field.trust === "unverified" ||
-                      field.trust === "review_required") &&
-                      !field.manually_verified && (
-                        <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                          No verificado automáticamente
-                        </span>
+                      {changed && (
+                        <input
+                          type="text"
+                          aria-label={`Motivo corrección ${field.name}`}
+                          placeholder="Por qué lo cambias (opcional)"
+                          value={reasons[field.id] ?? ""}
+                          onChange={(e) => setReasons((p) => ({ ...p, [field.id]: e.target.value }))}
+                        />
                       )}
-                    {field.trust === "automatic_evidenced_ocr" && !field.manually_verified && (
-                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                        Encontrado en el texto leído por OCR: compáralo con el escaneo
-                      </span>
-                    )}
 
-                    <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 12 }}>
-                      <span style={{ color: "var(--ink-tertiary)" }}>
-                        {field.evidence.page ? `Página ${field.evidence.page}` : "Página no especificada"}
-                        {field.original_value && field.manually_verified
-                          ? ` · Original: ${String(field.original_value)}`
-                          : ""}
-                      </span>
-                      {(field.correction_count ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          aria-expanded={Boolean(histories[field.id]) && histories[field.id] !== "error"}
-                          onClick={() => void toggleHistory(field.id)}
-                        >
-                          Historial ({field.correction_count})
-                        </button>
+                      {!field.evidence.snippet && (
+                        <span role="status">Este valor no aparece en el texto del documento.</span>
                       )}
-                      {(field.evidence.page || field.evidence.snippet) && (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          onClick={() => jumpToCitation(field.evidence.page, field.evidence.snippet)}
-                        >
-                          Ir a evidencia
-                        </button>
+                      {!field.manually_verified &&
+                        ["automatic_unverified", "unverified", "review_required"].includes(field.trust) && (
+                          <span>No se pudo comprobar solo: míralo tú.</span>
+                        )}
+                      {!field.manually_verified && field.trust === "automatic_evidenced_ocr" && (
+                        <span className="quiet">Salió de una imagen: compáralo con el original.</span>
+                      )}
+                      {field.manually_verified &&
+                        field.original_value !== null &&
+                        shownValue(field.original_value) !== shownValue(field.value) && (
+                          <span className="quiet">
+                            Antes decía <s className="printed">{shownValue(field.original_value)}</s>
+                          </span>
+                        )}
+
+                      <div className="field-source">
+                        {(field.evidence.page || field.evidence.snippet) && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            onClick={() => jumpToCitation(field.evidence.page, field.evidence.snippet)}
+                          >
+                            {field.evidence.page ? `Ver en la página ${field.evidence.page}` : "Ver en el documento"}
+                          </button>
+                        )}
+                        {(field.correction_count ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            aria-expanded={Boolean(history) && history !== "error"}
+                            onClick={() => void toggleHistory(field.id)}
+                          >
+                            {count(field.correction_count ?? 0, "cambio", "cambios")}
+                          </button>
+                        )}
+                      </div>
+                      {history === "loading" && <span className="quiet">Buscando los cambios</span>}
+                      {history === "error" && <span role="alert">No se pudieron cargar los cambios. Prueba de nuevo.</span>}
+                      {typeof history === "object" && (
+                        <ol aria-label={`Cambios de ${label}`} className="field-history">
+                          {history.corrections.map((c, i) => (
+                            <li key={i}>
+                              {formatDateTimeCL(c.corrected_at)}, {c.corrected_by ?? "clave de API"}{" "}
+                              {c.changed
+                                ? `cambió ${shownValue(c.previous_value)} por ${shownValue(c.new_value)}`
+                                : `confirmó ${shownValue(c.new_value)}`}
+                              {c.reason ? `. ${c.reason}` : ""}
+                            </li>
+                          ))}
+                        </ol>
                       )}
                     </div>
-                    {histories[field.id] === "loading" && (
-                      <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>Cargando historial…</span>
-                    )}
-                    {histories[field.id] === "error" && (
-                      <span role="alert" style={{ fontSize: 12, color: "var(--warn)" }}>
-                        No se pudo cargar el historial.
-                      </span>
-                    )}
-                    {typeof histories[field.id] === "object" && (
-                      <ol aria-label={`Historial de ${field.name}`} style={{ fontSize: 12, margin: 0, paddingLeft: 18 }}>
-                        {(histories[field.id] as FieldHistory).corrections.map((c, i) => (
-                          <li key={i}>
-                            {formatDateTimeCL(c.corrected_at)} · {c.corrected_by ?? "clave de API"}:{" "}
-                            {c.changed
-                              ? `${shownValue(c.previous_value)} → ${shownValue(c.new_value)}`
-                              : `confirmó ${shownValue(c.new_value)}`}{" "}
-                            ({c.reason})
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-
-                    <div className="toolbar">
-                      <input
-                        type="text"
-                        aria-label={`Valor de ${field.name}`}
-                        value={edits[field.id] ?? ""}
-                        onChange={(e) => setEdits((p) => ({ ...p, [field.id]: e.target.value }))}
-                        style={{ flex: 1 }}
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Motivo corrección ${field.name}`}
-                        placeholder="Motivo (opcional)"
-                        value={reasons[field.id] ?? ""}
-                        onChange={(e) => setReasons((p) => ({ ...p, [field.id]: e.target.value }))}
-                        style={{ width: 135 }}
-                      />
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        onClick={() => void saveField(field)}
-                      >
-                        Guardar
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
 
           {rightTab === "entities" && (
-            <div style={{ padding: 16 }} className="stack">
+            <div style={{ paddingTop: 18 }} className="stack">
               {!entities ? (
                 <p>Cargando entidades detectadas...</p>
               ) : (
@@ -841,7 +822,7 @@ function DocumentViewerInner() {
           )}
 
           {rightTab === "duplicates" && (
-            <div style={{ padding: 16 }} className="stack">
+            <div style={{ paddingTop: 18 }} className="stack">
               <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
                 Posibles duplicados en los proyectos que puedes ver. Solo se informan: nada se borra ni se fusiona.
               </p>
@@ -899,7 +880,7 @@ function DocumentViewerInner() {
           )}
 
           {rightTab === "versions" && (
-            <div style={{ padding: 16 }} className="stack">
+            <div style={{ paddingTop: 18 }} className="stack">
               <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
                 Historial inmutable de versiones cargadas con su huella criptográfica SHA-256.
               </p>
@@ -970,7 +951,7 @@ function DocumentViewerInner() {
           )}
 
           {rightTab === "summary" && (
-            <div style={{ padding: 16 }} className="stack">
+            <div style={{ paddingTop: 18 }} className="stack">
               <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
                 Resumen extractivo generado únicamente con las páginas reales de este documento.
               </p>
@@ -984,7 +965,7 @@ function DocumentViewerInner() {
           )}
 
           {rightTab === "metadata" && (
-            <div style={{ padding: 16 }} className="stack">
+            <div style={{ paddingTop: 18 }} className="stack">
               <form onSubmit={saveMetadata}>
                 <label>
                   Categoría
@@ -1011,13 +992,14 @@ function DocumentViewerInner() {
               </form>
 
               <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 14 }}>
-                <label>
-                  Subir nueva versión del documento
-                  <input
-                    type="file"
-                    onChange={(e) => void uploadNewVersion(e.target.files?.[0])}
-                  />
-                </label>
+                <FilePicker
+                  label="Subir nueva versión del documento"
+                  button="Elegir archivo"
+                  onPick={(files) => void uploadNewVersion(files?.[0])}
+                >
+                  <strong>Subir una versión nueva</strong>
+                  <span>La anterior queda guardada en Versiones.</span>
+                </FilePicker>
               </div>
             </div>
           )}

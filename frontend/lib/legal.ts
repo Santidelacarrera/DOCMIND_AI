@@ -87,8 +87,8 @@ export const ROLE_LABEL: Record<string, string> = {
   requerida: "Requerida",
   imputado: "Imputado",
   imputada: "Imputada",
-  parte_activa_caratula: "Parte activa (carátula)",
-  parte_pasiva_caratula: "Parte pasiva (carátula)",
+  parte_activa_caratula: "Parte activa, según la carátula",
+  parte_pasiva_caratula: "Parte pasiva, según la carátula",
 };
 
 export const RULE_LABEL: Record<string, string> = {
@@ -126,19 +126,33 @@ export function casePath(orgId: string, projectId: string): string {
   return `/api/v1/legal/cl/projects/${encodeURIComponent(projectId)}/case?organization_id=${encodeURIComponent(orgId)}`;
 }
 
-/** "vence hoy", "vence en 3 días", "venció hace 2 días", or the reason there is no due date. */
+/** "Vence hoy", "Vence en 3 días", "Venció hace 2 días", or that there is no date to count from. */
 export function remainingLabel(item: Pick<Deadline, "status" | "days_remaining">): string {
-  if (item.status === "sin_fecha_base") return "Sin fecha base";
-  if (item.status === "no_calculable" || item.days_remaining === null) return "No calculable";
+  if (item.status === "sin_fecha_base") return "Falta la fecha de partida";
+  if (item.status === "no_calculable" || item.days_remaining === null) return "No se pudo calcular";
   const days = item.days_remaining;
   if (days === 0) return "Vence hoy";
   if (days > 0) return days === 1 ? "Vence mañana" : `Vence en ${days} días`;
   return days === -1 ? "Venció ayer" : `Venció hace ${-days} días`;
 }
 
-export function remainingTone(item: Pick<Deadline, "status" | "days_remaining">): "ok" | "warn" | "danger" | "neutral" {
+/** Red once it is past, the highlighter for the last three days; a deadline further away is plain text. */
+export function remainingTone(item: Pick<Deadline, "status" | "days_remaining">): "warn" | "danger" | "neutral" {
   if (item.status !== "calculado" || item.days_remaining === null) return "neutral";
   if (item.days_remaining < 0) return "danger";
   if (item.days_remaining <= 3) return "warn";
-  return "ok";
+  return "neutral";
+}
+
+export type DeadlineGroups = { coming: Deadline[]; past: Deadline[]; undated: Deadline[] };
+
+/** What is still to come, what is already past and what has no due date; each keeps the API's order. */
+export function groupDeadlines(items: Deadline[]): DeadlineGroups {
+  const groups: DeadlineGroups = { coming: [], past: [], undated: [] };
+  for (const item of items) {
+    if (item.status !== "calculado" || item.days_remaining === null) groups.undated.push(item);
+    else if (item.days_remaining < 0) groups.past.push(item);
+    else groups.coming.push(item);
+  }
+  return groups;
 }

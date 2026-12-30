@@ -67,7 +67,7 @@ export const STATUS_LABELS: Record<ApprovalStatus, string> = {
 };
 
 export const STATUS_TONES: Record<ApprovalStatus, "neutral" | "ok" | "warn" | "danger"> = {
-  pending: "warn",
+  pending: "neutral",
   approved: "ok",
   rejected: "danger",
   cancelled: "neutral",
@@ -111,15 +111,17 @@ export function buildSteps(forms: StepForm[]): { steps: ApprovalStep[] } | { err
   return { steps };
 }
 
-/** Una línea con quién decide una etapa y cuántas aprobaciones necesita. */
+/** "1 aprobación de administradores", "2 aprobaciones de ana@… y luis@…": cuántas y de quién. */
 export function describeStep(step: ApprovalStep, emailOf: (id: string) => string = (id) => id): string {
-  const who = step.user_ids
-    ? step.user_ids.map(emailOf).join(", ")
+  const n = step.required_approvals;
+  const people = step.user_ids?.map(emailOf);
+  const who = people
+    ? // Everyone named has to approve, or any of them.
+      [people.slice(0, -1).join(", "), people.at(-1)].filter(Boolean).join(n >= people.length ? " y " : " o ")
     : step.min_role === "admin"
       ? "administradores"
-      : "miembros o superior";
-  const n = step.required_approvals;
-  return `${who} · ${n} ${n === 1 ? "aprobación" : "aprobaciones"}`;
+      : "miembros o administradores";
+  return `${n} ${n === 1 ? "aprobación" : "aprobaciones"} de ${who}`;
 }
 
 /** "Etapa 2 de 3: Gerencia" mientras está en curso; el estado final si ya se cerró. */
@@ -172,15 +174,15 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
     APPROVAL_WORKFLOW_REQUIRED:
       "Este documento se aprueba con su flujo de aprobación (en Aprobaciones), no con la aprobación directa.",
     APPROVAL_CATEGORY_REQUIRED:
-      "Este documento aún no tiene categoría y en su proyecto hay flujos de aprobación por categoría: espera a que termine el procesamiento o pide a un administrador que le asigne la categoría.",
+      "Este documento aún no tiene categoría y en su proyecto hay flujos de aprobación por categoría: espera a que se termine de leer o pide a un administrador que le asigne la categoría.",
     APPROVAL_RUN_CHANGED:
-      "El documento se volvió a procesar después de abrir la solicitud: cancélala y abre una nueva.",
+      "El documento se volvió a leer después de abrir la solicitud: cancélala y abre una nueva.",
     APPROVAL_FIELDS_CHANGED:
-      "Se corrigió un campo de la extracción después de abrir la solicitud: recházala o cancélala y abre una nueva.",
+      "Se corrigió un dato del documento después de abrir la solicitud: recházala o cancélala y abre una nueva.",
     APPROVAL_CONTENT_CHANGED:
-      "Se subió una versión nueva del documento después de abrir la solicitud: nadie decide sobre un contenido que ya no está. Cancélala y abre una nueva cuando se procese la versión.",
+      "Se subió una versión nueva del documento después de abrir la solicitud: nadie decide sobre un contenido que ya no está. Cancélala y abre una nueva cuando se lea esa versión.",
     APPROVAL_SAME_PERSON: "Ya aprobaste una etapa anterior: cada etapa la decide otra persona.",
-    EXTRACTION_NOT_FOUND: "El documento aún no tiene una extracción completada para aprobar.",
+    EXTRACTION_NOT_FOUND: "Todavía no hay datos leídos de ese documento para aprobar.",
     APPROVAL_ALREADY_PENDING: "Este documento ya tiene una solicitud de aprobación en curso.",
     APPROVAL_REQUEST_NOT_FOUND: "No encontramos esa solicitud o no tienes acceso a ella.",
     APPROVAL_CLOSED: "La solicitud ya está cerrada.",
@@ -189,7 +191,7 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
     APPROVAL_NOT_ALLOWED: "Esta etapa la deciden otras personas o un rol superior.",
     SEPARATION_OF_DUTIES: "Quien abre la solicitud no puede aprobarla (separación de funciones).",
     APPROVAL_CANCEL_NOT_ALLOWED: "Solo quien abrió la solicitud o un administrador puede cancelarla.",
-    REVIEW_INCOMPLETE: "Antes de la última aprobación hay que verificar los campos marcados de la extracción.",
+    REVIEW_INCOMPLETE: "Antes de la última aprobación hay que revisar los datos marcados del documento.",
     PROJECT_WRITE_DENIED: "Tu acceso a este proyecto es solo de lectura.",
     DOCUMENT_NOT_FOUND: "No encontramos ese documento o no tienes acceso a él.",
     PROJECT_NOT_FOUND: "No encontramos ese proyecto o no tienes acceso a él.",

@@ -1,25 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import { PenTick } from "../../components/PenMark";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count, fieldLabel } from "../../lib/fieldLabels";
 import { formatDateCL, formatNumberCL, translateCategory } from "../../lib/format";
 import {
   EMPTY_FILTERS,
   EVENT_TYPE_OPTIONS,
   documentHref,
   filtersError,
+  firstFromToday,
   groupByMonth,
   provenanceMark,
   timelineErrorMessage,
   timelinePath,
+  todayISO,
   type TimelineEvent,
   type TimelineFilters,
   type TimelineResponse,
 } from "../../lib/timeline";
 import { useWorkspace } from "../../lib/workspace";
+import "./timeline.css";
 
 type Project = { id: string; name: string };
 
@@ -35,6 +40,49 @@ const CATEGORIES = [
   "presentation",
   "general",
 ];
+
+/** Where today falls between what already happened and what is coming. */
+function TodayLine({ today }: { today: string }) {
+  return (
+    <li id="hoy" className="timeline-today">
+      <strong>
+        Hoy, <span className="tabular">{formatDateCL(today)}</span>
+      </strong>
+    </li>
+  );
+}
+
+function TimelineRow({ event: ev }: { event: TimelineEvent }) {
+  const mark = provenanceMark(ev);
+  const { document: doc } = ev;
+  return (
+    <li className="timeline-event">
+      <strong className="tabular timeline-date">{formatDateCL(ev.date)}</strong>
+      <div className="timeline-what">
+        <div className="timeline-head">
+          <h4>{ev.type_label}</h4>
+          <span className={mark.byPerson ? "timeline-source by-hand" : "timeline-source"}>
+            {mark.byPerson && <PenTick seed={ev.id} />}
+            {mark.label}
+            {ev.field_name ? ` (${fieldLabel(ev.field_name)})` : ""}
+            {ev.confidence !== null && !mark.byPerson ? `, lectura al ${Math.round(ev.confidence * 100)}%` : ""}
+          </span>
+        </div>
+        {ev.fragment && <blockquote className="citation-quote">{ev.fragment}</blockquote>}
+        <p>
+          <Link href={documentHref(ev)}>
+            {doc.filename}
+            {ev.page ? `, página ${ev.page}` : ""}
+          </Link>
+          <span className="quiet">
+            {" "}
+            {[translateCategory(doc.category), doc.project_name].filter(Boolean).join(", ")}
+          </span>
+        </p>
+      </div>
+    </li>
+  );
+}
 
 export default function TimelinePage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
@@ -84,7 +132,7 @@ export default function TimelinePage() {
         setEvents((prev) => (offset === 0 ? page : [...prev, ...page]));
         setMeta(rest);
       } catch {
-        setError("No se pudo conectar con el servidor.");
+        setError("No hay conexión con DocuMind. Revisa tu internet y prueba de nuevo.");
       } finally {
         setLoading(false);
       }
@@ -131,13 +179,18 @@ export default function TimelinePage() {
   }
 
   const groups = groupByMonth(events);
+  const filtering = Object.values(applied).some(Boolean);
+  const extraFilters = [draft.category, draft.dateFrom, draft.dateTo].filter(Boolean).length;
+  const today = todayISO();
+  const firstAhead = firstFromToday(events, today);
+  // With more events to load, "today" may still be further on.
+  const todayAtEnd = events.length > 0 && !firstAhead && !meta?.has_more;
 
   return (
     <AppShell current="timeline" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Inteligencia documental"
         title="Línea de tiempo"
-        description="Fechas de emisión, vencimiento, pago, firma, vigencia, renovación y plazos procesales de tus documentos, en orden cronológico. Cada evento muestra la página y el fragmento literal que lo respalda."
+        description="Las fechas que aparecen en tus documentos, de la más antigua a la más nueva, con la frase que las respalda."
       />
 
       {error && (
@@ -147,38 +200,54 @@ export default function TimelinePage() {
       )}
 
       <div className="stack">
-        <section className="panel stack" aria-label="Filtros de la línea de tiempo">
-          <form onSubmit={applyFilters} className="stack">
-            <div className="grid-3">
+        <form onSubmit={applyFilters} aria-label="Filtros de la línea de tiempo">
+          <div className="timeline-filters">
+            <label>
+              Expediente o proyecto
+              <select value={draft.projectId} onChange={(e) => set("projectId", e.target.value)}>
+                <option value="">Todos</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Qué pasó
+              <select value={draft.eventType} onChange={(e) => set("eventType", e.target.value)}>
+                <option value="">Todo</option>
+                {(meta?.event_types ?? EVENT_TYPE_OPTIONS).map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="toolbar">
+              <button type="submit" disabled={loading || !orgId}>
+                {loading ? "Ordenando" : "Ver fechas"}
+              </button>
+              {filtering && (
+                <button type="button" className="btn-ghost" onClick={clearFilters} disabled={loading || !orgId}>
+                  Quitar filtros
+                </button>
+              )}
+            </div>
+          </div>
+          <details className="more-filters">
+            <summary>
+              Por tipo de documento o entre dos fechas
+              {extraFilters > 0 && <Badge tone="accent">{count(extraFilters, "filtro puesto", "filtros puestos")}</Badge>}
+            </summary>
+            <fieldset className="grid-3" aria-label="Más filtros">
               <label>
-                Proyecto
-                <select value={draft.projectId} onChange={(e) => set("projectId", e.target.value)}>
-                  <option value="">Todos los proyectos visibles</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Categoría
+                Tipo de documento
                 <select value={draft.category} onChange={(e) => set("category", e.target.value)}>
-                  <option value="">Todas las categorías</option>
+                  <option value="">Todos</option>
                   {CATEGORIES.map((c) => (
                     <option key={c} value={c}>
                       {translateCategory(c)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Tipo de evento
-                <select value={draft.eventType} onChange={(e) => set("eventType", e.target.value)}>
-                  <option value="">Todos los tipos</option>
-                  {(meta?.event_types ?? EVENT_TYPE_OPTIONS).map((t) => (
-                    <option key={t.code} value={t.code}>
-                      {t.label}
                     </option>
                   ))}
                 </select>
@@ -191,117 +260,78 @@ export default function TimelinePage() {
                 Hasta
                 <input type="date" value={draft.dateTo} onChange={(e) => set("dateTo", e.target.value)} />
               </label>
-            </div>
-            <div className="toolbar">
-              <button type="submit" disabled={loading || !orgId}>
-                {loading ? "Cargando..." : "Aplicar filtros"}
-              </button>
-              <button type="button" className="btn-secondary" onClick={clearFilters} disabled={loading || !orgId}>
-                Limpiar filtros
-              </button>
-            </div>
-          </form>
-        </section>
+            </fieldset>
+          </details>
+        </form>
 
         {meta?.documents_truncated && (
           <AlertBanner tone="warn">
-            Se analizaron los {formatNumberCL(meta.max_documents)} documentos más recientes que cumplen los filtros.
-            Filtra por proyecto, categoría o fechas para ver eventos de documentos más antiguos.
+            Aquí están las fechas de los {formatNumberCL(meta.max_documents)} documentos más recientes. Para ver las de
+            documentos más antiguos, filtra por proyecto, tipo de documento o fechas.
           </AlertBanner>
         )}
 
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Eventos</h2>
-            {meta && (
-              <Badge tone="accent">
-                {formatNumberCL(meta.total)} evento(s) · {formatNumberCL(meta.documents_scanned)} documento(s)
-              </Badge>
-            )}
-          </div>
-
-          {loading && events.length === 0 ? (
-            <p>Cargando línea de tiempo...</p>
-          ) : events.length === 0 ? (
-            <EmptyState
-              title="Sin eventos fechados"
-              description={
-                applied === EMPTY_FILTERS
-                  ? "Aún no hay fechas en los documentos procesados que puedes ver."
-                  : "Ningún evento cumple los filtros elegidos."
-              }
-              action={
-                <Link href="/documents" className="btn btn-secondary">
-                  Ir a documentos
-                </Link>
-              }
-            />
+        {events.length === 0 ? (
+          loading || (!meta && !error) ? (
+            <p role="status">Ordenando las fechas de tus documentos.</p>
           ) : (
-            <div className="stack">
-              {groups.map((group) => (
-                <section key={group.key} aria-label={group.label} className="stack">
-                  <h3 style={{ fontSize: 15, margin: 0 }}>{group.label}</h3>
-                  <ul className="clean-list">
-                    {group.events.map((ev) => {
-                      const mark = provenanceMark(ev);
-                      return (
-                        <li key={ev.id} style={{ alignItems: "flex-start" }}>
-                          <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
-                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                              <strong className="tabular">{formatDateCL(ev.date)}</strong>
-                              <Badge>{ev.type_label}</Badge>
-                              <Badge tone={mark.tone}>{mark.label}</Badge>
-                              {ev.confidence !== null && (
-                                <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                                  Confianza {Math.round(ev.confidence * 100)} %
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: 13 }}>
-                              <Link href={documentHref(ev)} style={{ color: "var(--accent)", fontWeight: 500 }}>
-                                {ev.document.filename}
-                              </Link>
-                              {ev.page ? ` · página ${ev.page}` : ""}
-                              {ev.document.project_name ? ` · ${ev.document.project_name}` : ""}
-                              {` · ${translateCategory(ev.document.category)}`}
-                              {ev.field_name ? ` · campo «${ev.field_name}»` : ""}
-                            </div>
-                            {ev.fragment && (
-                              <blockquote
-                                style={{
-                                  margin: 0,
-                                  fontSize: 12,
-                                  color: "var(--ink-secondary)",
-                                  borderLeft: "2px solid var(--border-default)",
-                                  paddingLeft: 8,
-                                  overflowWrap: "anywhere",
-                                }}
-                              >
-                                «{ev.fragment}»
-                              </blockquote>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))}
-              {meta?.has_more && (
-                <div className="toolbar">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={loading}
-                    onClick={() => void load(applied, events.length)}
-                  >
-                    {loading ? "Cargando..." : "Cargar más eventos"}
-                  </button>
-                </div>
+            !error && (
+              <EmptyState
+                title={filtering ? "Ninguna fecha calza con esos filtros" : "Todavía no hay fechas que ordenar"}
+                description={
+                  filtering
+                    ? "Quita algún filtro o prueba con un rango más amplio."
+                    : "Sube un contrato, una demanda o una factura. Cuando se lea, sus fechas aparecen aquí con la página de donde salieron."
+                }
+                action={
+                  filtering ? undefined : (
+                    <Link href="/documents" className="btn">
+                      Subir documentos
+                    </Link>
+                  )
+                }
+              />
+            )
+          )
+        ) : (
+          <section aria-labelledby="timeline-title">
+            <div className="section-head">
+              <div>
+                <h2 id="timeline-title">{meta ? count(meta.total, "fecha", "fechas") : "Fechas"}</h2>
+                {meta && <p className="quiet">En {count(meta.documents_scanned, "documento", "documentos")}</p>}
+              </div>
+              {(firstAhead || todayAtEnd) && (
+                <a href="#hoy" className="btn btn-secondary">
+                  Ir a hoy
+                </a>
               )}
             </div>
-          )}
-        </section>
+            {groups.map((group, index) => (
+              <section key={group.key} className="timeline-month" aria-labelledby={`mes-${group.key}`}>
+                <h3 id={`mes-${group.key}`}>{group.label}</h3>
+                <ol className="timeline-events">
+                  {group.events.map((ev) => (
+                    <Fragment key={ev.id}>
+                      {ev.id === firstAhead && <TodayLine today={today} />}
+                      <TimelineRow event={ev} />
+                    </Fragment>
+                  ))}
+                  {todayAtEnd && index === groups.length - 1 && <TodayLine today={today} />}
+                </ol>
+              </section>
+            ))}
+            {meta?.has_more && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={loading}
+                onClick={() => void load(applied, events.length)}
+              >
+                {loading ? "Cargando" : "Ver más fechas"}
+              </button>
+            )}
+          </section>
+        )}
       </div>
     </AppShell>
   );

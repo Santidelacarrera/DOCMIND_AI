@@ -44,12 +44,15 @@ describe("labels", () => {
   it("describes who decides a step", () => {
     assert.equal(
       describeStep({ name: "a", min_role: "admin", user_ids: null, required_approvals: 1 }),
-      "administradores · 1 aprobación",
+      "1 aprobación de administradores",
     );
     assert.equal(
       describeStep({ name: "a", min_role: null, user_ids: ["u1"], required_approvals: 2 }, () => "ana@example.com"),
-      "ana@example.com · 2 aprobaciones",
+      "2 aprobaciones de ana@example.com",
     );
+    const three = { name: "a", min_role: null, user_ids: ["ana", "luis", "paz"] };
+    assert.equal(describeStep({ ...three, required_approvals: 1 }), "1 aprobación de ana, luis o paz");
+    assert.equal(describeStep({ ...three, required_approvals: 3 }), "3 aprobaciones de ana, luis y paz");
   });
 
   it("shows the progress of a request", () => {
@@ -83,9 +86,9 @@ describe("labels", () => {
       approvalErrorMessage({ code: "APPROVAL_WORKFLOW_OVERRIDE_DENIED", workflow_id: "w1" }, "x"),
       /Solo un administrador/,
     );
-    assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a procesar/);
+    assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a leer/);
     assert.match(approvalErrorMessage("APPROVAL_SAME_PERSON", "x"), /otra persona/);
-    assert.match(approvalErrorMessage("APPROVAL_FIELDS_CHANGED", "x"), /Se corrigió un campo/);
+    assert.match(approvalErrorMessage("APPROVAL_FIELDS_CHANGED", "x"), /Se corrigió un dato/);
     assert.match(approvalErrorMessage("APPROVAL_CONTENT_CHANGED", "x"), /versión nueva/);
     assert.match(approvalErrorMessage("APPROVAL_CATEGORY_REQUIRED", "x"), /aún no tiene categoría/);
     assert.equal(approvalErrorMessage("UNKNOWN", "respaldo"), "respaldo");

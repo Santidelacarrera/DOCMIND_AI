@@ -70,19 +70,35 @@ export const STATUS_LABEL: Record<ClauseStatus, string> = {
 export type ExportFormat = "docx" | "pdf";
 
 export const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
-  { format: "docx", label: "Descargar DOCX" },
+  { format: "docx", label: "Descargar Word" },
   { format: "pdf", label: "Descargar PDF" },
 ];
 
-export function severityTone(severity: Severity | null): "danger" | "warn" | "neutral" {
-  if (severity === "alta") return "danger";
-  if (severity === "media") return "warn";
-  return "neutral";
+/** Only what changes money, dates or obligations gets the highlighter; the rest is plain text. */
+export function severityTone(severity: Severity | null): "warn" | "neutral" {
+  return severity === "alta" ? "warn" : "neutral";
+}
+
+const MASCULINE = new Set(["monto", "porcentaje", "plazo", "rut"]);
+
+/** What changed in a clause, in words: "Cambia el monto: $ 450.000 en la base, $ 500.000 en el otro." */
+export function changeSentence(change: ValueChange): string {
+  const [the, a] = MASCULINE.has(change.kind) ? ["el", "un"] : ["la", "una"];
+  const before = change.old.join(", ");
+  const after = change.new.join(", ");
+  if (before && after) return `Cambia ${the} ${change.label}: ${before} en la base, ${after} en el otro.`;
+  if (after) return `Aparece ${a} ${change.label} que la base no tiene: ${after}.`;
+  return `Falta ${a} ${change.label} que la base sí tiene: ${before}.`;
+}
+
+/** The reasons of a difference: from the values that changed when there are any, else as the API words them. */
+export function clauseReasons(item: Pick<ClauseItem, "value_changes" | "reasons">): string[] {
+  return item.value_changes.length > 0 ? item.value_changes.map(changeSentence) : item.reasons;
 }
 
 export function pageLabel(side: ClauseSide | null): string {
-  if (!side) return "—";
-  return side.page === side.page_end ? `pág. ${side.page}` : `págs. ${side.page}-${side.page_end}`;
+  if (!side) return "";
+  return side.page === side.page_end ? `Página ${side.page}` : `Páginas ${side.page} a ${side.page_end}`;
 }
 
 export type SeverityFilter = Severity | "todas";
@@ -103,6 +119,19 @@ export function splitDiff(ops: DiffOp[]): { before: DiffOp[]; after: DiffOp[] } 
     before: ops.filter((op) => op.op !== "insert"),
     after: ops.filter((op) => op.op !== "delete"),
   };
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  COMPARE_NEEDS_TWO_DOCUMENTS: "Elige al menos dos documentos distintos.",
+  DOCUMENT_NOT_FOUND: "Uno de los documentos ya no existe o no tienes acceso a él. Recarga la lista.",
+  RATE_LIMITED: "Hiciste muchas comparaciones seguidas. Espera un minuto y prueba de nuevo.",
+};
+
+/** The API error in words; a code nobody translated goes at the end, in parentheses. */
+export function compareErrorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail !== "string" || !detail) return fallback;
+  if (Object.hasOwn(ERROR_MESSAGES, detail)) return ERROR_MESSAGES[detail];
+  return `${fallback} (${detail})`;
 }
 
 export function exportPath(orgId: string, format: ExportFormat): string {
