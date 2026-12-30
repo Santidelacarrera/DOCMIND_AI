@@ -13,7 +13,7 @@ import {
   fieldSavedNotice,
   PENDING_REQUEST_CORRECTION_WARNING,
 } from "../../../lib/approvals";
-import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
+import { errorMessage as classificationErrorMessage } from "../../../lib/classification";
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
 import { formatBytesCL, formatDateCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
@@ -154,6 +154,13 @@ function highlight(text: string, passages: string[]): ReactNode {
     .split(new RegExp(`(${escaped.join("|")})`, "gi"))
     .map((part, idx) => (found.has(part.toLowerCase()) ? <mark key={idx}>{part}</mark> : part));
 }
+
+/** Who decided the type of the document, as the end of "Tipo puesto…". */
+const CATEGORY_SOURCES: Record<string, string> = {
+  builtin: "por las reglas de DocuMind",
+  org_rule: "por una regla de tu empresa",
+  manual: "a mano",
+};
 
 function DocumentViewerInner() {
   const params = useParams<{ id: string }>();
@@ -926,7 +933,7 @@ function DocumentViewerInner() {
               {doc && (
                 <p className="quiet">
                   {formatBytesCL(doc.size_bytes)}
-                  {doc.category_source && `. Tipo: ${sourceLabel(doc.category_source).toLowerCase()}`}
+                  {doc.category_source && `. Tipo puesto ${CATEGORY_SOURCES[doc.category_source] ?? "por la app"}`}
                 </p>
               )}
               <form onSubmit={saveMetadata}>
