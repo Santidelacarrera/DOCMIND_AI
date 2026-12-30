@@ -30,8 +30,9 @@ function AcceptInvitationInner() {
     setMessage(null);
     setBusy(true);
     try {
-      const res = await api(`/api/v1/invitations/accept?token=${encodeURIComponent(token.trim())}`, {
+      const res = await api("/api/v1/invitations/accept", {
         method: "POST",
+        body: JSON.stringify({ token: token.trim() }),
       });
       if (res.status === 401) {
         setError("Primero inicia sesión con el correo al que llegó la invitación. Después vuelve a abrir el enlace.");
@@ -61,7 +62,7 @@ function AcceptInvitationInner() {
       <div className="auth-card">
         <Brand href="/" />
         <h1>Te invitaron a trabajar en {APP_NAME}</h1>
-        <p>Para unirte, entra primero con el mismo correo al que llegó la invitación.</p>
+        <p>Entra primero con el correo al que llegó la invitación.</p>
 
         <form onSubmit={accept}>
           {!initialToken && (
@@ -69,7 +70,7 @@ function AcceptInvitationInner() {
               Código de la invitación
               <input type="text" value={token} onChange={(e) => setToken(e.target.value)} required />
               <span className="quiet">
-                Es lo que viene después de <code>token=</code> en el enlace que te llegó.
+                Viene después de <code>token=</code> en el enlace.
               </span>
             </label>
           )}
@@ -82,15 +83,13 @@ function AcceptInvitationInner() {
 
         <div>
           <p>
-            ¿Ya tienes cuenta?{" "}
             <Link href="/login" className="back-link">
-              Inicia sesión
+              Iniciar sesión
             </Link>
           </p>
           <p>
-            ¿Todavía no?{" "}
             <Link href="/register" className="back-link">
-              Créala con ese correo
+              Crear cuenta
             </Link>
           </p>
           <p>

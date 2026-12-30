@@ -36,6 +36,7 @@ test("owner can manage billing plans, sandbox checkout, and project-scoped webho
   await expect(page.getByRole("heading", { name: "Conexiones", exact: true })).toBeVisible();
   await page.getByLabel("Dirección que recibe el aviso").fill("https://1.1.1.1/docmind-e2e");
   await page.getByLabel("Para qué es (opcional)").fill("Project-scoped E2E hook");
+  await page.getByText("Solo de algunos proyectos").click();
   await expect(page.getByLabel("Webhook Scope Alpha")).toBeVisible();
   await page.getByLabel("Webhook Scope Alpha").check();
   await page.getByRole("button", { name: "Crear conexión" }).click();
@@ -44,6 +45,7 @@ test("owner can manage billing plans, sandbox checkout, and project-scoped webho
   await expect(page.getByText("https://1.1.1.1/docmind-e2e")).toBeVisible();
   await expect(page.getByText("Solo de Webhook Scope Alpha")).toBeVisible();
 
-  await page.getByRole("button", { name: "Eliminar" }).first().click();
+  await page.getByLabel("Opciones de Project-scoped E2E hook").click();
+  await page.getByRole("button", { name: "Eliminar la conexión con Project-scoped E2E hook" }).click();
   await expect(page.getByRole("status")).toHaveText("Conexión eliminada.");
 });

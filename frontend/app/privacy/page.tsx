@@ -33,7 +33,12 @@ const AI_SERVICES: Record<string, string> = {
   mock: "El de prueba, sin un servicio de IA contratado",
 };
 
+const ANTIVIRUS = "Antivirus al subir archivos";
+
 const days = (n: number) => count(n, "día", "días");
+
+/** Always in view; the other lines wait in the fold, unless they say that a protection is off. */
+const FIRST = ["Tus documentos", "Documentos eliminados", "Conversaciones con el asistente", "Servicio de IA"];
 
 /** The organization's settings, one line each, as someone in the office would ask about them. */
 function policyLines(p: PolicySummary): Array<[string, string]> {
@@ -74,11 +79,24 @@ function policyLines(p: PolicySummary): Array<[string, string]> {
     ["Audio de lo que dictas", p.voice_audio_retained === false ? "No se guarda" : undefined],
     ["Servicio de IA", p.llm_provider && (AI_SERVICES[p.llm_provider] ?? p.llm_provider)],
     [
-      "Antivirus al subir archivos",
+      ANTIVIRUS,
       p.antivirus_provider && (p.antivirus_provider === "disabled" ? "No está activado" : `Sí, con ${p.antivirus_provider === "clamav" ? "ClamAV" : p.antivirus_provider}`),
     ],
   ];
   return lines.filter((line): line is [string, string] => Boolean(line[1]));
+}
+
+function PolicyLines({ lines }: { lines: Array<[string, string]> }) {
+  return (
+    <dl className="privacy-lines">
+      {lines.map(([name, value]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 export default function PrivacyPage() {
@@ -119,7 +137,7 @@ export default function PrivacyPage() {
       setError("No se pudo preparar tu copia. Prueba de nuevo en un momento.");
       return;
     }
-    const data = (await res.json()) as { export_version?: string };
+    const data = (await res.json()) as { schema_version?: string };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -127,7 +145,7 @@ export default function PrivacyPage() {
     a.download = `docmind-privacidad-${orgId}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setNotice(`Descargamos la copia de tus datos (${data.export_version ?? "cl-21719-v1"}).`);
+    setNotice(`Copia descargada${data.schema_version ? ` (formato ${data.schema_version})` : ""}.`);
   }
 
   async function eraseHistory() {
@@ -142,12 +160,12 @@ export default function PrivacyPage() {
       return;
     }
     const body = (await res.json().catch(() => ({}))) as {
-      query_history_deleted?: number;
+      queries_deleted?: number;
       conversations_deleted?: number;
     };
     setConfirmErase(false);
     setNotice(
-      `Historial borrado: ${count(body.query_history_deleted ?? 0, "consulta", "consultas")} y ${count(body.conversations_deleted ?? 0, "conversación", "conversaciones")}.`,
+      `Historial borrado: ${count(body.queries_deleted ?? 0, "consulta", "consultas")} y ${count(body.conversations_deleted ?? 0, "conversación", "conversaciones")}.`,
     );
   }
 
@@ -172,7 +190,6 @@ export default function PrivacyPage() {
                 N° 21.719 (entrada en vigencia diferida al 15 de octubre de 2027 según Ley N° 21.855).
               </p>
               <p>Estos controles técnicos no constituyen certificación ni asesoría jurídica.</p>
-              <p>Si ya tienes cuenta, adentro puedes descargar una copia de tus datos y borrar tu historial.</p>
             </div>
             <Link href="/login?next=/privacy" className="btn">
               Iniciar sesión para ver o borrar tus datos
@@ -184,6 +201,9 @@ export default function PrivacyPage() {
   }
 
   const orgName = orgs.find((o) => o.id === orgId)?.name;
+  const lines = policy ? policyLines(policy) : [];
+  const inView = ([name]: [string, string]) =>
+    FIRST.includes(name) || (name === ANTIVIRUS && policy?.antivirus_provider === "disabled");
 
   return (
     <AppShell current="privacy" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
@@ -199,29 +219,31 @@ export default function PrivacyPage() {
           </div>
           <div className="privacy-rights">
             <div>
-              <h3>Llévate una copia de tus datos</h3>
-              <p>
-                El archivo trae tu cuenta y tu rol, la lista de documentos que puedes ver, tus consultas, tus conversaciones ya
-                descifradas y el registro de lo que hiciste. Está en JSON: se abre con cualquier editor de texto.
-              </p>
               <button type="button" onClick={() => void downloadJson()} disabled={!orgId}>
                 Descargar mis datos (JSON)
               </button>
+              <details className="privacy-fold">
+                <summary>Qué trae el archivo</summary>
+                <p>
+                  Tu cuenta y tu rol, la lista de documentos que puedes ver, tus consultas, tus conversaciones ya
+                  descifradas, los planes que le pediste al asistente, lo que recuerda de ti y el registro de lo que
+                  hiciste. Está en JSON: se abre con cualquier editor de texto.
+                </p>
+              </details>
             </div>
 
             <div>
-              <h3>Borra tu historial</h3>
-              <p>
-                Es tu derecho de supresión. Se borran para siempre tus consultas, tus conversaciones, tus opiniones sobre
-                las respuestas, los planes que le pediste al asistente y lo que recuerda de ti{orgName ? ` en ${orgName}` : ""}. Los
-                documentos no se tocan.
-              </p>
               {!confirmErase ? (
                 <button type="button" className="btn-secondary privacy-erase" onClick={() => setConfirmErase(true)}>
                   Borrar mi historial
                 </button>
               ) : (
                 <div className="privacy-confirm">
+                  <p>
+                    Es tu derecho de supresión. Se borran tus consultas, tus conversaciones, tus opiniones sobre las
+                    respuestas, los planes que le pediste al asistente y lo que recuerda de ti
+                    {orgName ? ` en ${orgName}` : ""}. Los documentos no se tocan.
+                  </p>
                   <p>
                     <strong>Una vez borrado, no se puede recuperar.</strong>
                   </p>
@@ -245,14 +267,7 @@ export default function PrivacyPage() {
           </div>
           {policy ? (
             <>
-              <dl className="privacy-lines">
-                {policyLines(policy).map(([name, value]) => (
-                  <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
+              <PolicyLines lines={lines.filter(inView)} />
               {policy.third_party_ai_transfer_warning && (
                 <div className="alert warn privacy-warning" role="note">
                   <p>
@@ -262,11 +277,15 @@ export default function PrivacyPage() {
                   </p>
                 </div>
               )}
-              <details className="privacy-raw">
-                <summary>Ver la configuración completa (JSON)</summary>
-                <pre tabIndex={0} aria-label="Configuración de privacidad en JSON">
-                  {JSON.stringify(policy, null, 2)}
-                </pre>
+              <details className="privacy-fold">
+                <summary>Ver el resto</summary>
+                <PolicyLines lines={lines.filter((line) => !inView(line))} />
+                <details className="privacy-fold">
+                  <summary>Configuración completa (JSON)</summary>
+                  <pre tabIndex={0} aria-label="Configuración de privacidad en JSON">
+                    {JSON.stringify(policy, null, 2)}
+                  </pre>
+                </details>
               </details>
             </>
           ) : (
@@ -284,14 +303,17 @@ export default function PrivacyPage() {
           </div>
           <div className="privacy-text">
             <p>
-              Marco operativo alineado con la Ley N° 19.628 vigente y la Ley N° 21.719 (entrada en vigencia diferida al 15
-              de octubre de 2027 según Ley N° 21.855).
-            </p>
-            <p>
               Esto es un borrador técnico. Estos controles técnicos apoyan el cumplimiento, pero no constituyen asesoría ni
               certificación jurídica. Los documentos contractuales y el DPA deben ser revisados por un abogado antes del
               lanzamiento comercial.
             </p>
+            <details className="privacy-fold">
+              <summary>Con qué leyes se alinea</summary>
+              <p>
+                Marco operativo alineado con la Ley N° 19.628 vigente y la Ley N° 21.719 (entrada en vigencia diferida al
+                15 de octubre de 2027 según Ley N° 21.855).
+              </p>
+            </details>
           </div>
         </section>
       </div>

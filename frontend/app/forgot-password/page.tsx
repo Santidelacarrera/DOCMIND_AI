@@ -99,7 +99,7 @@ function ForgotPasswordForm() {
       <div role="status" className="auth-card">
         <Brand href="/" />
         <h1>Tu contraseña ya cambió</h1>
-        <p>Las sesiones que tenías abiertas se cerraron. Entra de nuevo con la contraseña nueva.</p>
+        <p>Cerramos las sesiones que tenías abiertas. Entra de nuevo con la nueva.</p>
         <Link href="/login" className="btn">
           Iniciar sesión
         </Link>
@@ -116,13 +116,13 @@ function ForgotPasswordForm() {
           Si <strong className="printed">{email.trim()}</strong> tiene una cuenta, le enviamos un enlace que sirve por
           30 minutos.
         </p>
-        <p>¿No aparece? Mira en el correo no deseado.</p>
+        <p>Si no aparece, mira en el correo no deseado.</p>
         <button type="button" className="btn-secondary" onClick={() => go("request")}>
           Pedirlo de nuevo
         </button>
         <p>
           <Link href="/login" className="back-link">
-            Volver a iniciar sesión
+            Iniciar sesión
           </Link>
         </p>
       </div>
@@ -136,10 +136,9 @@ function ForgotPasswordForm() {
       {mode === "request" ? (
         <>
           <h1>Recuperar contraseña</h1>
-          <p>Escribe tu correo y te mandamos un enlace para poner una nueva.</p>
           <form onSubmit={requestReset}>
             <label>
-              El correo con que entras
+              Correo con que entras
               <input
                 type="email"
                 value={email}
@@ -150,7 +149,7 @@ function ForgotPasswordForm() {
             </label>
             {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
             <button type="submit" disabled={busy}>
-              {busy ? "Enviando" : "Enviar enlace"}
+              {busy ? "Enviando" : "Enviarme un enlace"}
             </button>
           </form>
         </>
@@ -163,7 +162,7 @@ function ForgotPasswordForm() {
                 Código del correo
                 <input type="text" value={token} onChange={(e) => setToken(e.target.value)} required />
                 <span className="quiet">
-                  Es lo que viene después de <code>token=</code> en el enlace que te llegó.
+                  Viene después de <code>token=</code> en el enlace.
                 </span>
               </label>
             )}
@@ -189,12 +188,12 @@ function ForgotPasswordForm() {
       <div>
         <p>
           <button type="button" className="forgot-password-switch" onClick={() => go(mode === "request" ? "confirm" : "request")}>
-            {mode === "request" ? "Tengo el correo, pero el enlace no abre" : "Pedir otro enlace"}
+            {mode === "request" ? "El enlace no me abre" : "Pedir otro enlace"}
           </button>
         </p>
         <p>
           <Link href="/login" className="back-link">
-            Volver a iniciar sesión
+            Iniciar sesión
           </Link>
         </p>
       </div>

@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { count } from "../../lib/fieldLabels";
 import { formatDateCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import "./settings.css";
 
-type SemanticMemoryItem = { id: string; summary: string; created_at: string };
+type SemanticMemoryItem = { id: string; text: string; created_at: string };
 
 type Place = "clave" | "pasos" | "sesiones" | "rut" | "empresa";
 
@@ -21,14 +21,11 @@ const PASSWORD_ERRORS: Record<string, string> = {
   PASSWORD_TOO_COMMON: "La contraseña nueva es de las primeras que alguien probaría. Elige otra.",
 };
 
-/** One thing to adjust: what it is on the left, what you do about it on the right. */
-function Row({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) {
+/** One thing to adjust: its name on the left, what you do about it on the right. */
+function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="settings-row">
-      <div className="settings-what">
-        <h3>{title}</h3>
-        {about && <p>{about}</p>}
-      </div>
+      <h3>{title}</h3>
       <div className="settings-do">{children}</div>
     </div>
   );
@@ -49,7 +46,7 @@ export default function SettingsPage() {
   const [totpCode, setTotpCode] = useState("");
   const [disablePassword, setDisablePassword] = useState("");
 
-  const [orgRut, setOrgRut] = useState<string | null>(null);
+  const [orgRut, setOrgRut] = useState<string | null | undefined>(undefined); // undefined: not known yet
   const [rutInput, setRutInput] = useState("");
   const [rutError, setRutError] = useState<string | null>(null);
   const [rutSaving, setRutSaving] = useState(false);
@@ -286,7 +283,9 @@ export default function SettingsPage() {
 
           <Row title="Contraseña">
             <details className="settings-fold">
-              <summary>Cambiar contraseña</summary>
+              <summary>
+                Cambiar<span className="sr-only"> contraseña</span>
+              </summary>
               <form onSubmit={changePassword}>
                 <label>
                   Contraseña actual
@@ -315,13 +314,10 @@ export default function SettingsPage() {
             {answer("clave")}
           </Row>
 
-          <Row
-            title="Verificación en dos pasos"
-            about="Al entrar, además de tu contraseña, te pedimos un código que aparece en una app de tu teléfono."
-          >
+          <Row title="Verificación en dos pasos">
             {mfaEnabled ? (
               <>
-                <p>Está activada.</p>
+                <p>Activada</p>
                 <details className="settings-fold">
                   <summary>Desactivar</summary>
                   <form onSubmit={disableMfa}>
@@ -353,16 +349,14 @@ export default function SettingsPage() {
                 </details>
               </>
             ) : !setupSecret ? (
-              <>
-                <p>Está desactivada. Necesitas una app como Google Authenticator o 1Password.</p>
-                <button type="button" className="btn-secondary" onClick={() => void beginMfaSetup()}>
-                  Activar la verificación
-                </button>
-              </>
+              <button type="button" className="btn-secondary" onClick={() => void beginMfaSetup()}>
+                Activar<span className="sr-only"> la verificación</span>
+              </button>
             ) : (
               <form onSubmit={enableMfa}>
+                <p>Al entrar, además de tu contraseña, te pediremos un código de una app de tu teléfono.</p>
                 <ol className="settings-steps">
-                  <li>Abre la app en tu teléfono y elige agregar una cuenta con una clave.</li>
+                  <li>Abre una app como Google Authenticator o 1Password y agrega una cuenta con una clave.</li>
                   <li>
                     Escribe esta clave en la app:
                     <code className="settings-secret">{setupSecret}</code>
@@ -375,7 +369,7 @@ export default function SettingsPage() {
                   </li>
                   <li>
                     <label>
-                      Escribe aquí el código de 6 números que te da
+                      Escribe aquí el código de 6 números
                       <input
                         type="text"
                         inputMode="numeric"
@@ -387,20 +381,36 @@ export default function SettingsPage() {
                     </label>
                   </li>
                 </ol>
-                <button type="submit">Terminar de activar</button>
+                <div className="toolbar">
+                  <button type="submit">Terminar de activar</button>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => {
+                      setSetupSecret(null);
+                      setOtpAuthUri(null);
+                      setTotpCode("");
+                      setSaid(null);
+                    }}
+                  >
+                    Ahora no
+                  </button>
+                </div>
               </form>
             )}
             {answer("pasos")}
           </Row>
 
-          <Row
-            title="Sesiones abiertas"
-            about="Por si perdiste el teléfono o entraste en un computador que no es tuyo."
-          >
-            <button type="button" className="btn-secondary" onClick={() => void revokeAllSessions()}>
-              Cerrar todas mis sesiones
-            </button>
-            <p className="quiet">También se cierra esta: vas a tener que entrar de nuevo.</p>
+          <Row title="Sesiones abiertas">
+            <details className="settings-fold">
+              <summary>
+                Cerrar todas<span className="sr-only"> mis sesiones</span>
+              </summary>
+              <p>También se cierra esta: vas a tener que entrar de nuevo.</p>
+              <button type="button" onClick={() => void revokeAllSessions()}>
+                Cerrar mis sesiones
+              </button>
+            </details>
             {answer("sesiones")}
           </Row>
         </section>
@@ -408,51 +418,54 @@ export default function SettingsPage() {
         <section className="panel settings-part">
           <h2>Tu empresa</h2>
 
-          <Row
-            title="RUT"
-            about="Con el RUT guardado, el libro de compras de Impuestos toma solo los documentos recibidos por ese RUT. Sin él, toma todos los documentos tributarios."
-          >
-            {!orgRut && (
-              <p>
-                <Badge tone="warn">Todavía no hay un RUT guardado</Badge>
-              </p>
-            )}
-            <form onSubmit={saveOrgRut}>
-              <label>
-                RUT de la empresa, con dígito verificador
-                <input
-                  type="text"
-                  value={rutInput}
-                  onChange={(e) => setRutInput(e.target.value)}
-                  placeholder="77.777.777-7"
-                  maxLength={32}
-                  disabled={!canEditOrg || rutSaving}
-                  aria-invalid={rutError ? true : undefined}
-                  aria-describedby={rutError ? "org-rut-error" : undefined}
-                />
-              </label>
-              {rutError && (
-                <p id="org-rut-error" role="alert" className="error">
-                  {rutError}
+          <Row title="RUT">
+            {orgRut ? <p className="tabular">{orgRut}</p> : orgRut === null && <Badge tone="warn">Falta</Badge>}
+            {canEditOrg ? (
+              <details className="settings-fold" open={orgRut === null}>
+                <summary>
+                  {orgRut === null ? "Agregar" : "Cambiar"}
+                  <span className="sr-only"> el RUT</span>
+                </summary>
+                <p>
+                  Con el RUT guardado, el libro de compras toma solo lo que recibió ese RUT. Sin él, toma todos los
+                  documentos tributarios.
                 </p>
-              )}
-              {canEditOrg ? (
-                <button type="submit" className="btn-secondary" disabled={rutSaving}>
-                  Guardar RUT
-                </button>
-              ) : (
-                <p className="quiet">Solo el dueño o un administrador puede cambiarlo.</p>
-              )}
-            </form>
+                <form onSubmit={saveOrgRut}>
+                  <label>
+                    RUT de la empresa
+                    <input
+                      type="text"
+                      value={rutInput}
+                      onChange={(e) => setRutInput(e.target.value)}
+                      placeholder="77.777.777-7"
+                      maxLength={32}
+                      disabled={rutSaving}
+                      aria-invalid={rutError ? true : undefined}
+                      aria-describedby={rutError ? "org-rut-error" : undefined}
+                    />
+                  </label>
+                  {rutError && (
+                    <p id="org-rut-error" role="alert" className="error">
+                      {rutError}
+                    </p>
+                  )}
+                  <button type="submit" disabled={rutSaving}>
+                    Guardar RUT
+                  </button>
+                </form>
+              </details>
+            ) : (
+              <p className="quiet">Lo cambia el dueño o un administrador.</p>
+            )}
             {answer("rut")}
           </Row>
 
-          <Row
-            title="Otra empresa"
-            about="Cada una tiene sus propios documentos, proyectos y personas. Cambias de una a otra desde el menú."
-          >
+          <Row title="Otra empresa">
             <details className="settings-fold">
-              <summary>Agregar otra empresa</summary>
+              <summary>
+                Agregar<span className="sr-only"> otra empresa</span>
+              </summary>
+              <p>Tendrá sus propios documentos, proyectos y personas. Cambias de una a otra desde el menú.</p>
               <form onSubmit={createOrg}>
                 <label>
                   Razón social o como la llamen
@@ -474,34 +487,27 @@ export default function SettingsPage() {
         <section className="panel settings-part">
           <h2>Lo que el asistente recuerda de ti</h2>
           {memories.length === 0 ? (
-            <p className="settings-none">
-              Por ahora, nada. Si en una conversación el asistente guarda algo para responderte mejor, lo vas a ver aquí y
-              podrás borrarlo.
-            </p>
+            <p>Nada por ahora.</p>
           ) : (
-            <>
-              <p>
-                Guardó {count(memories.length, "cosa", "cosas")} de tus conversaciones para responderte mejor. Borra lo que
-                no quieras que use.
-              </p>
-              <ul className="clean-list settings-memories">
-                {memories.map((m) => (
-                  <li key={m.id}>
-                    <span>
-                      {m.summary} <span className="quiet">Desde el {formatDateCL(m.created_at)}</span>
-                    </span>
+            <ul className="clean-list settings-memories">
+              {memories.map((m) => (
+                <li key={m.id}>
+                  <span>
+                    {m.text} <span className="quiet">{formatDateCL(m.created_at)}</span>
+                  </span>
+                  <RowMenu label={`Opciones de «${m.text}»`}>
                     <button
                       type="button"
                       className="btn-ghost btn-sm danger"
-                      aria-label={`Olvidar: ${m.summary}`}
+                      aria-label={`Olvidar: ${m.text}`}
                       onClick={() => void deleteMemory(m.id)}
                     >
                       Olvidar
                     </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+                  </RowMenu>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </div>

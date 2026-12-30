@@ -103,7 +103,7 @@ function LoginForm() {
 
           {mfaRequired && (
             <>
-              <p role="status">Falta un paso. Abre tu app de verificación y escribe el código de 6 números.</p>
+              <p role="status">Falta el código de 6 números de tu app de verificación.</p>
               <label>
                 Código de la app
                 <input
@@ -139,9 +139,8 @@ function LoginForm() {
             </Link>
           </p>
           <p>
-            ¿Primera vez aquí?{" "}
             <Link href="/register" className="back-link">
-              Crea tu cuenta
+              Crear cuenta
             </Link>
           </p>
         </div>

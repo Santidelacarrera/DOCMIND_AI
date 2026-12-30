@@ -1,4 +1,4 @@
-/* Conexiones: what already exists, then the form with the notes for whoever programs the other side. */
+/* Conexiones: what already exists; the form and the notes for whoever programs the other side wait in a fold. */
 .webhooks-list {
   list-style: none;
   margin: 0;
@@ -25,33 +25,42 @@
   overflow-wrap: anywhere;
 }
 
-.webhooks-new {
+.webhooks-more {
   display: grid;
-  grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
-  gap: 40px 64px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
 }
 
-.webhooks-new h2 {
-  margin-bottom: 14px;
-  font-size: 21px;
+.webhooks-more form {
+  max-width: 480px;
+  margin-top: 16px;
 }
 
-.webhooks-form button {
+.webhooks-more form > button {
   justify-self: start;
 }
 
-.webhooks-tech {
-  display: grid;
-  gap: 12px;
-  align-content: start;
+.webhooks-first h2 {
+  font-size: 21px;
 }
 
-.webhooks-tech h2 {
-  margin-bottom: 2px;
+.webhooks-first p {
+  margin-top: 4px;
+}
+
+.webhooks-fold > summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.webhooks-fold > :is(fieldset, p, pre) {
+  max-width: 72ch;
+  margin-top: 12px;
 }
 
 .webhooks-tech pre {
-  margin: 0;
+  margin-bottom: 0;
   padding: 12px 14px;
   background: var(--surface-subtle);
   white-space: pre-wrap;
@@ -59,10 +68,6 @@
 
 .webhooks-tech code {
   overflow-wrap: anywhere;
-}
-
-.webhooks-form .alert {
-  margin-top: 16px;
 }
 
 .webhooks-secret {
@@ -75,13 +80,15 @@
 }
 
 @media (max-width: 960px) {
-  .webhooks-list li,
-  .webhooks-new {
-    grid-template-columns: minmax(0, 1fr);
+  .webhooks-list li {
+    grid-template-columns: minmax(0, 1fr) 40px;
   }
 
-  .webhooks-list li > button {
-    justify-self: start;
-    margin-left: -6px;
+  .webhooks-list li > div {
+    grid-column: 1;
+  }
+
+  .webhooks-list .row-menu {
+    grid-area: 1 / 2 / span 3;
   }
 }

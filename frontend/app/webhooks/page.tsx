@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import RowMenu from "../../components/RowMenu";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { count } from "../../lib/fieldLabels";
-import { formatDateTimeCL } from "../../lib/format";
+import { formatDateCL, formatDateTimeCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import "./webhooks.css";
 
@@ -25,8 +26,8 @@ type WebhookRow = {
 type Project = { id: string; name: string };
 
 const EVENTS: Array<{ id: string; label: string; short: string }> = [
-  { id: "document.completed", label: "Se terminó de leer un documento", short: "se termina de leer un documento" },
-  { id: "document.failed", label: "Un documento no se pudo leer", short: "un documento no se puede leer" },
+  { id: "document.completed", label: "Se leyó un documento", short: "leídos" },
+  { id: "document.failed", label: "Un documento no se pudo leer", short: "fallidos" },
 ];
 
 const URL_ERRORS: Record<string, string> = {
@@ -39,12 +40,11 @@ const URL_ERRORS: Record<string, string> = {
 
 /** What happened with the last notice. Only a 2xx answer counts as received. */
 function lastNotice(h: WebhookRow): { text: string; failed: boolean } {
-  if (!h.last_delivery_at) return { text: "Todavía sin avisos", failed: false };
-  const when = formatDateTimeCL(h.last_delivery_at);
+  if (!h.last_delivery_at) return { text: "Sin avisos todavía", failed: false };
   const status = Number(h.last_delivery_status);
-  if (status >= 200 && status < 300) return { text: `Último aviso recibido: ${when}`, failed: false };
+  if (status >= 200 && status < 300) return { text: `Último aviso ${formatDateCL(h.last_delivery_at)}`, failed: false };
   return {
-    text: `${status ? `El sistema respondió con error ${status}` : "El sistema no contestó"} el ${when}`,
+    text: `${status ? `Error ${status}` : "No contestó"} el ${formatDateTimeCL(h.last_delivery_at)}`,
     failed: true,
   };
 }
@@ -152,37 +152,102 @@ export default function WebhooksPage() {
   }
 
   const projectNames = new Map(projects.map((p) => [p.id, p.name]));
-  function scope(ids: string[] | null): string {
-    if (!ids || ids.length === 0) return "De todos los proyectos";
+  /** Every project is the usual case, so it goes without saying. */
+  function scope(ids: string[] | null): string | null {
+    if (!ids || ids.length === 0) return null;
     const names = ids.map((id) => projectNames.get(id));
     return names.every(Boolean) ? `Solo de ${names.join(", ")}` : `Solo de ${count(ids.length, "proyecto", "proyectos")}`;
   }
 
-  const answer = (at: "form" | "list") => (
-    <>
-      {error?.at === at && <AlertBanner tone="danger" role="alert">{error.text}</AlertBanner>}
-      {notice?.at === at && (
-        <AlertBanner tone={signingSecret ? "warn" : "ok"}>
-          {notice.text}
-          {signingSecret && <code className="webhooks-secret">{signingSecret}</code>}
-        </AlertBanner>
+  const failure = (at: "form" | "list") =>
+    error?.at === at && <AlertBanner tone="danger" role="alert">{error.text}</AlertBanner>;
+  const answer = (at: "form" | "list") =>
+    notice?.at === at && (
+      <AlertBanner tone={signingSecret ? "warn" : "ok"}>
+        {notice.text}
+        {signingSecret && <code className="webhooks-secret">{signingSecret}</code>}
+      </AlertBanner>
+    );
+
+  const newHook = (
+    <form onSubmit={createHook}>
+      <label>
+        Dirección que recibe el aviso
+        <input
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://sistema.tuempresa.cl/avisos"
+          required
+        />
+      </label>
+      <label>
+        Para qué es (opcional)
+        <input
+          type="text"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Sistema contable"
+        />
+      </label>
+      <fieldset>
+        <legend>Avisar cuando</legend>
+        {EVENTS.map((ev) => (
+          <label key={ev.id} className="inline-check">
+            <input
+              type="checkbox"
+              checked={events.includes(ev.id)}
+              onChange={(e) =>
+                setEvents((prev) => (e.target.checked ? [...prev, ev.id] : prev.filter((x) => x !== ev.id)))
+              }
+            />
+            <span>{ev.label}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      {projects.length > 0 && (
+        <details className="webhooks-fold">
+          <summary>
+            Solo de algunos proyectos{selectedProjects.length > 0 && ` (${selectedProjects.length})`}
+          </summary>
+          <fieldset>
+            <legend className="sr-only">Solo de estos proyectos</legend>
+            <p className="quiet">Si no marcas ninguno, avisamos de todos.</p>
+            {projects.map((p) => (
+              <label key={p.id} className="inline-check">
+                <input
+                  type="checkbox"
+                  checked={selectedProjects.includes(p.id)}
+                  onChange={(e) =>
+                    setSelectedProjects((prev) => (e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id)))
+                  }
+                />
+                <span>{p.name}</span>
+              </label>
+            ))}
+          </fieldset>
+        </details>
       )}
-    </>
+
+      {failure("form")}
+      <button type="submit" disabled={events.length === 0}>
+        Crear conexión
+      </button>
+    </form>
   );
 
   return (
     <AppShell current="webhooks" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Conexiones"
-        description="Cuando se termina de leer un documento, le avisamos al sistema que tú digas. Esto lo configura quien programa o mantiene ese sistema."
-      />
+      <PageHeader title="Conexiones" />
 
+      {failure("list")}
       {answer("list")}
 
       {loadState === "forbidden" ? (
         <EmptyState
-          title="Las conexiones las maneja un administrador"
-          description="Tu cuenta no puede verlas ni crearlas. Pídeselo al dueño o a un administrador de tu empresa."
+          title="Tu cuenta no puede ver las conexiones"
+          description="Pídeselo al dueño o a un administrador de tu empresa."
         />
       ) : (
         <div className="stack">
@@ -203,6 +268,7 @@ export default function WebhooksPage() {
               <ul className="webhooks-list">
                 {hooks.map((h) => {
                   const last = lastNotice(h);
+                  const only = scope(h.project_ids);
                   return (
                     <li key={h.id}>
                       <div>
@@ -211,26 +277,27 @@ export default function WebhooksPage() {
                       </div>
                       <div>
                         <span>
-                          Avisa cuando{" "}
+                          Documentos{" "}
                           {EVENTS.filter((ev) => h.events.includes(ev.id))
                             .map((ev) => ev.short)
-                            .join(" y cuando ")
-                            .replace("cuando un documento no", "cuando uno no")}
+                            .join(" y ")}
                         </span>
-                        <span className="quiet">{scope(h.project_ids)}</span>
+                        {only && <span className="quiet">{only}</span>}
                       </div>
                       <div>
                         {!h.active && <Badge>Pausada</Badge>}
                         {last.failed ? <Badge tone="warn">{last.text}</Badge> : <span className="quiet">{last.text}</span>}
                       </div>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm danger"
-                        aria-label={`Eliminar la conexión con ${h.description || h.url}`}
-                        onClick={() => void removeHook(h.id)}
-                      >
-                        Eliminar
-                      </button>
+                      <RowMenu label={`Opciones de ${h.description || h.url}`}>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm danger"
+                          aria-label={`Eliminar la conexión con ${h.description || h.url}`}
+                          onClick={() => void removeHook(h.id)}
+                        >
+                          Eliminar
+                        </button>
+                      </RowMenu>
                     </li>
                   );
                 })}
@@ -238,75 +305,25 @@ export default function WebhooksPage() {
             </section>
           )}
 
-          <section className="panel webhooks-new">
-            <div className="webhooks-form">
-              <h2>{hooks.length > 0 ? "Agregar otra conexión" : "Crear la primera conexión"}</h2>
-              <form onSubmit={createHook}>
-                <label>
-                  Dirección que recibe el aviso
-                  <input
-                    type="url"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder="https://sistema.tuempresa.cl/avisos"
-                    required
-                  />
-                </label>
-                <label>
-                  Para qué es (opcional)
-                  <input
-                    type="text"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Sistema contable"
-                  />
-                </label>
-                <fieldset>
-                  <legend>Avisar cuando</legend>
-                  {EVENTS.map((ev) => (
-                    <label key={ev.id} className="inline-check">
-                      <input
-                        type="checkbox"
-                        checked={events.includes(ev.id)}
-                        onChange={(e) =>
-                          setEvents((prev) => (e.target.checked ? [...prev, ev.id] : prev.filter((x) => x !== ev.id)))
-                        }
-                      />
-                      <span>{ev.label}</span>
-                    </label>
-                  ))}
-                </fieldset>
+          <div className="webhooks-more">
+            {answer("form")}
+            {loadState !== "loading" &&
+              (hooks.length > 0 ? (
+                // Creating one closes the form: what is left to read is its signing secret, just above.
+                <details className="webhooks-fold" key={signingSecret ?? "nueva"}>
+                  <summary>Agregar otra conexión</summary>
+                  {newHook}
+                </details>
+              ) : (
+                <section className="webhooks-first">
+                  <h2>Crear la primera conexión</h2>
+                  <p>Le avisamos a otro sistema cada vez que se lee un documento.</p>
+                  {newHook}
+                </section>
+              ))}
 
-                {projects.length > 0 && (
-                  <fieldset>
-                    <legend>Solo de estos proyectos</legend>
-                    <p className="quiet">Si no marcas ninguno, avisamos de todos.</p>
-                    {projects.map((p) => (
-                      <label key={p.id} className="inline-check">
-                        <input
-                          type="checkbox"
-                          checked={selectedProjects.includes(p.id)}
-                          onChange={(e) =>
-                            setSelectedProjects((prev) =>
-                              e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id),
-                            )
-                          }
-                        />
-                        <span>{p.name}</span>
-                      </label>
-                    ))}
-                  </fieldset>
-                )}
-
-                <button type="submit" disabled={events.length === 0}>
-                  Crear conexión
-                </button>
-              </form>
-              {answer("form")}
-            </div>
-
-            <div className="webhooks-tech">
-              <h2>Para quien programa</h2>
+            <details className="webhooks-fold webhooks-tech">
+              <summary>Para quien programa</summary>
               <p>Mandamos un POST con este JSON. No lleva los datos del documento, solo su identificador:</p>
               <pre>{`{
   "event": "document.completed",
@@ -326,8 +343,8 @@ export default function WebhooksPage() {
                 La dirección tiene que ser <code>https://</code> y verse desde internet: las de redes internas se rechazan al
                 crear la conexión y antes de cada aviso.
               </p>
-            </div>
-          </section>
+            </details>
+          </div>
         </div>
       )}
     </AppShell>

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "./test";
 
 const API = process.env.E2E_API_URL ?? "http://localhost:8000";
@@ -17,6 +18,13 @@ test("public privacy page renders notice and authenticated user can inspect post
     data: { email, password, organization_name: "Privacy E2E Org" },
   });
   expect(reg.status()).toBe(201);
+  const account = (await reg.json()) as { access_token: string; organization_id: string };
+  // One question in the history, so the page has a known number to report when it is erased.
+  const asked = await request.post(`${API}/api/v1/ask?organization_id=${account.organization_id}`, {
+    headers: { Authorization: `Bearer ${account.access_token}` },
+    data: { question: "Cuantos dias de vacaciones tienen los empleados?", document_ids: [] },
+  });
+  expect(asked.status()).toBe(200);
 
   await page.goto("/login?next=/privacy");
   await page.getByLabel("Correo electrónico").fill(email);
@@ -32,9 +40,15 @@ test("public privacy page renders notice and authenticated user can inspect post
     page.getByRole("button", { name: /Descargar mis datos \(JSON\)/i }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^docmind-privacidad-.*\.json$/);
-  await expect(page.getByRole("status")).toContainText(/cl-21719-v1/i);
+  const exported = JSON.parse(await readFile(await download.path(), "utf8")) as {
+    schema_version: string;
+    query_history: unknown[];
+  };
+  expect(exported.schema_version).toBe("cl-21719-v1");
+  expect(exported.query_history).toHaveLength(1);
+  await expect(page.getByRole("status")).toHaveText("Copia descargada (formato cl-21719-v1).");
 
   await page.getByRole("button", { name: /Borrar mi historial/i }).click();
   await page.getByRole("button", { name: /Sí, borrar para siempre/i }).click();
-  await expect(page.getByRole("status")).toContainText(/Historial borrado: \d+ consultas?/i);
+  await expect(page.getByRole("status")).toHaveText("Historial borrado: 1 consulta y 0 conversaciones.");
 });
