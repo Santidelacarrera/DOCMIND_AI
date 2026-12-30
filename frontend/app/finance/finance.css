@@ -307,6 +307,10 @@
     font-size: 12px;
   }
 
+  .finance-many span:nth-child(even) {
+    visibility: hidden;
+  }
+
   .finance-tick {
     right: calc(100% + 6px);
     font-size: 12px;
@@ -335,11 +339,7 @@
   }
 
   .finance-suppliers td :is(.badge, .quiet) {
-    margin: 0 8px 0 0;
-  }
-
-  .finance-suppliers td .badge {
-    margin-left: 8px;
+    margin: 0 4px 0 0;
   }
 
   .finance-suppliers td:last-child {

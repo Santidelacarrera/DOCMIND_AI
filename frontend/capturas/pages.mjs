@@ -7,7 +7,7 @@ export const pages = [
   { name: "finanzas-vacia", path: "/finance", full: false, do: vacio },
   { name: "finanzas-ancho", path: "/finance", only: "cel", full: false, axe: false, do: async (p) => { await p.getByText("Ver los montos mes a mes").click(); const w = await p.evaluate(() => document.documentElement.scrollWidth); if (w > 391) console.log("DESBORDE real", w); } },
   { name: "impuestos", path: "/tax" },
-  { name: "impuestos-proveedores", path: "/tax", do: clic(/Por proveedor/) },
+  { name: "impuestos-proveedores", path: "/tax", do: clic("Proveedores") },
   { name: "impuestos-libro", path: "/tax", do: async (p) => { await p.getByText("Otras fechas").click(); await clic("Libro de compras")(p); } },
   { name: "impuestos-vacio", path: "/tax", full: false, do: vacio },
   { name: "impuestos-libro-sin-rut", path: "/tax", full: false, do: async (p) => { await vacio(p); await clic("Libro de compras")(p); } },

@@ -75,7 +75,7 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
           <line className="finance-base" x1={0} x2={1000} y1={chart.baseline} y2={chart.baseline} />
         </svg>
       </div>
-      <div className="finance-months" aria-hidden="true">
+      <div className={rows.length > 8 ? "finance-months finance-many" : "finance-months"} aria-hidden="true">
         {chart.bars.map((bar, i) => {
           const [month, year] = bar.label.split(" ");
           return (
@@ -520,8 +520,8 @@ export default function FinancePage() {
                               <span className="printed">{formatRutCL(s.rut)}</span>
                             </th>
                             <td>
-                              {count(s.count, "documento", "documentos")}
-                              {s.low_confidence > 0 && <Badge tone="warn">{`${formatNumberCL(s.low_confidence)} por confirmar`}</Badge>}
+                              {count(s.count, "documento", "documentos")}{" "}
+                              {s.low_confidence > 0 && <Badge tone="warn">{`${formatNumberCL(s.low_confidence)} por confirmar`}</Badge>}{" "}
                               {s.corrected > 0 && (
                                 <span className="quiet">
                                   {formatNumberCL(s.corrected)} {s.corrected === 1 ? "corregido" : "corregidos"} a mano

@@ -59,10 +59,12 @@ function Evidence({ ev, item }: { ev: AlertEvidence; item: AlertNotification }) 
   // The notice already gives the failure code; repeat it only if it does not.
   const failure = ev.failure_code && !item.body.includes(ev.failure_code) ? ev.failure_code : null;
   const said = ev.snippet ? `«${ev.snippet}»` : ev.value ? toShown(ev.value) : "";
+  // One passage speaks for itself; with several doubtful fields, each one needs its name.
+  const alone = (item.payload.evidence ?? []).length === 1 && Boolean(ev.snippet);
   if (!ev.field && !ev.category && !failure && !said && !ev.page) return null;
   return (
     <p className="alerts-evidence">
-      {ev.field && `${fieldLabel(ev.field)}: `}
+      {alone ? "El documento dice " : ev.field && `${fieldLabel(ev.field)}: `}
       {said && <span className="printed">{said}</span>}
       {ev.category && `Tipo: ${translateCategory(ev.category)}`}
       {failure && `Código de la falla: ${failure}`}
