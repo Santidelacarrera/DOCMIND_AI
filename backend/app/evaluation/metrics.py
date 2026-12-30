@@ -348,6 +348,32 @@ def review_routing(observations: list[Observation]) -> dict[str, Any]:
     }
 
 
+def auto_approval(outcomes: list[tuple[str, str]]) -> dict[str, Any]:
+    """Documents approved without review over documents processed, in total and per type.
+
+    ``outcomes`` has one ``(doc_type, outcome)`` per document the system was expected to process, with the
+    outcome ``approved`` (nothing waits for a person), ``needs_review`` or ``not_completed`` (refused at
+    upload or failed). The last two are both work for a person, so both stay in the denominator."""
+
+    def row(members: list[str]) -> dict[str, Any]:
+        approved = members.count("approved")
+        return {
+            "processed": len(members),
+            "approved_without_review": approved,
+            "needs_review": members.count("needs_review"),
+            "not_completed": members.count("not_completed"),
+            "rate": round(approved / len(members), 4) if members else None,
+        }
+
+    return {
+        "total": row([outcome for _, outcome in outcomes]),
+        "by_type": {
+            doc_type: row([outcome for t, outcome in outcomes if t == doc_type])
+            for doc_type in sorted({t for t, _ in outcomes})
+        },
+    }
+
+
 def percentile(values: list[float], q: float) -> float | None:
     if not values:
         return None

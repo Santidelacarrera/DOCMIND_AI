@@ -251,6 +251,12 @@ def test_report_is_complete_and_the_review_pass_improves_accuracy(report) -> Non
     assert report["wrong_evidence"]["auto_accepted"] == 0
     assert len(report["field_evidence"]) == report["evidence"]["n"]
     assert "### Evidence per field" in markdown
+    # Documents approved without review, over every document that is not an invalid-input test.
+    flagged = [d["requires_review"] for d in report["extraction"]["documents"]]
+    total = report["auto_approval"]["total"]
+    assert (total["processed"], total["approved_without_review"]) == (len(flagged), flagged.count(False))
+    assert report["error_attribution"]["not_attributed"] == 0
+    assert "## Documents approved without review" in markdown and runner.SYNTHETIC_NOTE in markdown
 
 
 @needs_ocr_stack
