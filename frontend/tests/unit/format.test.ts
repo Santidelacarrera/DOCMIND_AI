@@ -11,6 +11,7 @@ import {
   formatRutCL,
   formatUSD,
   translateCategory,
+  translateFailure,
   translateRole,
   translateStatus,
   validateRutCL,
@@ -56,6 +57,7 @@ describe("money and numbers", () => {
   it("formats CLP without decimals and rounds", () => {
     assert.match(plain(formatCLP(1234567)), /^\$ ?1\.234\.567$/);
     assert.match(plain(formatCLP(1234567.6)), /1\.234\.568/);
+    assert.match(plain(formatCLP(-412300)), /^-\$ ?412\.300$/);
     assert.equal(formatCLP(null), "—");
     assert.equal(formatCLP(Number.NaN), "—");
   });
@@ -91,9 +93,9 @@ describe("dates", () => {
 
 describe("labels", () => {
   it("translates known values whatever their case", () => {
-    assert.equal(translateStatus("completed"), "Completado");
-    assert.equal(translateStatus("OCR_PROCESSING"), "OCR en curso");
-    assert.equal(translateCategory("INVOICE"), "Factura / DTE");
+    assert.equal(translateStatus("completed"), "Listo");
+    assert.equal(translateStatus("OCR_PROCESSING"), "Leyendo la imagen");
+    assert.equal(translateCategory("INVOICE"), "Factura");
     assert.equal(translateRole("viewer"), "Lector");
   });
 
@@ -102,6 +104,14 @@ describe("labels", () => {
     assert.equal(translateStatus(null), "Pendiente");
     assert.equal(translateCategory(undefined), "Sin categoría");
     assert.equal(translateRole(""), "Miembro");
+  });
+});
+
+describe("why a document could not be read", () => {
+  it("says what to do, and keeps an unknown code in view", () => {
+    assert.match(translateFailure("PDF_ENCRYPTED"), /contraseña/);
+    assert.equal(translateFailure("SOMETHING_NEW"), "No se pudo leer (SOMETHING_NEW).");
+    assert.equal(translateFailure("constructor"), "No se pudo leer (constructor).");
   });
 });
 
@@ -114,4 +124,3 @@ describe("RUT typed with spaces or leading zeros", () => {
     assert.equal(formatRutCL("0 10.000.013 k"), "10.000.013-K");
   });
 });
-

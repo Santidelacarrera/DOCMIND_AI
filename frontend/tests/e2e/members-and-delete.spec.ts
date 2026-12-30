@@ -17,14 +17,15 @@ test("a user can create a project, upload, see status and delete a document", as
   await expect(page).toHaveURL(/\/dashboard$/);
 
   await page.goto("/documents");
-  await page.getByLabel("Crear nuevo proyecto o expediente").fill("Created in UI");
+  await page.getByLabel("Nombre del cliente, la causa o el mes").fill("Created in UI");
   await page.getByRole("button", { name: "Crear proyecto" }).click();
   await expect(page.getByRole("status")).toContainText('Proyecto "Created in UI" creado');
 
   await page.getByLabel("Seleccionar archivos").setInputFiles({ name: "ui-upload.pdf", mimeType: "application/pdf", buffer: pdf });
-  await page.getByRole("button", { name: "Subir y procesar" }).click();
+  await page.getByRole("button", { name: "Subir", exact: true }).click();
   await expect(page.getByRole("link", { name: "ui-upload.pdf" })).toBeVisible();
 
+  await page.getByLabel("Opciones de ui-upload.pdf").click();
   await page.getByRole("button", { name: "Eliminar ui-upload.pdf" }).click();
   await expect(page.getByRole("link", { name: "ui-upload.pdf" })).toHaveCount(0);
 });
