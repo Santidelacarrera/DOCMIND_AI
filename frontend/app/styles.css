@@ -1057,6 +1057,25 @@ mark {
   font-weight: 650;
 }
 
+.auth-card label.inline-check {
+  align-items: flex-start;
+}
+
+.inline-check a,
+.support-contact a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.support-contact {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.app-main > .support-contact {
+  margin-top: 32px;
+}
+
 .empty-state {
   text-align: center;
   padding: 36px 20px;

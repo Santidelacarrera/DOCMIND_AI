@@ -19,11 +19,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import mfa, rls, sso
+from app import invitations, mfa, rls, sso
 from app.api_support import Name, audit
 from app.core import settings
 from app.db import get_db
 from app.models import (
+    AuditLog,
+    Invitation,
     Organization,
     OrganizationMember,
     PasswordResetToken,
@@ -52,7 +54,10 @@ router = APIRouter()
 class RegistrationInput(BaseModel):
     email: EmailStr
     password: str = Field(min_length=12, max_length=256)
-    organization_name: str = Field(min_length=1, max_length=160)
+    # Required unless a valid invitation says which organization the person joins.
+    organization_name: str = Field(default="", max_length=160)
+    invitation_token: str | None = Field(default=None, max_length=256)
+    accepted_terms_version: str | None = Field(default=None, max_length=64)
 
 
 def password_problem(password: str, email: str) -> str | None:
@@ -136,39 +141,94 @@ def set_session_cookies(response: Response, token: str) -> str:
     return csrf
 
 
+@router.get("/api/v1/public/config")
+def public_config() -> dict[str, object]:
+    """What the web app shows before anyone signs in: support contact, terms and registration mode."""
+    config = settings()
+    return {
+        "support_email": config.support_email,
+        "terms": {
+            "version": config.terms_version,
+            "terms_url": config.terms_url,
+            "privacy_url": config.privacy_url,
+        }
+        if config.terms_version
+        else None,
+        "registration_mode": config.registration_mode,
+    }
+
+
+def _registration_invitation(db: Session, token: str | None, email: str) -> Invitation | None:
+    """The invitation a registration uses, if any. By invitation only, every reason to refuse looks the same."""
+    invitation_only = settings().registration_mode == "invitation"
+    if not token:
+        if invitation_only:
+            raise HTTPException(403, "REGISTRATION_BY_INVITATION_ONLY")
+        return None
+    try:
+        return invitations.find_pending(db, token, email)
+    except HTTPException:
+        if invitation_only:
+            raise HTTPException(403, "REGISTRATION_BY_INVITATION_ONLY") from None
+        raise
+
+
 @router.post("/api/v1/auth/register", status_code=201)
 def register(
     payload: RegistrationInput, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> dict[str, object]:
-    enforce(request, "register", settings().rate_limit_register)
+    """Create an account. With ``invitation_token`` the person joins the inviting organization with the
+    invited role; without it, they own a new organization (refused when REGISTRATION_MODE=invitation)."""
+    config = settings()
+    enforce(request, "register", config.rate_limit_register)
     email = payload.email.lower()
     problem = password_problem(payload.password, email)
     if problem:
         raise HTTPException(422, problem)
+    if config.terms_version and payload.accepted_terms_version != config.terms_version:
+        raise HTTPException(422, "TERMS_NOT_ACCEPTED")
+    # Before looking the address up: a refused invitation answers the same whether or not it has an account.
+    invitation = _registration_invitation(db, payload.invitation_token, email)
     org_name = payload.organization_name.strip()
-    if not org_name:
+    if invitation is None and not org_name:
         raise HTTPException(422, "Organization name is required")
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "EMAIL_EXISTS")
     user = User(id=uuid.uuid4(), email=email, password_hash=hash_password(payload.password))
-    org = Organization(id=uuid.uuid4(), name=org_name)
-    rls.set_context(db, org.id)  # the new organization's rows are written in its own context
+    org_id = invitation.organization_id if invitation else uuid.uuid4()
+    rls.set_context(db, org_id)  # the organization's rows are written in its own context
     rls.set_user(db, user.id)
-    db.add_all([user, org])
+    db.add(user)
+    if invitation is None:
+        db.add(Organization(id=org_id, name=org_name))
     try:
         db.flush()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "EMAIL_EXISTS") from None
-    db.add(OrganizationMember(organization_id=org.id, user_id=user.id, role=Role.owner))
-    audit(db, "register", "user", str(user.id), user, org.id)
+    if invitation is None:
+        db.add(OrganizationMember(organization_id=org_id, user_id=user.id, role=Role.owner))
+    else:
+        invitations.accept(db, invitation, user)
+    audit(db, "register", "user", str(user.id), user, org_id)
+    if config.terms_version:
+        db.add(
+            AuditLog(
+                organization_id=org_id,
+                actor_id=user.id,
+                action="terms.accept",
+                target_type="user",
+                target_id=str(user.id),
+                metadata_={"version": config.terms_version, "accepted_at": utcnow().isoformat()},
+            )
+        )
     db.commit()
     token = create_access_token(user)
     csrf = set_session_cookies(response, token)
     return {
         "access_token": token,
         "token_type": "bearer",
-        "organization_id": str(org.id),
+        "organization_id": str(org_id),
         "csrf_token": csrf,
     }
 
@@ -404,6 +464,8 @@ def me(request: Request, user: User = Depends(require_user)) -> dict[str, object
 def create_organization(
     name: str = Name, user: User = Depends(require_user), db: Session = Depends(get_db)
 ) -> dict[str, str]:
+    if settings().registration_mode == "invitation":
+        raise HTTPException(403, "ORGANIZATION_CREATION_DISABLED")
     org = Organization(id=uuid.uuid4(), name=name.strip())
     if not org.name:
         raise HTTPException(422, "Organization name is required")
@@ -487,6 +549,9 @@ def oidc_callback(
 
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
+        if cfg.registration_mode == "invitation":
+            # An invited person first registers with the link of their invitation; SSO works from then on.
+            raise HTTPException(403, "REGISTRATION_BY_INVITATION_ONLY")
         user = User(
             id=uuid.uuid4(),
             email=email,

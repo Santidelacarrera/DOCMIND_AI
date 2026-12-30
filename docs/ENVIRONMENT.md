@@ -16,6 +16,15 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `RLS_ENFORCED` | RLS fase 3 (ADR-004): `DATABASE_URL` es `docmind_app` y `/ready` responde 503 `RLS_ROLE_UNSAFE` si ese rol es superusuario, tiene `BYPASSRLS` o es dueño de tablas | `true` tras el periodo de prueba en staging |
 | `DATABASE_SYSTEM_URL` | Conexión `docmind_system` solo para las tareas de mantenimiento entre organizaciones. Obligatoria con `RLS_ENFORCED=true`; vacía, se usa `DATABASE_URL` | Credenciales propias, distintas de las de la app |
 
+## Registro, términos y soporte
+
+| Variable | Qué hace | Producción |
+|---|---|---|
+| `REGISTRATION_MODE` | `open` (por defecto): cualquiera se registra y crea su organización. `invitation`: solo se registra quien tiene una invitación vigente para ese mismo correo (`403 REGISTRATION_BY_INVITATION_ONLY`), nadie crea organizaciones desde la app (`403 ORGANIZATION_CREATION_DISABLED`) y el SSO solo deja entrar a cuentas que ya existen. Las organizaciones de clientes se crean con `backend/scripts/invite_customer.py` ([PILOT.md](PILOT.md)) | `invitation` en un piloto cerrado |
+| `TERMS_VERSION` | Versión de los términos que debe aceptar quien se registra (hasta 64 caracteres, por ejemplo una fecha). Vacía, el registro no pide nada. La aceptación queda en la auditoría (`terms.accept`) con la versión y la fecha. Cambiarla no vuelve a pedir la aceptación a las cuentas que ya existen | La versión que aprobó el abogado |
+| `TERMS_URL`, `PRIVACY_URL` | Páginas donde están publicados los términos y la política de privacidad. Obligatorias con `TERMS_VERSION`. La app no incluye ningún texto legal | Solo `https://` |
+| `SUPPORT_EMAIL` | Contacto de soporte que muestran la web (inicio de sesión, registro y pie de cada página) y los correos de invitación y contraseña. Vacío, no aparece | Un buzón que alguien lea |
+
 ## Documentos y procesamiento
 
 | Variable | Qué hace |

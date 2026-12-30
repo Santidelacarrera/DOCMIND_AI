@@ -104,6 +104,7 @@ permite a **cualquier miembro**, incluido un viewer, leer los totales de uso. Ve
 | PUT | `/api/v1/projects/{project_id}/members` | membership(org_id, user, db, Role.admin) |
 | DELETE | `/api/v1/projects/{project_id}/members/{member_user_id}` | membership(org_id, user, db, Role.admin) |
 | POST | `/api/v1/projects/{project_id}/summarize` | membership(org_id, user, db, scope="documents:read"); require_project(db, org_id, user, project_id) |
+| GET | `/api/v1/public/config` | **ninguna** |
 | GET | `/api/v1/review/queue` | accessible_project_ids(db, org_id, user); membership(org_id, user, db, scope="documents:read") |
 | GET | `/api/v1/schemas` | membership(org_id, user, db, scope="schemas:read") |
 | POST | `/api/v1/schemas` | membership(org_id, user, db, Role.member) |
