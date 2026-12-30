@@ -282,6 +282,10 @@ def test_request_approval_on_another_flow_is_audited(client: Any, register: Any)
         assert audit.target_id == str(request.id) and audit.actor_id is None
         assert audit.metadata_["automation_rule_id"] == named["id"]
         assert audit.metadata_["expected_workflow_id"] == str(project_flow.json()["id"])
+        assert audit.metadata_["event"] == "document.processed" and audit.metadata_["document_id"] == first
+        # That row is the record of the request the rule opened: no second automation.request_approval row.
+        assert not db.scalars(select(AuditLog).where(AuditLog.action == "automation.request_approval",
+                                                     AuditLog.target_id == str(request.id))).all()
     o.client.patch(f"/api/v1/automations/rules/{named['id']}?organization_id={o.org}", json={"active": False},
                    headers=o.owner.headers)
     o.made("document.processed", [{"type": "request_approval"}])
@@ -994,3 +998,133 @@ def test_automation_run_retention_has_a_floor() -> None:
     with pytest.raises(ValidationError):
         Settings(automation_run_retention_days=6)
     assert Settings(automation_run_retention_days=7).automation_run_retention_days == 7
+
+
+# ------------------------------------------------------------------------------------- audit (mejora 152)
+
+
+def _automation_audits(org: str, rule_id: str | None = None) -> list[AuditLog]:
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.organization_id == uuid.UUID(org), AuditLog.action.like("automation.%"))
+            .order_by(AuditLog.created_at)
+        ).all()
+    return [r for r in rows if rule_id is None or r.metadata_.get("automation_rule_id") == rule_id]
+
+
+def test_every_action_that_changes_something_is_audited_with_its_rule(client: Any, register: Any) -> None:
+    """Seguridad, mejora 152: automation_runs is purged after 90 days and was the only trace of which rule
+    changed a document. Each action that changes something leaves an audit row with the rule; an action that
+    changes nothing (already tagged, same category, already pending) leaves none."""
+    o = Org(client, register)
+    o.workflow()
+    hook = o.webhook()
+    rule = o.made("document.processed", [
+        TAG, {"type": "set_category", "category": "contract"}, {"type": "request_approval"},
+        {"type": "send_webhook", "webhook_id": hook},
+    ])
+    document = o.process()
+    [run] = _runs_of(rule["id"])
+    assert run.detail == ("add_tag:TAGGED; set_category:CATEGORY_SET; request_approval:APPROVAL_REQUESTED; "
+                          "send_webhook:WEBHOOK_QUEUED")
+    rows = {r.action: r for r in _automation_audits(o.org)}
+    assert set(rows) == {"automation.add_tag", "automation.set_category", "automation.request_approval",
+                         "automation.send_webhook"}
+    for row in rows.values():
+        assert row.organization_id == uuid.UUID(o.org) and row.actor_id is None
+        assert row.metadata_["automation_rule_id"] == rule["id"]
+        assert row.metadata_["automation_rule_name"] == "Regla sintética"
+        assert row.metadata_["document_id"] == document and row.metadata_["event"] == "document.processed"
+    tag = rows["automation.add_tag"]
+    assert (tag.target_type, tag.target_id, tag.metadata_["tag"]) == ("document", document, "revisar")
+    category = rows["automation.set_category"]
+    assert category.metadata_["previous_category"] == "invoice" and category.metadata_["category"] == "contract"
+    assert category.metadata_["previous_category_source"] != "org_rule"
+    assert category.metadata_["category_source"] == "org_rule"
+    with SessionLocal() as db:
+        [request] = db.scalars(select(ApprovalRequest).where(ApprovalRequest.document_id == uuid.UUID(document)))
+    approval = rows["automation.request_approval"]
+    assert (approval.target_type, approval.target_id) == ("approval_request", str(request.id))
+    assert approval.metadata_["extraction_run_id"] == str(request.extraction_run_id)
+    assert approval.metadata_["workflow_id"] == str(request.workflow_id)
+    sent = rows["automation.send_webhook"]
+    assert (sent.target_type, sent.target_id) == ("webhook", hook)
+    assert sent.metadata_["webhook_event"] == "automation.document.processed"
+    # The same rule again: only the webhook is sent again; nothing else changes, so nothing else is audited.
+    automations.emit(automations.DOCUMENT_PROCESSED, uuid.UUID(o.org), uuid.UUID(document), "otra-ocurrencia")
+    assert min(r.detail or "" for r in _runs_of(rule["id"])) == (
+        "add_tag:ALREADY_TAGGED; set_category:UNCHANGED; request_approval:ALREADY_PENDING; "
+        "send_webhook:WEBHOOK_QUEUED")
+    assert sorted(r.action for r in _automation_audits(o.org)) == [
+        "automation.add_tag", "automation.request_approval", "automation.send_webhook",
+        "automation.send_webhook", "automation.set_category"]
+
+
+def test_skipped_or_rolled_back_actions_leave_no_audit_row(
+    client: Any, register: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rule whose conditions do not hold, an action that ends skipped and an action that fails after
+    changing the document (its savepoint is rolled back) leave no audit row: the row and the change go
+    together."""
+    o = Org(client, register)
+    unmet = o.made("document.processed", [TAG], [{"type": "category", "equals": "contract"}])
+    failing = o.made("document.processed", [{"type": "request_approval"}])  # no flow: failed
+    document = o.process()
+    assert _runs_of(unmet["id"])[0].status == "skipped"
+    assert _runs_of(failing["id"])[0].detail == "request_approval:NO_APPROVAL_WORKFLOW"
+    assert not _automation_audits(o.org)
+
+    with SessionLocal.begin() as db:
+        doc = db.get(Document, uuid.UUID(document))
+        assert doc is not None
+        doc.tags = [f"t{i}" for i in range(automations.MAX_TAGS)]
+    full = o.made("extraction.corrected", [TAG])
+    o.correct(document, "customer_name", "Persona Sintética")
+    assert _runs_of(full["id"])[0].detail == "add_tag:TAG_LIMIT"
+    assert not _automation_audits(o.org)
+
+    def tag_then_fail(db: Any, action: dict[str, Any], document: Document, ctx: Any) -> Any:
+        automations._add_tag(db, action, document, ctx)  # changes the document and writes its row
+        raise RuntimeError("falla sintética después de etiquetar")
+
+    monkeypatch.setitem(automations._HANDLERS, "add_tag", tag_then_fail)
+    o.client.patch(f"/api/v1/automations/rules/{unmet['id']}?organization_id={o.org}", json={"active": False},
+                   headers=o.owner.headers)
+    broken = o.made("document.processed", [{"type": "add_tag", "tag": "nunca"}])
+    second = o.process(filename="otra-factura-sintetica.pdf")
+    assert _runs_of(broken["id"])[0].detail == "add_tag:ACTION_ERROR"
+    assert "nunca" not in (o.document(second).tags or [])
+    assert not _automation_audits(o.org)
+
+
+def test_automation_audit_rows_stay_in_their_organization(client: Any, register: Any) -> None:
+    a = Org(client, register, "auditoria-a")
+    b = Org(client, register, "auditoria-b")
+    rule_a = a.made("document.processed", [TAG])
+    rule_b = b.made("document.processed", [{"type": "add_tag", "tag": "de-b"}])
+    document_a = a.process()
+    document_b = b.process()
+    [row_a] = _automation_audits(a.org)
+    [row_b] = _automation_audits(b.org)
+    assert row_a.metadata_["automation_rule_id"] == rule_a["id"] and row_a.target_id == document_a
+    assert row_b.metadata_["automation_rule_id"] == rule_b["id"] and row_b.target_id == document_b
+    # B's audit log (admin endpoint) lists its own row and none of A's.
+    listed = client.get(f"/api/v1/audit-logs?organization_id={b.org}", headers=b.owner.headers)
+    assert listed.status_code == 200, listed.text
+    targets = {(r["action"], r["target_id"]) for r in listed.json()}
+    assert ("automation.add_tag", document_b) in targets and ("automation.add_tag", document_a) not in targets
+    assert client.get(f"/api/v1/audit-logs?organization_id={a.org}", headers=b.owner.headers).status_code == 403
+
+
+def test_audit_rows_outlive_the_purge_of_automation_runs(client: Any, register: Any) -> None:
+    """The retention purge deletes old automation_runs; the audit rows of what those rules changed stay."""
+    o = Org(client, register, "auditoria-retencion")
+    rule = o.made("document.processed", [TAG, {"type": "set_category", "category": "contract"}])
+    o.process()
+    _age_runs(rule["id"], 120)
+    with SessionLocal.begin() as db:
+        assert automations.purge_runs(db, uuid.UUID(o.org), utcnow() - timedelta(days=90)) == 1
+    assert not _runs_of(rule["id"])
+    assert sorted(r.action for r in _automation_audits(o.org, rule["id"])) == [
+        "automation.add_tag", "automation.set_category"]

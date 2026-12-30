@@ -23,6 +23,12 @@ normalized values. Loops are impossible by construction: an event caused by an a
 origin and ``depth`` 1, and events at :data:`MAX_DEPTH` or deeper run no rule. Each occurrence of an
 event runs each rule at most once (``automation_runs`` unique rule + ``dedupe_key``).
 
+Every action that changes something writes an ``audit_logs`` row (``automation.<action>``, actor empty,
+``metadata.automation_rule_id`` and the rule's name, the document, the event, old and new values) inside the
+action's own savepoint, so a change never lacks its record and a rolled-back or skipped action leaves none.
+``automation_runs`` is purged after ``AUTOMATION_RUN_RETENTION_DAYS``; ``audit_logs`` is not, so it is the
+lasting trace of which rule did what (seguridad, mejora 152).
+
 No in-app notice action: ``alert_notifications.rule_id`` is a required reference to ``alert_rules``,
 so an automation could only raise one by pretending to be an alert rule. That is left out on purpose.
 """
@@ -429,6 +435,34 @@ class _Context:
     after_commit: list[Callable[[], None]] = field(default_factory=list)
 
 
+def _rule_metadata(ctx: _Context, document: Document) -> dict[str, Any]:
+    """What every audit row written for an automation carries: the rule (id and name, kept after the rule
+    and its runs are deleted), the document and the event that ran it. Identifiers and rule settings only,
+    never what the document says."""
+    assert ctx.rule is not None
+    return {
+        "automation_rule_id": str(ctx.rule.id),
+        "automation_rule_name": ctx.rule.name,
+        "document_id": str(document.id),
+        "event": ctx.event.name,
+    }
+
+
+def _audit(
+    db: Session, ctx: _Context, document: Document, action: str, target_type: str, target_id: str,
+    **values: Any,
+) -> None:
+    """Record a change an automation made (mejora 152), in the caller's savepoint: rolled back with it.
+
+    The actor is empty, as for every automatic change (an automation is nobody); ``automation_rule_id`` says
+    which rule it was. Written only when the action really changed something: an action that ends skipped,
+    changes nothing (already tagged, same category, already pending) or fails and is rolled back leaves none."""
+    db.add(AuditLog(
+        organization_id=document.organization_id, actor_id=None, action=f"{ORIGIN}.{action}",
+        target_type=target_type, target_id=target_id, metadata_={**_rule_metadata(ctx, document), **values},
+    ))
+
+
 def _add_tag(db: Session, action: dict[str, Any], document: Document, ctx: _Context) -> Outcome:
     tags = list(document.tags or [])
     if action["tag"] in tags:
@@ -436,6 +470,7 @@ def _add_tag(db: Session, action: dict[str, Any], document: Document, ctx: _Cont
     if len(tags) >= MAX_TAGS:
         return Outcome("add_tag", SKIPPED, "TAG_LIMIT")
     document.tags = sorted({*tags, action["tag"]})
+    _audit(db, ctx, document, "add_tag", "document", str(document.id), tag=action["tag"])
     return Outcome("add_tag", OK, "TAGGED")
 
 
@@ -448,11 +483,17 @@ def _set_category(db: Session, action: dict[str, Any], document: Document, ctx: 
     # Nothing automatic changes which approval flow signs a document off (same rule as processing).
     if approvals.automatic_category_blocked(db, document.organization_id, document, action["category"]):
         return Outcome("set_category", SKIPPED, "APPROVAL_FLOW_KEPT")
+    previous, previous_source = document.category, document.category_source
     document.category = action["category"]
     # Stored as an automatic category (org_rule): processing and reclassification may replace it later,
     # and the document leaves the classification review queue.
     document.category_source = classification.SOURCE_ORG_RULE
     document.category_needs_review = False
+    _audit(
+        db, ctx, document, "set_category", "document", str(document.id),
+        previous_category=previous, previous_category_source=previous_source,
+        category=document.category, category_source=document.category_source,
+    )
     event = ctx.event
     caused = Event(
         CLASSIFICATION_CHANGED, event.organization_id, document.id, f"auto:{uuid.uuid4()}",
@@ -517,19 +558,23 @@ def _request_approval(db: Session, action: dict[str, Any], document: Document, c
     )
     db.add(item)
     db.flush()
+    opened = {"workflow_id": str(workflow.id), "extraction_run_id": str(run_id)}
     if override:
         # The rule names a flow other than the one that applies to the document (an admin wrote the rule):
-        # audited as for an admin's override when opening by hand (seguridad y QA #257).
+        # audited as for an admin's override when opening by hand (seguridad y QA #257). That row is this
+        # change's record (with the rule, its name and the event), so no second automation.request_approval
+        # row is written for the same request (mejora 152).
         db.add(AuditLog(
             organization_id=org_id, actor_id=None, action="approval_request.workflow_override",
             target_type="approval_request", target_id=str(item.id),
             metadata_={
-                "document_id": str(document.id),
-                "workflow_id": str(workflow.id),
+                **_rule_metadata(ctx, document),
+                **opened,
                 "expected_workflow_id": str(candidates[0].id) if candidates else None,
-                "automation_rule_id": str(rule_id) if rule_id else None,
             },
         ))
+    else:
+        _audit(db, ctx, document, "request_approval", "approval_request", str(item.id), **opened)
     return Outcome("request_approval", OK, "APPROVAL_REQUESTED")
 
 
@@ -564,6 +609,9 @@ def _send_webhook(db: Session, action: dict[str, Any], document: Document, ctx: 
         worker.dispatch_automation_webhook.delay(str(org_id), webhook_id, event_name, payload)
 
     ctx.after_commit.append(enqueue)
+    # Records that the rule handed the event to this webhook (queued once this transaction commits); each
+    # delivery attempt and its result go to the webhook's delivery log, as for every webhook.
+    _audit(db, ctx, document, "send_webhook", "webhook", webhook_id, webhook_event=event_name)
     return Outcome("send_webhook", OK, "WEBHOOK_QUEUED")
 
 

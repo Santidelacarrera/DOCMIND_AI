@@ -1,4 +1,4 @@
-"""Organization members and invitations."""
+"""Organization profile (its own RUT), members and invitations."""
 
 import hashlib
 import logging
@@ -14,15 +14,17 @@ from fastapi import (
     Request,
     Response,
 )
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import api_support, plans, rls
+from app import rut as rut_module
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
 from app.models import (
+    AuditLog,
     Invitation,
     InvitationStatus,
     Organization,
@@ -35,6 +37,8 @@ from app.models import (
 from app.notifications import email_provider, invitation_email
 from app.rate_limit import enforce
 from app.security import (
+    ApiPrincipal,
+    current_user,
     membership,
     require_user,
 )
@@ -75,6 +79,75 @@ def _owner_count(db: Session, org_id: uuid.UUID) -> int:
         )
         or 0
     )
+
+
+class OrganizationProfileInput(BaseModel):
+    # Any spelling of a RUT ("76.123.456-7", "76123456-7", "76123456-k"); null or "" clears it.
+    rut: str | None = Field(default=None, max_length=32)
+
+
+def _profile_view(org: Organization) -> dict[str, object]:
+    return {"id": str(org.id), "name": org.name, "rut": org.rut}
+
+
+def _organization(db: Session, org_id: uuid.UUID) -> Organization:
+    org = db.get(Organization, org_id)
+    if org is None:  # membership passed, so only a race with a deletion lands here
+        raise HTTPException(404, "ORGANIZATION_NOT_FOUND")
+    return org
+
+
+@router.get("/api/v1/organizations/profile")
+def organization_profile(
+    organization_id: str,
+    user: User | ApiPrincipal = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """The organization's name and own RUT (canonical, or null when not set); any member may read it."""
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, scope="documents:read")
+    return _profile_view(_organization(db, org_id))
+
+
+@router.patch("/api/v1/organizations/profile")
+def update_organization_profile(
+    request: Request,
+    organization_id: str,
+    payload: OrganizationProfileInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Set or clear the organization's own RUT. Owners and admins only, people only (no API keys).
+
+    The RUT must pass the modulo 11 check (``app.rut``) and is stored canonical; anything else is
+    ``422 ORGANIZATION_RUT_INVALID`` and changes nothing. A change is audited with the previous and the new
+    value (``organization.rut.update``); setting the same value again writes nothing."""
+    enforce(request, "organization_profile", settings().rate_limit_api)
+    org_id = api_support.organization_id(organization_id)
+    membership(org_id, user, db, Role.admin)
+    raw = (payload.rut or "").strip()
+    new_rut = None
+    if raw:
+        new_rut = rut_module.normalize(raw)
+        # "0-0" passes the modulo 11 check but is no RUT anyone holds.
+        if new_rut is None or new_rut.split("-")[0] == "0":
+            raise HTTPException(422, "ORGANIZATION_RUT_INVALID")
+    org = _organization(db, org_id)
+    previous = org.rut
+    if previous != new_rut:
+        org.rut = new_rut
+        db.add(
+            AuditLog(
+                organization_id=org_id,
+                actor_id=user.id,
+                action="organization.rut.update",
+                target_type="organization",
+                target_id=str(org_id),
+                metadata_={"previous": previous, "new": new_rut},
+            )
+        )
+        db.commit()
+    return _profile_view(org)
 
 
 @router.get("/api/v1/members")

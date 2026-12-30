@@ -49,6 +49,13 @@ field (``moneda``, ``tpomoneda``, ``currency``...) names another currency or one
 with one ("USD 1.200", read with ``app.values.read_amount``). The supplier summary keeps the totals in
 pesos and lists the documents in another currency apart, with their own totals per currency and a count.
 
+Purchase book
+-------------
+When the organization has saved its own RUT (``Organization.rut``), the purchase book keeps only the
+documents whose receiver RUT is that RUT (:func:`purchase_book_scope`); the rest are counted apart by
+reason. Without one it keeps every document and says that no RUT is configured. The review and the
+supplier summary are not filtered.
+
 Every query filters by organization, by the projects the caller may read and by ``deleted_at IS NULL``;
 the caller passes those projects (``project_access.accessible_project_ids``).
 """
@@ -80,6 +87,8 @@ IVA_RATE = Decimal("0.19")
 EXEMPT_TYPES = frozenset({"34", "41"})
 # Notas de crédito: they subtract in the supplier totals.
 CREDIT_NOTE_TYPES = frozenset({"61", "112"})
+# Factura de compra: the buyer issues it, so it belongs to the purchases of its issuer.
+PURCHASE_INVOICE_TYPES = frozenset({"46"})
 MAX_DOCUMENTS = 5000
 _CHUNK = 500
 
@@ -781,6 +790,52 @@ def _cell(value: Any) -> Any:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return value
     return neutralize_formula(str(value))
+
+
+def purchase_book_scope(docs: Sequence[TaxDocument], own_rut: str | None) -> tuple[list[TaxDocument], dict[str, Any]]:
+    """Documents of the purchase book and how many were left out, for an organization whose RUT is ``own_rut``.
+
+    With no RUT saved the book keeps every document, as before, and says so (``own_rut_configured: false``).
+    With one, a document enters only when its receiver RUT, compared canonical (``app.rut``), is that RUT: a
+    purchase is a document the organization received. The others are counted apart, never guessed:
+    ``receptor_mismatch`` (a valid receiver RUT that is another one), ``receptor_missing`` (no receiver RUT
+    extracted) and ``receptor_invalid`` (a receiver value that is not a valid RUT).
+
+    A factura de compra (type 46) is issued by the buyer and its receiver is the seller, so it is decided by its
+    issuer alone and never by its receiver: it enters when its issuer RUT is the organization's own, and any
+    other one (another issuer, or no valid issuer RUT) is counted as ``purchase_invoice_not_own``. Credit and
+    debit notes over a factura de compra are not told apart from other notes: they enter only by their
+    receiver, like any other document."""
+    canonical = rut_module.normalize(own_rut) if own_rut else None
+    excluded = {"receptor_mismatch": 0, "receptor_missing": 0, "receptor_invalid": 0, "purchase_invoice_not_own": 0}
+    if canonical is None:
+        kept = list(docs)
+    else:
+        kept = []
+        for doc in docs:
+            if doc.tipo in PURCHASE_INVOICE_TYPES:
+                issuer = doc.get("emisor_rut")
+                if issuer is not None and issuer.rut == canonical:
+                    kept.append(doc)
+                else:
+                    excluded["purchase_invoice_not_own"] += 1
+                continue
+            receiver = doc.get("receptor_rut")
+            if receiver is None:
+                excluded["receptor_missing"] += 1
+            elif receiver.rut is None:
+                excluded["receptor_invalid"] += 1
+            elif receiver.rut != canonical:
+                excluded["receptor_mismatch"] += 1
+            else:
+                kept.append(doc)
+    return kept, {
+        "own_rut_configured": canonical is not None,
+        "own_rut": canonical,
+        "documents_reviewed": len(docs),
+        "documents_included": len(kept),
+        "excluded": excluded,
+    }
 
 
 def purchase_book_rows(docs: Sequence[TaxDocument]) -> list[list[Any]]:

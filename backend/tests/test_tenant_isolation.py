@@ -80,6 +80,7 @@ BODIES: dict[tuple[str, str], Any] = {
     ("POST", "/api/v1/classification/test"): {"document_id": str(uuid.uuid4())},
     ("POST", "/api/v1/classification/review/{document_id}"): {"category": "evil"},
     ("POST", "/api/v1/classification/reclassify"): {},
+    ("PATCH", "/api/v1/organizations/profile"): {"rut": "76123456-0"},
     ("POST", "/api/v1/feedback"): {
         "question": "outsider question",
         "answer": "outsider answer",
