@@ -32,12 +32,11 @@ test("extracted values show their verification status and an uncalibrated-score 
   });
   await page.locator("#upload-project-select").selectOption({ label: "E2E" });
   await page.getByLabel("Seleccionar archivos").setInputFiles({ name: "evidence.pdf", mimeType: "application/pdf", buffer: pdf });
-  await page.getByRole("button", { name: "Subir y procesar" }).click();
+  await page.getByRole("button", { name: "Subir", exact: true }).click();
   await page.getByRole("link", { name: "evidence.pdf" }).click();
 
   await expect(page.getByText("customer_name", { exact: true })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("No verificado automáticamente").first()).toBeVisible();
-  await expect(page.getByText("El valor no pudo ubicarse en el texto del documento.").first()).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "No encontrado en el texto del documento" }).first()).toBeVisible();
+  await expect(page.getByText("No se pudo comprobar solo: míralo tú.").first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Este valor no aparece en el texto del documento." }).first()).toBeVisible();
   await expect(page.getByText(/no calibrado/)).toBeVisible();
 });

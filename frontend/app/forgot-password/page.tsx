@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
+import Brand from "../../components/Brand";
 import { AlertBanner } from "../../components/ui";
 import { api } from "../../lib/api";
 
@@ -69,10 +70,7 @@ function ForgotPasswordForm() {
     <div className="auth-shell">
       <div className="auth-card">
         <div className="toolbar" style={{ justifyContent: "space-between" }}>
-          <Link href="/" className="brand-mark">
-            <span className="brand-seal">D</span>
-            <span>DocMind AI</span>
-          </Link>
+          <Brand href="/" />
           <span className="badge">Recuperación</span>
         </div>
 

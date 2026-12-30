@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count, fieldLabel, toShown } from "../../lib/fieldLabels";
 import { reportErrorMessage, reportFilename } from "../../lib/reports";
 import { useWorkspace } from "../../lib/workspace";
+import "./reports.css";
 
 type SectionInfo = { id: string; title: string; description: string };
 type TemplateInfo = {
@@ -44,9 +46,9 @@ function todayIso(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-function cellText(value: unknown): string {
+function cellText(key: string, value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return key === "campo" ? fieldLabel(value) : toShown(value);
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
 }
@@ -97,7 +99,7 @@ export default function ReportsPage() {
       api(`/api/v1/documents?organization_id=${orgId}`),
     ]);
     if (!tRes.ok) {
-      setError("No se pudieron cargar las plantillas de informe.");
+      setError("No se pudieron cargar los tipos de informe. Vuelve a abrir la página en un momento.");
       return;
     }
     const tList = (await tRes.json()) as TemplateInfo[];
@@ -171,13 +173,13 @@ export default function ReportsPage() {
           new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
           `informe-${template.id}-${data.cutoff_date}.json`,
         );
-        setNotice("Informe generado: vista previa abajo y archivo JSON descargado.");
+        setNotice("Informe listo: está más abajo, y el archivo JSON quedó en tus descargas.");
         return;
       }
       const blob = await res.blob();
       const filename = reportFilename(res.headers.get("Content-Disposition"), `informe-${template.id}.${format}`);
       saveBlob(blob, filename);
-      setNotice(`Informe descargado: ${filename}`);
+      setNotice(`Informe listo en tus descargas: ${filename}`);
     } catch {
       setError("No se pudo conectar con el servidor para generar el informe.");
     } finally {
@@ -200,12 +202,14 @@ export default function ReportsPage() {
 
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "";
 
+  const chosenSections = (template?.sections ?? []).filter((s) => sections.includes(s.id));
+  const defaultTitle = template ? `Informe ${template.name.toLowerCase()}` : "Título del informe";
+
   return (
     <AppShell current="reports" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Informes"
-        title="Informes con respaldo documental"
-        description="Genera informes en PDF, Word o JSON armados solo con datos de tus documentos: cada fila cita su documento, página y fragmento, o el campo extraído con su verificación."
+        title="Informes"
+        description="Cada dato del informe dice de qué documento y de qué página salió."
       />
 
       {error && (
@@ -215,38 +219,25 @@ export default function ReportsPage() {
       )}
       {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
 
-      <form className="stack" onSubmit={generate}>
-        <div className="grid-2">
-          <section className="panel stack">
-            <h2>Plantilla y secciones</h2>
-            <label>
-              Plantilla
-              <select value={templateId} onChange={(e) => pickTemplate(e.target.value)} aria-label="Plantilla">
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {template && <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>{template.description}</p>}
-            <fieldset style={{ border: "none", padding: 0, display: "grid", gap: 6 }}>
-              <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Secciones incluidas</legend>
-              {(template?.sections ?? []).map((s) => (
-                <label key={s.id} className="inline-check" title={s.description}>
-                  <input type="checkbox" checked={sections.includes(s.id)} onChange={() => toggleSection(s.id)} />
-                  <span>{s.title}</span>
-                </label>
-              ))}
-            </fieldset>
-            {sections.length === 0 && (
-              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>Marca al menos una sección.</p>
-            )}
-          </section>
+      <form className="reports-form" onSubmit={generate}>
+        <div className="reports-choices">
+          <fieldset>
+            <legend>Qué informe necesitas</legend>
+            {templates.length === 0 && !error && <p className="quiet">Buscando los tipos de informe.</p>}
+            {templates.map((t) => (
+              <label key={t.id} className="reports-option">
+                <input type="radio" name="template" checked={templateId === t.id} onChange={() => pickTemplate(t.id)} />
+                <span>
+                  <strong>{t.name}</strong>
+                  {t.description}
+                </span>
+              </label>
+            ))}
+          </fieldset>
 
-          <section className="panel stack">
-            <h2>Alcance</h2>
-            <div className="toolbar">
+          <fieldset>
+            <legend>Con qué documentos</legend>
+            <div className="reports-scope">
               <label className="inline-check">
                 <input
                   type="radio"
@@ -254,7 +245,7 @@ export default function ReportsPage() {
                   checked={scopeKind === "project"}
                   onChange={() => setScopeKind("project")}
                 />
-                <span>Un proyecto completo</span>
+                Un proyecto completo
               </label>
               <label className="inline-check">
                 <input
@@ -263,24 +254,24 @@ export default function ReportsPage() {
                   checked={scopeKind === "documents"}
                   onChange={() => setScopeKind("documents")}
                 />
-                <span>Documentos elegidos (hasta {MAX_DOCUMENTS})</span>
+                Los que yo elija, hasta {MAX_DOCUMENTS}
               </label>
             </div>
             {scopeKind === "project" ? (
               projects.length === 0 ? (
                 <EmptyState
-                  title="Sin proyectos visibles"
-                  description="Crea un proyecto o pide acceso a uno para generar informes."
+                  title="No tienes proyectos a la vista"
+                  description="Crea uno, o pide que te den acceso, y vuelve a hacer el informe."
                   action={
                     <Link href="/projects" className="btn btn-secondary">
-                      Ir a proyectos
+                      Ir a Proyectos
                     </Link>
                   }
                 />
               ) : (
-                <label>
-                  Proyecto
-                  <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Proyecto">
+                <label className="reports-project">
+                  <span className="sr-only">Proyecto</span>
+                  <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -291,108 +282,150 @@ export default function ReportsPage() {
               )
             ) : docs.length === 0 ? (
               <EmptyState
-                title="Sin documentos"
-                description="Carga documentos en la biblioteca para incluirlos en un informe."
+                title="Todavía no hay documentos"
+                description="Sube los que quieras incluir y vuelve a hacer el informe."
                 action={
                   <Link href="/documents" className="btn btn-secondary">
-                    Ir a documentos
+                    Ir a Documentos
                   </Link>
                 }
               />
             ) : (
               <>
-                <Badge tone="accent">{selectedDocs.length} seleccionados</Badge>
-                <div style={{ maxHeight: 260, overflowY: "auto", display: "grid", gap: 6 }}>
+                <p aria-live="polite">{count(selectedDocs.length, "documento elegido", "documentos elegidos")}</p>
+                <div className="reports-docs" role="group" aria-label="Documentos">
                   {docs.map((d) => (
                     <label key={d.id} className="inline-check">
-                      <input type="checkbox" checked={selectedDocs.includes(d.id)} onChange={() => toggleDoc(d.id)} />
+                      <input
+                        type="checkbox"
+                        checked={selectedDocs.includes(d.id)}
+                        disabled={!selectedDocs.includes(d.id) && selectedDocs.length >= MAX_DOCUMENTS}
+                        onChange={() => toggleDoc(d.id)}
+                      />
                       <span>
-                        {d.filename}
-                        {projectName(d.project_id) && (
-                          <span style={{ color: "var(--ink-tertiary)" }}> · {projectName(d.project_id)}</span>
-                        )}
+                        {d.filename} <span className="quiet">{projectName(d.project_id)}</span>
                       </span>
                     </label>
                   ))}
                 </div>
               </>
             )}
-          </section>
+          </fieldset>
+
+          <fieldset>
+            <legend>Qué partes incluir</legend>
+            {(template?.sections ?? []).map((s) => (
+              <label key={s.id} className="reports-option">
+                <input type="checkbox" checked={sections.includes(s.id)} onChange={() => toggleSection(s.id)} />
+                <span>
+                  <strong>{s.title}</strong>
+                  {s.description}
+                </span>
+              </label>
+            ))}
+            {template && sections.length === 0 && <p>Marca al menos una parte.</p>}
+          </fieldset>
+
+          <fieldset>
+            <legend>Título, fecha y notas</legend>
+            <div className="reports-details">
+              <label>
+                Título (opcional)
+                <input
+                  type="text"
+                  value={title}
+                  maxLength={160}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={defaultTitle}
+                />
+              </label>
+              <label>
+                Fecha de corte
+                <input type="date" value={cutoff} onChange={(e) => setCutoff(e.target.value)} />
+              </label>
+              <label className="reports-notes">
+                Notas tuyas (opcional). Van aparte, para que no se confundan con lo que dicen los documentos.
+                <textarea value={notes} maxLength={4000} rows={3} onChange={(e) => setNotes(e.target.value)} />
+              </label>
+            </div>
+          </fieldset>
         </div>
 
-        <section className="panel stack">
-          <h2>Presentación</h2>
-          <div className="grid-2">
-            <label>
-              Título (opcional)
-              <input
-                type="text"
-                value={title}
-                maxLength={160}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={template ? `Informe ${template.name.toLowerCase()}` : "Título del informe"}
-              />
-            </label>
-            <label>
-              Fecha de corte
-              <input type="date" value={cutoff} onChange={(e) => setCutoff(e.target.value)} />
-            </label>
+        <aside className="reports-side" aria-label="Tu informe">
+          <div className="reports-sheet">
+            <h2>{title.trim() || defaultTitle}</h2>
+            <p>
+              {scopeKind === "project"
+                ? projectName(projectId) || "Falta elegir un proyecto"
+                : selectedDocs.length > 0
+                  ? count(selectedDocs.length, "documento", "documentos")
+                  : "Falta elegir los documentos"}
+              {cutoff && (
+                <>
+                  , al <span className="printed">{toShown(cutoff)}</span>
+                </>
+              )}
+            </p>
+            {notes.trim() && <p className="reports-sheet-notes">{notes}</p>}
+            {chosenSections.length > 0 ? (
+              <ol>
+                {chosenSections.map((s) => (
+                  <li key={s.id}>{s.title}</li>
+                ))}
+              </ol>
+            ) : (
+              <p>Sin partes elegidas</p>
+            )}
+            {template && <p className="reports-disclaimer">{template.disclaimer}</p>}
           </div>
-          <label>
-            Notas (opcional; se muestran como texto tuyo, separado de los datos de los documentos)
-            <textarea value={notes} maxLength={4000} rows={3} onChange={(e) => setNotes(e.target.value)} />
-          </label>
-          <div className="toolbar">
+          <div className="reports-get">
             <label>
               Formato
-              <select value={format} onChange={(e) => setFormat(e.target.value as Format)} aria-label="Formato">
+              <select value={format} onChange={(e) => setFormat(e.target.value as Format)}>
                 <option value="pdf">PDF</option>
                 <option value="docx">Word (DOCX)</option>
-                <option value="json">JSON con vista previa</option>
+                <option value="json">Verlo aquí y bajar JSON</option>
               </select>
             </label>
             <button type="submit" disabled={!canSubmit}>
-              {busy ? "Generando..." : "Generar informe"}
+              {busy ? "Haciendo el informe" : "Hacer informe"}
             </button>
           </div>
-          {template && <p style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>{template.disclaimer}</p>}
-        </section>
+        </aside>
       </form>
 
       {preview && (
-        <section className="panel stack" aria-label="Vista previa del informe">
-          <div className="section-head">
+        <section className="panel stack reports-preview" aria-label="Vista previa del informe">
+          <div>
             <h2>{preview.title}</h2>
-            <Badge>{preview.template_name}</Badge>
+            <p className="quiet">
+              {preview.template_name},{" "}
+              {preview.scope.kind === "project" ? `proyecto ${preview.scope.project_name ?? ""}` : "documentos elegidos"},{" "}
+              {count(preview.scope.documents, "documento", "documentos")}, al {toShown(preview.cutoff_date)}.
+              {preview.scope.truncated && ` Hay más documentos: se incluyen los ${preview.scope.limit} más recientes.`}
+            </p>
           </div>
-          <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-            {preview.scope.kind === "project" ? `Proyecto ${preview.scope.project_name ?? ""}` : "Documentos elegidos"} ·{" "}
-            {preview.scope.documents} documento(s) · corte {preview.cutoff_date}
-            {preview.scope.truncated && ` · se incluyen los ${preview.scope.limit} más recientes`}
-          </p>
           {preview.notes && (
-            <div className="page-card">
-              <strong>Notas del usuario</strong>
-              <pre style={{ whiteSpace: "pre-wrap" }}>{preview.notes}</pre>
+            <div className="card">
+              <h3>Tus notas</h3>
+              <p className="reports-sheet-notes">{preview.notes}</p>
             </div>
           )}
           {preview.sections.map((section) => (
             <div key={section.id} className="stack">
-              <h3 style={{ fontSize: 15 }}>
-                {section.title} {section.empty && <Badge tone="warn">Sin datos</Badge>}
-              </h3>
+              <h3>{section.title}</h3>
               {section.blocks.map((block, idx) =>
                 block.type === "paragraph" ? (
-                  <p key={idx} style={{ fontSize: 13 }}>
-                    {block.text}
-                  </p>
+                  <p key={idx}>{block.text}</p>
                 ) : (
-                  <div key={idx} className="table-wrap">
+                  <div key={idx} className="table-wrap" tabIndex={0} role="region" aria-label={`Tabla: ${section.title}`}>
                     <table>
                       <thead>
                         <tr>
                           {block.columns.map((c) => (
-                            <th key={c.key}>{c.label}</th>
+                            <th key={c.key} scope="col">
+                              {c.label}
+                            </th>
                           ))}
                         </tr>
                       </thead>
@@ -400,7 +433,9 @@ export default function ReportsPage() {
                         {block.items.map((item, rowIdx) => (
                           <tr key={rowIdx}>
                             {block.columns.map((c) => (
-                              <td key={c.key}>{cellText(item[c.key])}</td>
+                              <td key={c.key} className="printed">
+                                {cellText(c.key, item[c.key])}
+                              </td>
                             ))}
                           </tr>
                         ))}
@@ -411,6 +446,7 @@ export default function ReportsPage() {
               )}
             </div>
           ))}
+          <p className="quiet">{preview.disclaimer}</p>
         </section>
       )}
     </AppShell>

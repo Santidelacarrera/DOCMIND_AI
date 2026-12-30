@@ -1,0 +1,184 @@
+.reports-form {
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 40px 56px;
+  align-items: start;
+}
+
+.reports-choices {
+  display: grid;
+  gap: 32px;
+  min-width: 0;
+}
+
+.reports-choices legend {
+  margin-bottom: 12px;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+
+.reports-option {
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 11px;
+  padding: 3px 0;
+  font-size: 15px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.reports-option input {
+  margin-top: 3px;
+}
+
+.reports-option strong {
+  display: block;
+  font-size: 16.5px;
+  color: var(--ink-primary);
+}
+
+.reports-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+
+.reports-scope .inline-check,
+.reports-docs .inline-check {
+  font-size: 15px;
+}
+
+.reports-project {
+  max-width: 420px;
+}
+
+.reports-docs {
+  display: grid;
+  gap: 10px;
+  max-height: 272px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.reports-docs .inline-check > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reports-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  gap: 16px;
+}
+
+.reports-notes {
+  grid-column: 1 / -1;
+}
+
+/* What is going to come out, as a sheet that fills in while you choose. */
+.reports-side {
+  position: sticky;
+  top: 20px;
+  display: grid;
+  gap: 20px;
+  padding: 22px;
+  background: var(--desk);
+  border-radius: var(--radius-lg);
+}
+
+.reports-sheet {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-height: 380px;
+  padding: 30px 28px 26px;
+  background: var(--paper);
+  border-radius: 1px;
+  overflow-wrap: anywhere;
+}
+
+.reports-sheet h2 {
+  font-size: 23px;
+}
+
+.reports-sheet ol {
+  margin: 8px 0;
+  padding: 12px 0 0 22px;
+  border-top: 1.5px solid var(--ink-primary);
+  font-size: 16px;
+}
+
+.reports-sheet li {
+  padding: 3px 0;
+}
+
+.reports-sheet-notes {
+  max-height: 160px;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.reports-preview .reports-sheet-notes {
+  max-height: none;
+}
+
+.reports-disclaimer {
+  align-self: end;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink-tertiary);
+}
+
+.reports-get {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.reports-preview {
+  margin-top: 40px;
+}
+
+.reports-preview h2 {
+  font-size: 25px;
+}
+
+.reports-preview h3 {
+  font-size: 18px;
+}
+
+.reports-preview td {
+  max-width: 340px;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 1080px) {
+  .reports-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reports-side {
+    position: static;
+    max-width: 520px;
+  }
+
+  .reports-sheet {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .reports-side {
+    padding: 14px;
+  }
+
+  .reports-sheet {
+    padding: 22px 20px;
+  }
+
+  .reports-details,
+  .reports-get {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

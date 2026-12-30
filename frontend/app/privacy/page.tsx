@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import Brand from "../../components/Brand";
 import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
@@ -88,10 +89,7 @@ export default function PrivacyPage() {
       <div>
         <header className="public-header">
           <div className="public-nav">
-            <Link href="/" className="brand-mark">
-              <span className="brand-seal">D</span>
-              <span>DocMind AI</span>
-            </Link>
+            <Brand href="/" />
             <Link href="/login" className="btn">
               Iniciar sesión
             </Link>
