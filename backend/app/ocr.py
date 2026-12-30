@@ -1,10 +1,31 @@
+import logging
 from typing import Any, Protocol
 
 from app.core import settings
+from app.processing import ProcessingError
+
+logger = logging.getLogger("docmind.ocr")
 
 
 class OCRProvider(Protocol):
     def extract_pages(self, content: bytes) -> list[str]: ...
+
+
+def require_languages(configured: str) -> None:
+    """Refuse to read a document when a language of ``OCR_LANGUAGES`` is not installed.
+
+    Tesseract only warns as long as one of the languages loads: ``spa+eng`` without the Spanish
+    data would read every Spanish scan with the English model and report success.
+    """
+    import pytesseract
+
+    installed = set(pytesseract.get_languages())
+    missing = [language for language in configured.split("+") if language not in installed]
+    if missing:
+        logger.error(
+            "ocr language not installed: %s", ", ".join(missing), extra={"ocr_languages": configured}
+        )
+        raise ProcessingError("OCR_LANGUAGE_MISSING")
 
 
 class TesseractProvider:
@@ -25,6 +46,7 @@ class TesseractProvider:
         import pytesseract
 
         cfg = settings()
+        require_languages(cfg.ocr_languages)
         texts: list[str] = []
         self.last_confidences = []
         self.last_low_words = []

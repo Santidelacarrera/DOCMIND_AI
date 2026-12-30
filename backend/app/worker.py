@@ -215,7 +215,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
             ocr_pages = ocr.extract_images(pending_ocr_images)
             ocr_confidences = list(getattr(ocr, "last_confidences", []))
             ocr_low_words = list(getattr(ocr, "last_low_words", []))
-        except SoftTimeLimitExceeded:
+        except (SoftTimeLimitExceeded, ProcessingError):
             raise
         except Exception:
             raise ProcessingError("OCR_FAILED") from None
@@ -233,7 +233,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
                 ocr_pages = ocr.extract_pages(content)
                 ocr_confidences = list(getattr(ocr, "last_confidences", []))
                 ocr_low_words = list(getattr(ocr, "last_low_words", []))
-            except SoftTimeLimitExceeded:
+            except (SoftTimeLimitExceeded, ProcessingError):
                 raise
             except Exception:
                 raise ProcessingError("OCR_FAILED") from None
@@ -249,7 +249,7 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
                 ocr_pages = ocr.extract_pages(content, page_numbers=mixed_pages)
                 part_conf = list(getattr(ocr, "last_confidences", []))
                 part_low = list(getattr(ocr, "last_low_words", []))
-            except SoftTimeLimitExceeded:
+            except (SoftTimeLimitExceeded, ProcessingError):
                 raise
             except Exception:
                 raise ProcessingError("OCR_FAILED") from None
