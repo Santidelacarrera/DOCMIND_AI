@@ -7,8 +7,10 @@ import {
   apiErrorMessage,
   buildParams,
   describeRule,
+  noticeLine,
   notificationsPath,
   parseAmountCL,
+  readableBody,
   unreadLabel,
 } from "../../lib/alerts.ts";
 
@@ -66,10 +68,62 @@ describe("buildParams", () => {
 describe("describeRule", () => {
   it("says what each kind watches", () => {
     assert.match(describeRule({ kind: "field_threshold", params: { op: "gt", amount: 5000000 } }), /mayor que \$5\.000\.000/);
-    assert.match(describeRule({ kind: "date_due", params: { days: 7, field: "vence" } }), /«vence» dentro de 7/);
+    assert.match(describeRule({ kind: "date_due", params: { days: 7, field: "vence" } }), /«vence» dentro de 7 días/);
     assert.match(describeRule({ kind: "low_confidence", params: { min_fields: 1 } }), /umbral de revisión/);
     assert.match(describeRule({ kind: "new_document_category", params: { category: "invoice" } }), /«invoice»/);
-    assert.match(describeRule({ kind: "failed_processing", params: {} }), /fallido/);
+    assert.match(describeRule({ kind: "new_document_category", params: { category: "invoice" } }, () => "Factura"), /«Factura»/);
+    assert.match(describeRule({ kind: "failed_processing", params: {} }), /fallida/);
+  });
+});
+
+describe("readableBody", () => {
+  it("names the fields as people do and leaves file names alone", () => {
+    assert.equal(
+      readableBody("El campo «monto_total» de «monto_total» vale $6.200.000, mayor que $5.000.000."),
+      "El campo «Total» de «monto_total» vale $6.200.000, mayor que $5.000.000.",
+    );
+    assert.equal(
+      readableBody("1 campo(s) de «a.pdf» quedaron bajo la confianza 0.70: folio."),
+      "1 dato de «a.pdf» se leyó con seguridad menor a 0,70: Folio.",
+    );
+    assert.equal(
+      readableBody("2 campo(s) de «a.pdf» quedaron bajo la confianza 0.70: folio, codigo_propio."),
+      "2 datos de «a.pdf» se leyeron con seguridad menor a 0,70: Folio, codigo_propio.",
+    );
+    assert.equal(readableBody("No se pudo procesar «a.pdf» (código X)."), "No se pudo procesar «a.pdf» (código X).");
+  });
+});
+
+describe("noticeLine", () => {
+  it("sets the file apart and keeps what happened", () => {
+    assert.deepEqual(noticeLine("El campo «monto_total» de «a vale 3.pdf» vale $6.200.000, mayor que $5.000.000."), {
+      filename: "a vale 3.pdf",
+      text: "Total: $6.200.000, mayor que $5.000.000",
+    });
+    assert.deepEqual(noticeLine("El campo «fecha_vencimiento» de «a.pdf» vence el 02-01-2027 (en 3 días)."), {
+      filename: "a.pdf",
+      text: "Vencimiento: 02-01-2027, en 3 días",
+    });
+    assert.deepEqual(noticeLine("2 campo(s) de «a.pdf» quedaron bajo la confianza 0.70: folio, codigo_propio."), {
+      filename: "a.pdf",
+      text: "2 datos con dudas: Folio, codigo_propio",
+      more: "Seguridad de lectura menor a 0,70",
+    });
+    assert.deepEqual(noticeLine("Llegó «a.pdf», clasificado como «contract» (regla «Contratos nuevos»)."), {
+      filename: "a.pdf",
+      text: "Documento nuevo de tipo Contrato",
+    });
+  });
+
+  it("keeps the failure code, also when there is a plain-language reason", () => {
+    const known = noticeLine("No se pudo procesar «a.pdf» (código PDF_ENCRYPTED).");
+    assert.equal(known.text, "Tiene contraseña. Quítasela y súbelo de nuevo.");
+    assert.equal(known.more, "Código de la falla: PDF_ENCRYPTED");
+    assert.match(noticeLine("No se pudo procesar «a.pdf» (código X).").text, /\(X\)/);
+  });
+
+  it("shows whole a notice it does not recognize", () => {
+    assert.deepEqual(noticeLine("Otro aviso."), { filename: null, text: "Otro aviso." });
   });
 });
 
@@ -90,8 +144,8 @@ describe("menu counter and paths", () => {
   });
 
   it("turns API errors into Spanish messages", () => {
-    assert.equal(apiErrorMessage("ALERT_RULE_LIMIT", "x"), "La organización ya tiene el máximo de 50 reglas.");
-    assert.equal(apiErrorMessage({ code: "ALERT_PARAMS_INVALID", errors: [] }, "x"), "Los parámetros de la regla no son válidos.");
+    assert.equal(apiErrorMessage("ALERT_RULE_LIMIT", "x"), "Ya hay 50 reglas, que es el máximo. Elimina una para crear otra.");
+    assert.equal(apiErrorMessage({ code: "ALERT_PARAMS_INVALID", errors: [] }, "x"), "Hay un dato de la regla que no es válido. Revisa el monto, los días o el tipo.");
     assert.equal(apiErrorMessage(undefined, "otro"), "otro");
   });
 });

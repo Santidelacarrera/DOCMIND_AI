@@ -1,0 +1,65 @@
+.members-invite {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+  align-items: end;
+  padding: 18px 20px 20px;
+  background: var(--desk);
+}
+
+.members-roles {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 20px;
+  margin: 12px 0;
+  color: var(--ink-secondary);
+}
+
+.members-roles dt {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.members-roles dd {
+  margin: 0;
+}
+
+.members-list {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.members-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px auto;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.members-list li:first-child {
+  padding-top: 11px;
+}
+
+.members-list strong {
+  font-size: 16.5px;
+}
+
+.members-invitations li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.members-past {
+  margin-top: 12px;
+}
+
+@media (max-width: 700px) {
+  .members-invite {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+
+  .members-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .members-list li > :first-child {
+    grid-column: 1 / -1;
+  }
+}

@@ -1,0 +1,70 @@
+/* Por revisar: one row per document, with the doubtful fields under the highlighter. */
+.review-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.review-queue .section-head {
+  align-items: center;
+}
+
+.review-queue .review-rows {
+  margin-top: 14px;
+}
+
+.review-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.review-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) 96px;
+  gap: 4px 28px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.review-rows li:hover {
+  background: var(--surface-hover);
+}
+
+.review-name {
+  justify-self: start;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--pen);
+  overflow-wrap: anywhere;
+}
+
+.review-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.review-doubts mark {
+  padding: 1px 4px 2px;
+  overflow-wrap: anywhere;
+}
+
+.review-since {
+  justify-self: end;
+  color: var(--ink-tertiary);
+}
+
+@media (max-width: 760px) {
+  .review-rows li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .review-rows .review-since {
+    grid-area: 1 / 2;
+  }
+
+  .review-rows .review-doubts {
+    grid-column: 1 / -1;
+  }
+}

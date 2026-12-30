@@ -18,8 +18,6 @@ export function PageHeader({
   back,
   actions,
 }: {
-  /** Not shown any more. Kept so the pages that still send it compile; each one drops it when it is redone. */
-  eyebrow?: string;
   title: string;
   description?: string;
   /** Where this page hangs from: a link above the title. */

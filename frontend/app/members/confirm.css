@@ -1,0 +1,21 @@
+/* La pregunta antes de quitar algo, a lo ancho de su misma fila. */
+.confirm-row {
+  flex: 1 0 100%;
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 4px;
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+}
+
+.confirm-row p {
+  color: var(--ink-primary);
+}
+
+.confirm-row .confirm-row-error {
+  flex-basis: 100%;
+  color: var(--danger);
+}

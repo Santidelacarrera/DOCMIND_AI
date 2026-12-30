@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import RowMenu from "../../components/RowMenu";
+import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
   type BillingOptions,
@@ -21,11 +22,13 @@ import {
 import {
   USD_TO_CLP_REF,
   formatCLP,
-  formatDateTimeCL,
+  formatDateCL,
   formatNumberCL,
   formatUSD,
 } from "../../lib/format";
+import { count } from "../../lib/fieldLabels";
 import { useWorkspace } from "../../lib/workspace";
+import "./billing.css";
 
 type PlanItem = {
   code: string;
@@ -77,6 +80,29 @@ const AVAILABLE_SCOPES = [
   "exports:read",
   "usage:read",
 ];
+
+const SCOPE_LABELS: Record<string, string> = {
+  "documents:read": "Leer documentos",
+  "documents:write": "Subir y corregir documentos",
+  "documents:delete": "Eliminar documentos",
+  "schemas:read": "Ver los datos a extraer",
+  "exports:read": "Descargar planillas",
+  "usage:read": "Ver el consumo",
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  active: "Activo",
+  trialing: "En prueba",
+  past_due: "Pago atrasado",
+  canceled: "Cancelado",
+  pending: "Pendiente",
+  succeeded: "Pagado",
+  failed: "Rechazado",
+  refunded: "Devuelto",
+  disputed: "En disputa",
+};
+
+const statusLabel = (status: string) => STATUS_LABELS[status] ?? status;
 
 export default function BillingPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
@@ -137,6 +163,7 @@ export default function BillingPage() {
     void Promise.resolve().then(load);
   }, [load]);
 
+  const planName = (code: string) => plansList.find((p) => p.code === code)?.display_name ?? code;
   const provider = options ? selectedProvider(options, chosenProvider) : "";
   const features = planFeatures(plansList, featuresEnforced);
 
@@ -160,7 +187,7 @@ export default function BillingPage() {
         billingErrorMessage(
           body.detail,
           options?.selfService
-            ? "No se pudo iniciar la sesión de pago en Sandbox."
+            ? "No se pudo hacer el pago de prueba."
             : "No se pudo iniciar el pago. Vuelve a intentarlo.",
         ),
       );
@@ -179,7 +206,7 @@ export default function BillingPage() {
       return;
     }
     setNotice(
-      `Sesión Sandbox creada (${data.external_tx_id ?? "ok"}) · Estado: ${data.status ?? "pending"} · Cobros reales: ${data.live_charges_enabled ? "Activos" : "Desactivados"}.`,
+      `Pago de prueba creado, no se cobró nada. Estado: ${statusLabel(data.status ?? "pending").toLowerCase()}.`,
     );
     await load();
   }
@@ -193,10 +220,10 @@ export default function BillingPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(billingErrorMessage(body.detail, "No se pudo cambiar el plan en modo Sandbox."));
+      setError(billingErrorMessage(body.detail, "No se pudo cambiar el plan de prueba."));
       return;
     }
-    setNotice(`Plan actualizado a ${planCode} (modo pruebas Sandbox).`);
+    setNotice(`Plan de prueba: ${planName(planCode)}.`);
     await load();
   }
 
@@ -234,13 +261,13 @@ export default function BillingPage() {
     );
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(planFeatureMessage(body.detail, "las API keys") ?? (body.detail || "No se pudo emitir la API key."));
+      setError(planFeatureMessage(body.detail, "las claves de API") ?? (body.detail || "No se pudo crear la clave."));
       return;
     }
     const created = (await res.json()) as { key?: string };
     setRevealedSecret(created.key ?? null);
     setKeyName("");
-    setNotice("API key emitida. Cópiala ahora porque no volverá a mostrarse.");
+    setNotice("Clave creada.");
     await load();
   }
 
@@ -248,7 +275,7 @@ export default function BillingPage() {
     if (!orgId) return;
     const res = await api(`/api/v1/api-keys/${id}?organization_id=${orgId}`, { method: "DELETE" });
     if (res.ok) {
-      setNotice("API key revocada.");
+      setNotice("Clave anulada.");
       await load();
     }
   }
@@ -268,47 +295,23 @@ export default function BillingPage() {
 
   return (
     <AppShell current="billing" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Planes, pagos e integraciones"
-        title="Facturación, suscripción y llaves API"
-        description={`Tarifas de referencia en USD y CLP (TC ref. 1 USD = $950 CLP).${
-          options?.selfService && !options.onlinePayments
-            ? " Los cobros reales permanecen desactivados en modo Sandbox."
-            : ""
-        }`}
-      />
+      <PageHeader title="Plan y facturación" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
-      )}
+      {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
 
       <div className="stack">
         {subscription && (
-          <section className="panel">
-            <div className="section-head">
-              <h2>Suscripción actual: {subscription.plan.code}</h2>
-              <div className="toolbar">
-                <Badge tone={subscription.status === "active" ? "ok" : "warn"}>
-                  {subscription.status}
-                </Badge>
-                <Badge>Ciclo {subscription.billing_cycle === "annual" ? "anual" : "mensual"}</Badge>
-                {options?.selfService ? (
-                  <Badge>Pasarela {subscription.payment_provider}</Badge>
-                ) : (
-                  !["sandbox", "none"].includes(subscription.payment_provider) && (
-                    <Badge>Pago: {providerLabel(subscription.payment_provider)}</Badge>
-                  )
-                )}
-              </div>
-            </div>
-            <p style={{ fontSize: 13 }}>
+          <section className="billing-now" aria-label="Tu plan">
+            <h2>
+              {planName(subscription.plan.code)}
+              {subscription.status !== "active" && <Badge tone="warn">{statusLabel(subscription.status)}</Badge>}
+            </h2>
+            <p>
               {periodText(
                 subscription.status,
                 subscription.cancel_at_period_end,
-                formatDateTimeCL(subscription.current_period_end),
+                formatDateCL(subscription.current_period_end),
               )}
             </p>
             {canCancel(subscription) && (
@@ -319,12 +322,13 @@ export default function BillingPage() {
           </section>
         )}
 
-        <section className="panel stack">
+        <section className="panel">
           <div className="section-head">
-            <h2>Planes disponibles</h2>
-            <div className="toolbar">
+            <h2>Planes</h2>
+            <div className="toolbar" role="group" aria-label="Cómo se paga">
               <button
                 type="button"
+                aria-pressed={billingCycle === "monthly"}
                 className={billingCycle === "monthly" ? "btn-sm" : "btn-secondary btn-sm"}
                 onClick={() => setBillingCycle("monthly")}
               >
@@ -332,28 +336,29 @@ export default function BillingPage() {
               </button>
               <button
                 type="button"
+                aria-pressed={billingCycle === "annual"}
                 className={billingCycle === "annual" ? "btn-sm" : "btn-secondary btn-sm"}
                 onClick={() => setBillingCycle("annual")}
               >
-                Anual (-20% ref.)
+                Anual
               </button>
             </div>
           </div>
 
-          {options && !options.selfService && <p>{CONTACT_TO_CONTRACT}</p>}
-
           {features.shared.length > 0 && (
-            <div>
-              <p style={{ fontSize: 13 }}>
-                {featuresEnforced
-                  ? "Todos los planes incluyen:"
-                  : "Todos los planes incluyen las mismas funciones; lo que cambia son los límites:"}
-              </p>
-              <p style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>{features.shared.join(" · ")}</p>
-            </div>
+            <details className="billing-more">
+              <summary>
+                {featuresEnforced ? "Qué incluyen todos los planes" : "Todos los planes incluyen lo mismo; cambian los límites"}
+              </summary>
+              <ul className="billing-features">
+                {features.shared.map((label) => (
+                  <li key={label}>{label}</li>
+                ))}
+              </ul>
+            </details>
           )}
 
-          <div className="grid-3">
+          <div className="billing-plans">
             {plansList.map((plan) => {
               const usd =
                 billingCycle === "annual" && plan.annual_price_usd !== null
@@ -361,193 +366,183 @@ export default function BillingPage() {
                   : plan.monthly_price_usd;
               const isCurrent = subscription?.plan.code === plan.code;
               return (
-                <article key={plan.code} className="card stack">
-                  <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                    <strong>{plan.display_name}</strong>
-                    {isCurrent && <Badge tone="accent">Actual</Badge>}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 22, fontWeight: 700 }} className="tabular">
-                      {usd !== null ? formatUSD(usd) : "A medida"}
-                    </div>
+                <article key={plan.code} className={isCurrent ? "current" : undefined}>
+                  <h3>{plan.display_name}</h3>
+                  <p className="billing-price">
+                    <span className="printed">{usd !== null ? formatUSD(usd) : "A medida"}</span>
                     {usd !== null && usd > 0 && (
-                      <div style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }} className="tabular">
-                        Ref. {formatCLP(usd * USD_TO_CLP_REF)} / mes
-                      </div>
+                      <span className="quiet tabular">{formatCLP(usd * USD_TO_CLP_REF)} al mes</span>
+                    )}
+                  </p>
+                  <p>
+                    {plan.max_documents
+                      ? count(plan.max_documents, "documento", "documentos")
+                      : "Documentos sin tope"}
+                    <span className="quiet">
+                      {plan.max_pages_per_month
+                        ? `${formatNumberCL(plan.max_pages_per_month)} páginas al mes`
+                        : "Páginas a medida"}
+                    </span>
+                  </p>
+                  <div className="billing-act">
+                    {isCurrent && <strong>Tu plan</strong>}
+                    {options?.selfService && !isCurrent && plan.code !== "ENTERPRISE" && (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        aria-label={`Probar ${plan.display_name}`}
+                        onClick={() => void applyPlanSandbox(plan.code)}
+                      >
+                        Probar
+                      </button>
                     )}
                   </div>
-                  <p style={{ fontSize: 12.5 }}>{plan.description}</p>
-                  <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                    {plan.max_documents ? `${formatNumberCL(plan.max_documents)} docs` : "Docs ilimitados"} ·{" "}
-                    {plan.max_pages_per_month ? `${formatNumberCL(plan.max_pages_per_month)} págs/mes` : "Páginas a medida"}
-                  </div>
                   {features.byPlan[plan.code]?.length > 0 && (
-                    <p style={{ fontSize: 12.5 }}>{features.byPlan[plan.code].join(" · ")}</p>
-                  )}
-                  {options?.selfService && !isCurrent && plan.code !== "ENTERPRISE" && (
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      onClick={() => void applyPlanSandbox(plan.code)}
-                    >
-                      Activar en Sandbox
-                    </button>
+                    <details className="billing-more billing-extra">
+                      <summary>Qué más incluye</summary>
+                      <ul className="billing-features">
+                        {features.byPlan[plan.code].map((label) => (
+                          <li key={label}>{label}</li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                 </article>
               );
             })}
           </div>
+          <p className="quiet">
+            Precios de referencia, con el dólar a {formatCLP(USD_TO_CLP_REF)}.
+            {options?.selfService && !options.onlinePayments && " Modo de prueba: no se cobra nada."}
+          </p>
+          {options && !options.selfService && <p>{CONTACT_TO_CONTRACT}</p>}
         </section>
 
-        <div className="grid-2">
-          <section className="panel stack">
-            {options && options.providers.length > 0 && (
-              <>
-                <h2>{options.selfService ? "Simular checkout de pasarela (Sandbox)" : "Contratar en línea"}</h2>
-                <form onSubmit={startCheckout}>
-                  <label>
-                    Plan destino
-                    <select value={targetPlan} onChange={(e) => setTargetPlan(e.target.value)}>
-                      <option value="STARTER">Starter</option>
-                      <option value="PROFESSIONAL">Professional</option>
-                      <option value="BUSINESS">Business</option>
-                    </select>
-                  </label>
-                  <label>
-                    Pasarela de pago
-                    <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-                      {options.providers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {options.selfService ? `${p.id} (${p.live ? "producción" : "sandbox"})` : providerLabel(p.id)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Moneda
-                    <select value={currency} onChange={(e) => setCurrency(e.target.value as "CLP" | "USD" | "UF")}>
-                      <option value="CLP">CLP (Peso chileno)</option>
-                      <option value="USD">USD</option>
-                      <option value="UF">UF</option>
-                    </select>
-                  </label>
-                  <button type="submit">{options.selfService ? "Generar orden Sandbox" : "Ir a pagar"}</button>
-                </form>
-              </>
-            )}
-
-            <div className="section-head" style={{ marginTop: 8 }}>
-              <h2>Historial de transacciones</h2>
-              <Badge>{transactions.length}</Badge>
-            </div>
-            {transactions.length === 0 ? (
-              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>Sin transacciones registradas.</p>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Medio de pago</th>
-                      <th>Plan</th>
-                      <th>Monto</th>
-                      <th>Estado</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {transactions.map((t) => (
-                      <tr key={t.id}>
-                        <td>{providerLabel(t.provider)}</td>
-                        <td>{t.plan_code}</td>
-                        <td className="tabular">
-                          {t.currency === "CLP"
-                            ? formatCLP(t.amount_cents)
-                            : `${(t.amount_cents / 100).toFixed(2)} ${t.currency}`}
-                        </td>
-                        <td>
-                          <Badge>{t.status}</Badge>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="panel stack">
-            <h2>Llaves API (API Keys)</h2>
-            <form onSubmit={createApiKey}>
+        {options && options.providers.length > 0 && (
+          <details className="billing-more" open={!options.selfService}>
+            <summary>{options.selfService ? "Simular un pago" : "Contratar en línea"}</summary>
+            <form onSubmit={startCheckout} className="billing-pay">
               <label>
-                Nombre identificador
-                <input
-                  type="text"
-                  value={keyName}
-                  onChange={(e) => setKeyName(e.target.value)}
-                  placeholder="Ej. Integración ERP Contable"
-                  required
-                />
+                Plan
+                <select value={targetPlan} onChange={(e) => setTargetPlan(e.target.value)}>
+                  <option value="STARTER">Starter</option>
+                  <option value="PROFESSIONAL">Professional</option>
+                  <option value="BUSINESS">Business</option>
+                </select>
               </label>
-              <fieldset>
-                <legend>Permisos acotados (mínimo privilegio)</legend>
-                {AVAILABLE_SCOPES.map((sc) => (
-                  <label key={sc} className="inline-check">
-                    <input
-                      type="checkbox"
-                      checked={selectedScopes.includes(sc)}
-                      onChange={(e) =>
-                        setSelectedScopes((prev) =>
-                          e.target.checked ? [...prev, sc] : prev.filter((x) => x !== sc),
-                        )
-                      }
-                    />
-                    <code>{sc}</code>
-                  </label>
-                ))}
-              </fieldset>
-              <button type="submit" disabled={!keyName.trim() || selectedScopes.length === 0}>
-                Emitir API key
-              </button>
+              <label>
+                Medio de pago
+                <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                  {options.providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {options.selfService
+                        ? `${providerLabel(p.id)} (${p.live ? "producción" : "prueba"})`
+                        : providerLabel(p.id)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Moneda
+                <select value={currency} onChange={(e) => setCurrency(e.target.value as "CLP" | "USD" | "UF")}>
+                  <option value="CLP">Pesos chilenos</option>
+                  <option value="USD">Dólares</option>
+                  <option value="UF">UF</option>
+                </select>
+              </label>
+              <button type="submit">{options.selfService ? "Hacer un pago de prueba" : "Ir a pagar"}</button>
             </form>
+          </details>
+        )}
 
-            {revealedSecret && (
-              <AlertBanner tone="warn">
-                Llave generada (guárdala ahora): <code>{revealedSecret}</code>
-              </AlertBanner>
-            )}
+        {transactions.length > 0 && (
+          <section className="panel">
+            <h2>Pagos</h2>
+            <ul className="billing-payments">
+              {transactions.map((t) => (
+                <li key={t.id}>
+                  <span className="tabular">{formatDateCL(t.created_at)}</span>
+                  <span>
+                    {planName(t.plan_code)} <span className="quiet">{providerLabel(t.provider)}</span>
+                  </span>
+                  <span className="tabular">
+                    {t.currency === "CLP"
+                      ? formatCLP(t.amount_cents)
+                      : `${(t.amount_cents / 100).toFixed(2)} ${t.currency}`}
+                  </span>
+                  <span>{statusLabel(t.status)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
-            {apiKeys.length === 0 ? (
-              <EmptyState
-                title="Sin API keys activas"
-                description="Crea una llave con permisos granulares para automatizaciones externas."
-              />
-            ) : (
-              <ul className="clean-list">
-                {apiKeys.map((k) => (
-                  <li key={k.id}>
-                    <div>
-                      <strong>{k.name}</strong> (<code>{k.prefix}...</code>)
-                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                        {k.scopes.join(", ")}
-                      </div>
-                    </div>
-                    {k.revoked_at ? (
-                      <Badge tone="danger">Revocada</Badge>
-                    ) : (
+        <details className="billing-more" open={revealedSecret !== null || undefined}>
+          <summary>Claves de API, para conectar otros sistemas</summary>
+          {revealedSecret && (
+            <AlertBanner tone="warn">
+              Cópiala ahora, no se vuelve a mostrar: <code>{revealedSecret}</code>
+            </AlertBanner>
+          )}
+          {apiKeys.length > 0 && (
+            <ul className="billing-keys">
+              {apiKeys.map((k) => (
+                <li key={k.id}>
+                  <div className="doc-name">
+                    <strong>{k.name}</strong>
+                    <span className="quiet">
+                      <code>{k.prefix}…</code> {k.scopes.map((scope) => SCOPE_LABELS[scope] ?? scope).join(", ")}
+                    </span>
+                  </div>
+                  {k.revoked_at ? (
+                    <Badge>Anulada</Badge>
+                  ) : (
+                    <RowMenu label={`Opciones de ${k.name}`}>
                       <button
                         type="button"
-                        className="btn-ghost btn-sm"
-                        style={{ color: "var(--danger)" }}
+                        className="btn-ghost btn-sm danger"
+                        aria-label={`Anular ${k.name}`}
                         onClick={() => void revokeKey(k.id)}
                       >
-                        Revocar
+                        Anular
                       </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
+                    </RowMenu>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <form onSubmit={createApiKey} className="billing-key">
+            <label>
+              Para qué es
+              <input
+                type="text"
+                value={keyName}
+                onChange={(e) => setKeyName(e.target.value)}
+                placeholder="Sistema contable"
+                required
+              />
+            </label>
+            <fieldset>
+              <legend>Qué puede hacer</legend>
+              {AVAILABLE_SCOPES.map((sc) => (
+                <label key={sc} className="inline-check" title={sc}>
+                  <input
+                    type="checkbox"
+                    checked={selectedScopes.includes(sc)}
+                    onChange={(e) =>
+                      setSelectedScopes((prev) => (e.target.checked ? [...prev, sc] : prev.filter((x) => x !== sc)))
+                    }
+                  />
+                  {SCOPE_LABELS[sc]}
+                </label>
+              ))}
+            </fieldset>
+            <button type="submit" disabled={!keyName.trim() || selectedScopes.length === 0}>
+              Crear clave
+            </button>
+          </form>
+        </details>
       </div>
     </AppShell>
   );

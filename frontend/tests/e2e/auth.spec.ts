@@ -15,5 +15,5 @@ test("a registered user can sign in and reach the dashboard", async ({ page, req
   await page.getByLabel("Contraseña").fill(password);
   await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole("heading", { name: "Panel de control" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Inicio", exact: true })).toBeVisible();
 });

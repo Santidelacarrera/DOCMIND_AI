@@ -4,10 +4,14 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AgentPlanPanel from "../../components/AgentPlanPanel";
 import AppShell from "../../components/AppShell";
-import { IconMic, IconPaperclip, IconVolume } from "../../components/Icons";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import FilePicker from "../../components/FilePicker";
+import { PenTick } from "../../components/PenMark";
+import { AlertBanner, PageHeader } from "../../components/ui";
 import { api, apiUrl, csrfHeaders } from "../../lib/api";
+import { APP_NAME } from "../../lib/brand";
+import { count, fieldLabel, toShown } from "../../lib/fieldLabels";
 import { formatDateTimeCL } from "../../lib/format";
+import { askErrorMessage } from "../../lib/multidoc";
 import {
   VOICE_COMMAND_PATH,
   buildVoiceCommandForm,
@@ -18,6 +22,8 @@ import {
   type VoicePhase,
 } from "../../lib/voiceCommand";
 import { useWorkspace } from "../../lib/workspace";
+import Sources from "./Sources";
+import "./assistant.css";
 
 type Project = { id: string; name: string };
 type DocRow = { id: string; filename: string; project_id: string };
@@ -59,6 +65,16 @@ type Turn = {
   via_voice?: boolean;
 };
 
+type Notice = { tone: "ok" | "warn" | "neutral"; text: string };
+
+// What happened with something that needed a person's confirmation.
+const ACTION_STATUS: Record<string, string> = {
+  executed: "Lo confirmaste y se hizo",
+  rejected: "Lo rechazaste, no se hizo nada",
+  expired: "Se venció el plazo para confirmar, no se hizo nada",
+  cancelled: "Cancelado, no se hizo nada",
+};
+
 export default function AssistantPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
@@ -70,6 +86,7 @@ export default function AssistantPage() {
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
 
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [openedId, setOpenedId] = useState("");
   const [promptText, setPromptText] = useState("");
   const [streamingText, setStreamingText] = useState("");
   const [streamStage, setStreamStage] = useState<string | null>(null);
@@ -84,7 +101,7 @@ export default function AssistantPage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const audioElemRef = useRef<HTMLAudioElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastQuestionRef = useRef<HTMLHeadingElement | null>(null);
 
   // Spoken orders to the agent (M10): record, send, show transcript + answer; never auto-confirm.
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
@@ -94,7 +111,7 @@ export default function AssistantPage() {
   const commandRecorderRef = useRef<MediaRecorder | null>(null);
   const commandChunksRef = useRef<Blob[]>([]);
 
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -160,7 +177,10 @@ export default function AssistantPage() {
         tool_calls: Array.isArray(t.tool_calls) ? (t.tool_calls as Array<{ tool: string }>) : undefined,
       }));
       setTurns(mapped);
+    } else {
+      setError("No se pudo abrir esa conversación. Prueba de nuevo o empieza otra.");
     }
+    setOpenedId(selectedConvId);
   }, [orgId, selectedConvId]);
 
   useEffect(() => {
@@ -170,6 +190,12 @@ export default function AssistantPage() {
   useEffect(() => {
     void Promise.resolve().then(loadThread);
   }, [loadThread]);
+
+  // In a long conversation, bring the last question (and the start of its answer) into view.
+  const questionCount = turns.filter((t) => t.role === "user").length;
+  useEffect(() => {
+    if (questionCount > 1) lastQuestionRef.current?.scrollIntoView({ block: "start" });
+  }, [questionCount, openedId]);
 
   async function startNewConversation() {
     if (!orgId) return;
@@ -182,7 +208,7 @@ export default function AssistantPage() {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      setError("No se pudo crear una nueva conversación.");
+      setError("No se pudo empezar otra conversación. Prueba de nuevo en un momento.");
       return;
     }
     const created = (await res.json()) as ConversationSummary;
@@ -209,7 +235,7 @@ export default function AssistantPage() {
       return;
     }
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setError("Tu navegador no habilita grabación de micrófono en este contexto.");
+      setError("Tu navegador no deja usar el micrófono en esta página.");
       return;
     }
     try {
@@ -234,12 +260,15 @@ export default function AssistantPage() {
           });
           if (!res.ok) {
             const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
-            setError(errBody.detail || "No se pudo transcribir el audio.");
+            setError(voiceErrorMessage(res.status, errBody.detail));
             return;
           }
           const data = (await res.json()) as { transcript: string };
           setPromptText((prev) => (prev ? `${prev} ${data.transcript}` : data.transcript));
-          setNotice("Audio transcrito para revisión antes de enviar (grabación no retenida).");
+          setNotice({
+            tone: "neutral",
+            text: "Lee lo que quedó escrito antes de enviarlo. La grabación no se guarda.",
+          });
         } finally {
           setTranscribing(false);
         }
@@ -248,7 +277,7 @@ export default function AssistantPage() {
       recorder.start();
       setRecording(true);
     } catch {
-      setError("Permiso de micrófono denegado o dispositivo de audio no disponible.");
+      setError("No se pudo usar el micrófono. Revisa que esté conectado y que el navegador tenga permiso.");
     }
   }
 
@@ -265,7 +294,7 @@ export default function AssistantPage() {
       }),
     });
     if (!res.ok) {
-      setError("No se pudo sintetizar la respuesta de audio.");
+      setError("No se pudo leer la respuesta en voz alta.");
       return;
     }
     const blob = await res.blob();
@@ -285,7 +314,7 @@ export default function AssistantPage() {
     setNotice(null);
     const targetProject = projectScope || projects[0]?.id;
     if (!targetProject) {
-      setError("Crea al menos un proyecto antes de adjuntar archivos en el chat.");
+      setError("Para adjuntar un archivo, primero crea un proyecto: ahí queda guardado.");
       return;
     }
     const fd = new FormData();
@@ -296,7 +325,7 @@ export default function AssistantPage() {
     );
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "El archivo adjunto fue rechazado por validación de seguridad.");
+      setError(`No se aceptó «${file.name}»: no pasó la validación de seguridad${body.detail ? ` (${body.detail})` : ""}.`);
       return;
     }
     const data = (await res.json()) as { document_id?: string };
@@ -304,7 +333,10 @@ export default function AssistantPage() {
       const docId = data.document_id;
       setSelectedDocIds((prev) => (prev.includes(docId) ? prev : [...prev, docId]));
     }
-    setNotice(`Archivo "${file.name}" adjuntado al contexto seguro del chat.`);
+    setNotice({
+      tone: "ok",
+      text: `«${file.name}» quedó guardado en ${projects.find((p) => p.id === targetProject)?.name ?? "tu proyecto"} y elegido para tus preguntas.`,
+    });
     await loadSidebar();
   }
 
@@ -361,13 +393,16 @@ export default function AssistantPage() {
       ]);
       if (agent.conversation_id) setSelectedConvId(agent.conversation_id);
       if (result.confirmationRequired) {
-        setNotice("La orden requiere tu confirmación: usa el botón «Confirmar y ejecutar». Decir «sí» no la confirma.");
+        setNotice({
+          tone: "warn",
+          text: "Falta que confirmes con el botón «Confirmar y ejecutar». Decir «sí» no la confirma.",
+        });
       }
       if (result.speech) playSpeech(result.speech.media_type, result.speech.audio_b64);
       setVoicePhase("idle");
       await loadSidebar();
     } catch {
-      setVoiceError("Error de conexión al enviar la orden por voz.");
+      setVoiceError("Se cortó la conexión al enviar la orden por voz. Prueba de nuevo.");
       setVoicePhase("error");
     }
   }
@@ -379,7 +414,7 @@ export default function AssistantPage() {
       return;
     }
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setVoiceError("Tu navegador no permite grabar audio en este contexto.");
+      setVoiceError("Tu navegador no deja grabar audio en esta página.");
       setVoicePhase("error");
       return;
     }
@@ -407,7 +442,7 @@ export default function AssistantPage() {
       setVoiceTranscript(null);
       setVoicePhase("recording");
     } catch {
-      setVoiceError("Permiso de micrófono denegado o dispositivo de audio no disponible.");
+      setVoiceError("No se pudo usar el micrófono. Revisa que esté conectado y que el navegador tenga permiso.");
       setVoicePhase("error");
     }
   }
@@ -426,7 +461,7 @@ export default function AssistantPage() {
     setError(null);
     setNotice(null);
     setStreamingText("");
-    setStreamStage("Recuperando evidencia documental...");
+    setStreamStage("Buscando en tus documentos");
     setBusy(true);
 
     const controller = new AbortController();
@@ -457,8 +492,8 @@ export default function AssistantPage() {
         const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
         setError(
           errBody.detail === "AI_BUDGET_EXCEEDED"
-            ? "La organización alcanzó el presupuesto mensual configurado de IA."
-            : errBody.detail || "No se pudo consultar a DocMind Assistant.",
+            ? "La organización llegó al presupuesto de IA de este mes."
+            : askErrorMessage(errBody.detail),
         );
         return;
       }
@@ -483,7 +518,7 @@ export default function AssistantPage() {
             if (!rawJson) continue;
             const parsed = JSON.parse(rawJson) as Record<string, unknown>;
             if (currentEvent === "status") {
-              setStreamStage("Verificando citas y evidencias...");
+              setStreamStage("Comprobando las citas");
             } else if (currentEvent === "delta") {
               setStreamingText((prev) => prev + String(parsed.text ?? ""));
             } else if (currentEvent === "done") {
@@ -510,7 +545,7 @@ export default function AssistantPage() {
       await loadSidebar();
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
-        setError("Error de conexión durante la respuesta del asistente.");
+        setError("Se cortó la conexión a mitad de la respuesta. Vuelve a preguntar.");
       }
     } finally {
       abortRef.current = null;
@@ -528,7 +563,7 @@ export default function AssistantPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo resolver la confirmación.");
+      setError(`No se pudo registrar tu decisión${body.detail ? ` (${body.detail})` : ""}. Prueba de nuevo.`);
       return;
     }
     const data = (await res.json()) as { status: string };
@@ -539,7 +574,11 @@ export default function AssistantPage() {
           : t,
       ),
     );
-    setNotice(approved ? "Acción sensible confirmada y ejecutada." : "Acción sensible rechazada.");
+    setNotice(
+      approved
+        ? { tone: "ok", text: "Listo, se hizo lo que confirmaste." }
+        : { tone: "neutral", text: "Lo rechazaste: no se hizo nada." },
+    );
   }
 
   async function exportMarkdown() {
@@ -565,7 +604,7 @@ export default function AssistantPage() {
     }
     const md = turns
       .map((t) => {
-        const head = t.role === "user" ? "### Usuario" : "### DocMind Assistant";
+        const head = t.role === "user" ? "### Pregunta" : `### ${APP_NAME}`;
         const cites = (t.citations ?? [])
           .map((c, i) => `- [${i + 1}] ${c.document} (p. ${c.page}): ${c.excerpt}`)
           .join("\n");
@@ -595,33 +634,194 @@ export default function AssistantPage() {
   }
 
   const visibleDocs = projectScope ? docs.filter((d) => d.project_id === projectScope) : docs;
+  const scopeName =
+    selectedDocIds.length > 0
+      ? count(selectedDocIds.length, "documento elegido", "documentos elegidos")
+      : projectScope
+        ? (projects.find((p) => p.id === projectScope)?.name ?? "un proyecto")
+        : "todos los documentos";
+  const opening = Boolean(selectedConvId) && openedId !== selectedConvId && turns.length === 0;
+  const lastQuestion = turns.reduce((last, t, idx) => (t.role === "user" ? idx : last), -1);
+  const working = recording
+    ? "Te estoy escuchando. Pulsa «Detener» cuando termines."
+    : transcribing
+      ? "Pasando a texto lo que dijiste"
+      : streamStage;
 
   return (
     <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Agente multimodal verificable"
-        title="DocMind Assistant"
-        description="Consulta por texto, voz o adjuntos sobre tus documentos autorizados con citas reales por página."
+        title="Preguntar"
         actions={
-          turns.length > 0 ? (
-            <button type="button" className="btn-secondary btn-sm" onClick={exportMarkdown}>
-              Exportar Markdown
+          <>
+            {turns.length > 0 && (
+              <button type="button" className="btn-ghost assistant-download" onClick={exportMarkdown}>
+                Descargar<span className="sr-only"> conversación</span>
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={() => void startNewConversation()}>
+              Nueva conversación
             </button>
-          ) : undefined
+          </>
         }
       />
 
-      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
+      {convs.length > 0 && (
+        <details className="assistant-history">
+          <summary>Conversaciones anteriores ({convs.length})</summary>
+          <ul>
+            {convs.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-current={selectedConvId === c.id ? "true" : undefined}
+                  onClick={() => setSelectedConvId(c.id)}
+                >
+                  {formatDateTimeCL(c.updated_at)}
+                </button>
+                <span className="quiet">{c.messages === 0 ? "vacía" : count(c.messages, "mensaje", "mensajes")}</span>
+              </li>
+            ))}
+          </ul>
+          <Link href="/conversations" className="back-link">
+            Ver o borrar conversaciones
+          </Link>
+        </details>
       )}
 
-      {audioUrl && (
-        <div className="panel toolbar" style={{ marginBottom: 14, justifyContent: "space-between" }}>
-          <div className="toolbar">
-            <Badge tone="accent">{audioPlaying ? "Reproduciendo respuesta" : "Audio listo"}</Badge>
+      <section className="assistant-thread" aria-label="Conversación">
+        {opening ? (
+          <p>Abriendo la conversación</p>
+        ) : turns.length === 0 && !streamingText ? (
+          <div className="assistant-blank">
+            <h2>¿Qué quieres saber?</h2>
+            <p>Cada respuesta trae su documento y su página. Léelos antes de confiar.</p>
+          </div>
+        ) : (
+          <>
+            {turns.map((t, idx) =>
+              t.role === "user" ? (
+                <h2
+                  key={`${t.seq}-${idx}`}
+                  className="assistant-question"
+                  ref={idx === lastQuestion ? lastQuestionRef : undefined}
+                >
+                  {t.text}
+                  {t.via_voice && <span className="quiet">En voz alta</span>}
+                </h2>
+              ) : (
+                <div key={`${t.seq}-${idx}`} className="assistant-answer">
+                  <div className="assistant-said">
+                    <p className="assistant-text">{t.text}</p>
+                    {t.abstained && (
+                      <p className="assistant-unsure">
+                        No hay respaldo suficiente. Prueba con otras palabras o elige en cuáles buscar.
+                      </p>
+                    )}
+
+                    {t.tables?.map((tbl, tidx) => (
+                      <div key={tidx} className="assistant-table">
+                        <h3>{tbl.title}</h3>
+                        <div className="table-wrap" tabIndex={0} role="region" aria-label={tbl.title}>
+                          <table>
+                            <thead>
+                              <tr>
+                                {tbl.columns.map((col) => (
+                                  <th key={col}>{fieldLabel(col)}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tbl.rows.map((r, ridx) => (
+                                <tr key={ridx}>
+                                  {r.map((cell, cidx) => (
+                                    <td key={cidx} className="printed">
+                                      {fieldLabel(toShown(String(cell ?? "")))}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ))}
+
+                    {t.conflicts && t.conflicts.length > 0 && (
+                      <AlertBanner tone="warn">
+                        Los documentos citados se contradicen. Compáralos antes de decidir.
+                      </AlertBanner>
+                    )}
+
+                    {t.pending_action &&
+                      (t.pending_action.status === "pending" ? (
+                        <div className="assistant-confirm">
+                          <h3>Esto necesita tu confirmación</h3>
+                          <p>{t.pending_action.summary}</p>
+                          <div className="toolbar">
+                            <button
+                              type="button"
+                              className="btn-danger"
+                              onClick={() => void resolvePendingAction(t.pending_action!.id, true)}
+                            >
+                              Confirmar y ejecutar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={() => void resolvePendingAction(t.pending_action!.id, false)}
+                            >
+                              Rechazar
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="assistant-decided">
+                          {t.pending_action.status === "executed" && <PenTick seed={t.pending_action.id} draw />}
+                          <span>
+                            {t.pending_action.summary}{" "}
+                            <span className="quiet">
+                              {ACTION_STATUS[t.pending_action.status] ?? t.pending_action.status}
+                            </span>
+                          </span>
+                        </p>
+                      ))}
+
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm assistant-listen"
+                      onClick={() => void speakTurn(t)}
+                      aria-label="Escuchar respuesta en audio"
+                    >
+                      Escuchar
+                    </button>
+                  </div>
+                  <Sources sources={t.citations ?? []} />
+                </div>
+              ),
+            )}
+
+            {streamingText && (
+              <div className="assistant-answer">
+                <p className="assistant-text">{streamingText}</p>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      <div className="assistant-dock">
+        {error && (
+          <AlertBanner tone="danger" role="alert">
+            {error}
+          </AlertBanner>
+        )}
+        {notice && <AlertBanner tone={notice.tone}>{notice.text}</AlertBanner>}
+
+        {audioUrl && (
+          <div className="assistant-audio" role="group" aria-label="Respuesta en audio">
+            <span className="quiet">{audioPlaying ? "Leyendo la respuesta" : "Respuesta en audio"}</span>
             <audio
               ref={audioElemRef}
               src={audioUrl}
@@ -630,9 +830,7 @@ export default function AssistantPage() {
               onPause={() => setAudioPlaying(false)}
               onEnded={() => setAudioPlaying(false)}
             />
-          </div>
-          <div className="toolbar">
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+            <label className="inline-check">
               Volumen
               <input
                 type="range"
@@ -643,315 +841,144 @@ export default function AssistantPage() {
                 onChange={(e) => setAudioVolume(Number(e.target.value))}
               />
             </label>
-            <button type="button" className="btn-secondary btn-sm" onClick={stopAudioPlayback}>
-              Interrumpir audio
+            <button type="button" className="btn-ghost btn-sm" onClick={stopAudioPlayback}>
+              Cerrar audio
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="assistant-shell">
-        <aside className="assistant-sidebar">
-          <button type="button" onClick={() => void startNewConversation()}>
-            Nueva conversación
-          </button>
-
-          <label>
-            Alcance por proyecto
-            <select
-              value={projectScope}
-              onChange={(e) => {
-                setProjectScope(e.target.value);
-                setSelectedDocIds([]);
-              }}
-            >
-              <option value="">Toda la organización</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+        <form onSubmit={sendMessage} className="assistant-ask">
+          <label className="sr-only" htmlFor="assistant-prompt">
+            Tu pregunta
           </label>
-
-          {visibleDocs.length > 0 && (
-            <fieldset>
-              <legend>Acotar documentos ({selectedDocIds.length})</legend>
-              <div style={{ maxHeight: 150, overflowY: "auto", display: "grid", gap: 4 }}>
-                {visibleDocs.map((d) => (
-                  <label key={d.id} className="inline-check" style={{ fontSize: 12 }}>
-                    <input
-                      type="checkbox"
-                      checked={selectedDocIds.includes(d.id)}
-                      onChange={(e) =>
-                        setSelectedDocIds((prev) =>
-                          e.target.checked ? [...prev, d.id] : prev.filter((id) => id !== d.id),
-                        )
-                      }
-                    />
-                    <span>{d.filename}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          )}
-
-          <div>
-            <div className="nav-group-label" style={{ paddingLeft: 0 }}>
-              Historial reciente
-            </div>
-            {convs.length === 0 ? (
-              <p style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>Aún no hay conversaciones.</p>
-            ) : (
-              <ul className="clean-list">
-                {convs.map((c) => (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      style={{
-                        padding: 0,
-                        minHeight: "auto",
-                        textAlign: "left",
-                        color: selectedConvId === c.id ? "var(--accent)" : "var(--ink-primary)",
-                        fontWeight: selectedConvId === c.id ? 600 : 400,
-                      }}
-                      onClick={() => setSelectedConvId(c.id)}
-                    >
-                      Hilo ({c.messages}) · {formatDateTimeCL(c.updated_at)}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </aside>
-
-        <section className="assistant-main">
-          <div className="assistant-thread">
-            {turns.length === 0 && !streamingText ? (
-              <EmptyState
-                title="Conversa con los documentos de tu empresa"
-                description="Escribe, graba una consulta por micrófono o adjunta imágenes, PDF o Word directamente."
-              />
-            ) : (
-              <>
-                {turns.map((t, idx) => (
-                  <div
-                    key={`${t.seq}-${idx}`}
-                    className={`turn-row ${t.role === "user" ? "turn-user" : "turn-assistant"}`}
+          <textarea
+            id="assistant-prompt"
+            rows={2}
+            value={promptText}
+            onChange={(e) => setPromptText(e.target.value)}
+            placeholder="Un monto, un plazo, una cláusula"
+          />
+          <p className="assistant-working" role="status">
+            {working}
+          </p>
+          <div className="assistant-tools">
+            <details className="assistant-scope">
+              <summary>
+                Buscar en <strong>{scopeName}</strong>
+              </summary>
+              <div className="assistant-scope-options">
+                <label>
+                  Proyecto
+                  <select
+                    value={projectScope}
+                    onChange={(e) => {
+                      setProjectScope(e.target.value);
+                      setSelectedDocIds([]);
+                    }}
                   >
-                    <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                      <div className="turn-role">
-                        {t.role === "user" ? "Usuario" : "DocMind Assistant"}{" "}
-                        {t.via_voice && <Badge tone="accent">Orden por voz</Badge>}{" "}
-                        {t.abstained && <Badge tone="warn">Evidencia insuficiente</Badge>}
-                      </div>
-                      {t.role === "assistant" && (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          onClick={() => void speakTurn(t)}
-                          aria-label="Escuchar respuesta en audio"
-                        >
-                          <IconVolume size={14} />
-                          Escuchar
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="turn-body">{t.text}</div>
-
-                    {t.tables &&
-                      t.tables.map((tbl, tidx) => (
-                        <div key={tidx} className="table-wrap" style={{ marginTop: 8 }}>
-                          <strong style={{ fontSize: 12.5, display: "block", marginBottom: 4 }}>
-                            {tbl.title}
-                          </strong>
-                          <table>
-                            <thead>
-                              <tr>
-                                {tbl.columns.map((col) => (
-                                  <th key={col}>{col}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {tbl.rows.map((r, ridx) => (
-                                <tr key={ridx}>
-                                  {r.map((cell, cidx) => (
-                                    <td key={cidx}>{cell}</td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
+                    <option value="">Todos</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {visibleDocs.length > 0 && (
+                  <fieldset>
+                    <legend>Solo en estos documentos</legend>
+                    <div className="assistant-doc-picks">
+                      {visibleDocs.map((d) => (
+                        <label key={d.id} className="inline-check">
+                          <input
+                            type="checkbox"
+                            checked={selectedDocIds.includes(d.id)}
+                            onChange={(e) =>
+                              setSelectedDocIds((prev) =>
+                                e.target.checked ? [...prev, d.id] : prev.filter((id) => id !== d.id),
+                              )
+                            }
+                          />
+                          <span>{d.filename}</span>
+                        </label>
                       ))}
-
-                    {t.conflicts && t.conflicts.length > 0 && (
-                      <AlertBanner tone="warn">
-                        Contradicción detectada entre las fuentes consultadas: revisa ambos documentos citados.
-                      </AlertBanner>
-                    )}
-
-                    {t.pending_action && (
-                      <div className="card stack" style={{ marginTop: 8 }}>
-                        <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                          <strong>Confirmación humana requerida</strong>
-                          <Badge tone={t.pending_action.status === "pending" ? "warn" : "ok"}>
-                            {t.pending_action.status}
-                          </Badge>
-                        </div>
-                        <p style={{ fontSize: 13 }}>{t.pending_action.summary}</p>
-                        {t.pending_action.status === "pending" && (
-                          <div className="toolbar">
-                            <button
-                              type="button"
-                              className="btn-danger btn-sm"
-                              onClick={() => void resolvePendingAction(t.pending_action!.id, true)}
-                            >
-                              Confirmar y ejecutar
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              onClick={() => void resolvePendingAction(t.pending_action!.id, false)}
-                            >
-                              Rechazar
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {t.citations && t.citations.length > 0 && (
-                      <div className="stack" style={{ gap: 6, marginTop: 6 }}>
-                        {t.citations.map((c, cidx) => (
-                          <blockquote key={cidx} className="citation-quote">
-                            <Link
-                              href={c.document_url || `/documents/${c.document_id}?page=${c.page}`}
-                              style={{ color: "var(--accent)", fontWeight: 600 }}
-                            >
-                              [{cidx + 1}] {c.document}
-                              {c.document_version ? ` · v${c.document_version}` : ""}, p.{c.page}
-                            </Link>
-                            <div style={{ marginTop: 2 }}>{c.excerpt}</div>
-                          </blockquote>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-
-                {streamingText && (
-                  <div className="turn-row turn-assistant">
-                    <div className="turn-role">DocMind Assistant (generando...)</div>
-                    <div className="turn-body">{streamingText}</div>
-                  </div>
+                    </div>
+                  </fieldset>
                 )}
-              </>
-            )}
-          </div>
-
-          <form onSubmit={sendMessage} className="assistant-composer">
-            <div aria-live="polite" role="status" className="voice-command-status" style={{ fontSize: 12 }}>
-              {voicePhase !== "idle" && voicePhase !== "error" && (
-                <span style={{ color: "var(--accent)", fontWeight: 500 }}>{voicePhaseLabel(voicePhase)}</span>
+              </div>
+            </details>
+            <div className="toolbar assistant-inputs">
+              <FilePicker
+                label="Adjuntar archivo al asistente"
+                button="Adjuntar"
+                onPick={(files) => void attachFile(files?.[0])}
+              />
+              <button
+                type="button"
+                className={recording ? "btn-danger" : "btn-secondary"}
+                onClick={() => void toggleMicRecording()}
+                disabled={transcribing || voicePhase === "recording" || voicePhase === "sending"}
+              >
+                {recording ? "Detener" : "Dictar"}
+              </button>
+              {busy && (
+                <button type="button" className="btn-secondary" onClick={cancelGeneration}>
+                  Cancelar
+                </button>
               )}
-              {voicePhase === "idle" && voiceTranscript && (
-                <span>
-                  Orden por voz recibida: «{voiceTranscript}». La respuesta está en la conversación.
-                </span>
-              )}
+              <button type="submit" className="assistant-send" disabled={busy || !promptText.trim()}>
+                {busy ? "Buscando" : "Preguntar"}
+              </button>
             </div>
+          </div>
+        </form>
+      </div>
+
+      <section className="assistant-orders" aria-label="Encargarle algo">
+        <details className="assistant-order">
+          <summary>Dar una orden hablando</summary>
+          <div className="stack">
+            <p>
+              Lo delicado, como eliminar un documento, siempre te pide confirmar con un botón.
+            </p>
             {voiceError && (
               <AlertBanner tone="danger" role="alert">
                 {voiceError}
               </AlertBanner>
             )}
-            {(streamStage || recording || transcribing) && (
-              <div style={{ fontSize: 12, color: "var(--accent)", fontWeight: 500 }}>
-                {recording
-                  ? "Escuchando micrófono... pulsa Detener cuando termines."
-                  : transcribing
-                    ? "Transcribiendo audio para tu revisión..."
-                    : streamStage}
-              </div>
-            )}
-            <textarea
-              rows={2}
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-              placeholder="Pregunta sobre facturas, montos, IVA, contratos, vencimientos o revisa aquí tu dictado por voz..."
-            />
-            <div className="toolbar" style={{ justifyContent: "space-between" }}>
-              <div className="toolbar">
+            <div className="toolbar">
+              <button
+                type="button"
+                className={voicePhase === "recording" ? "btn-danger" : "btn-secondary"}
+                onClick={() => void toggleVoiceCommand()}
+                disabled={voicePhase === "sending" || recording || transcribing || busy || !orgId}
+                aria-pressed={voicePhase === "recording"}
+              >
+                {voicePhase === "recording"
+                  ? "Detener y enviar"
+                  : voicePhase === "sending"
+                    ? "Enviando la orden"
+                    : "Grabar una orden"}
+              </button>
+              <label className="inline-check">
                 <input
-                  ref={fileInputRef}
-                  type="file"
-                  aria-label="Adjuntar archivo al asistente"
-                  style={{ display: "none" }}
-                  onChange={(e) => void attachFile(e.target.files?.[0])}
+                  type="checkbox"
+                  checked={speakAnswers}
+                  onChange={(e) => setSpeakAnswers(e.target.checked)}
                 />
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <IconPaperclip size={14} />
-                  Adjuntar archivo
-                </button>
-                <button
-                  type="button"
-                  className={recording ? "btn-danger btn-sm" : "btn-secondary btn-sm"}
-                  onClick={() => void toggleMicRecording()}
-                  disabled={transcribing || voicePhase === "recording" || voicePhase === "sending"}
-                >
-                  <IconMic size={14} />
-                  {recording ? "Detener voz" : "Dictar"}
-                </button>
-                <button
-                  type="button"
-                  className={voicePhase === "recording" ? "btn-danger btn-sm" : "btn-secondary btn-sm"}
-                  onClick={() => void toggleVoiceCommand()}
-                  disabled={voicePhase === "sending" || recording || transcribing || busy || !orgId}
-                  aria-pressed={voicePhase === "recording"}
-                  title="Graba una orden y el agente la ejecuta como si la hubieras escrito. Las acciones sensibles siempre piden confirmación con botón."
-                >
-                  <IconMic size={14} />
-                  {voicePhase === "recording"
-                    ? "Detener y enviar"
-                    : voicePhase === "sending"
-                      ? "Enviando orden..."
-                      : "Orden por voz"}
-                </button>
-                <label className="inline-check" style={{ fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={speakAnswers}
-                    onChange={(e) => setSpeakAnswers(e.target.checked)}
-                  />
-                  <span>Leer respuesta corta en voz alta</span>
-                </label>
-              </div>
-              <div className="toolbar">
-                {busy && (
-                  <button type="button" className="btn-secondary" onClick={cancelGeneration}>
-                    Cancelar
-                  </button>
-                )}
-                <button type="submit" disabled={busy || !promptText.trim()}>
-                  {busy ? "Analizando..." : "Enviar consulta"}
-                </button>
-              </div>
+                <span>Responder también en voz alta</span>
+              </label>
             </div>
-          </form>
-          {orgId && (
-            <AgentPlanPanel orgId={orgId} projectScope={projectScope} selectedDocIds={selectedDocIds} />
-          )}
-        </section>
-      </div>
+            <p role="status" aria-live="polite">
+              {voicePhase !== "idle" && voicePhase !== "error" && voicePhaseLabel(voicePhase)}
+              {voicePhase === "idle" &&
+                voiceTranscript &&
+                `Entendí «${voiceTranscript}». La respuesta está en la conversación.`}
+            </p>
+          </div>
+        </details>
+        {orgId && <AgentPlanPanel orgId={orgId} projectScope={projectScope} selectedDocIds={selectedDocIds} />}
+      </section>
     </AppShell>
   );
 }

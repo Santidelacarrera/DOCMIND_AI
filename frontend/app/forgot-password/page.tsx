@@ -6,6 +6,16 @@ import { FormEvent, Suspense, useState } from "react";
 import Brand from "../../components/Brand";
 import { AlertBanner } from "../../components/ui";
 import { api } from "../../lib/api";
+import "./forgot-password.css";
+
+const RESET_ERRORS: Record<string, string> = {
+  INVALID_OR_EXPIRED_RESET_TOKEN: "Este enlace ya se usó o se venció. Pide otro y usa el más nuevo.",
+  PASSWORD_TOO_SIMPLE: "Esa contraseña repite muy pocas letras. Mézclalas un poco más.",
+  PASSWORD_CONTAINS_EMAIL: "La contraseña no puede llevar tu nombre de correo.",
+  PASSWORD_TOO_COMMON: "Esa contraseña es de las primeras que alguien probaría. Elige otra.",
+};
+const TOO_MANY = "Van muchos intentos seguidos. Espera un minuto y prueba de nuevo.";
+const NO_CONNECTION = "No hay conexión con el servidor. Revisa tu internet y prueba de nuevo.";
 
 function ForgotPasswordForm() {
   const params = useSearchParams();
@@ -13,15 +23,24 @@ function ForgotPasswordForm() {
   const [mode, setMode] = useState<"request" | "confirm">(initialToken ? "confirm" : "request");
   const [email, setEmail] = useState("");
   const [token, setToken] = useState(initialToken);
+  // Whoever arrived from the link in the mail has no code to copy.
+  const [fromLink, setFromLink] = useState(Boolean(initialToken));
   const [newPassword, setNewPassword] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  const [done, setDone] = useState<"sent" | "changed" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  function go(to: "request" | "confirm") {
+    setMode(to);
+    setFromLink(false);
+    setToken("");
+    setDone(null);
+    setError(null);
+  }
 
   async function requestReset(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    setMessage(null);
     setBusy(true);
     try {
       const res = await api("/api/v1/auth/password-reset/request", {
@@ -29,12 +48,16 @@ function ForgotPasswordForm() {
         body: JSON.stringify({ email: email.trim() }),
       });
       if (!res.ok) {
-        setError("No se pudo procesar la solicitud de recuperación.");
+        setError(
+          res.status === 429
+            ? TOO_MANY
+            : "No pudimos pedir el enlace. Prueba de nuevo en un momento.",
+        );
         return;
       }
-      setMessage(
-        "Si el correo está registrado, enviamos un enlace temporal válido por 30 minutos.",
-      );
+      setDone("sent");
+    } catch {
+      setError(NO_CONNECTION);
     } finally {
       setBusy(false);
     }
@@ -43,7 +66,6 @@ function ForgotPasswordForm() {
   async function confirmReset(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    setMessage(null);
     if (newPassword.length < 12) {
       setError("La nueva contraseña debe tener al menos 12 caracteres.");
       return;
@@ -55,99 +77,125 @@ function ForgotPasswordForm() {
         body: JSON.stringify({ token: token.trim(), new_password: newPassword }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || "El token de recuperación es inválido o expiró.");
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        setError(
+          res.status === 429
+            ? TOO_MANY
+            : (RESET_ERRORS[String(body.detail)] ?? RESET_ERRORS.INVALID_OR_EXPIRED_RESET_TOKEN),
+        );
         return;
       }
-      setMessage("Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva clave.");
+      setDone("changed");
       setNewPassword("");
+    } catch {
+      setError(NO_CONNECTION);
     } finally {
       setBusy(false);
     }
   }
 
+  if (done === "changed") {
+    return (
+      <div role="status" className="auth-card">
+        <Brand href="/" />
+        <h1>Tu contraseña ya cambió</h1>
+        <p>Cerramos las sesiones que tenías abiertas. Entra de nuevo con la nueva.</p>
+        <Link href="/login" className="btn">
+          Iniciar sesión
+        </Link>
+      </div>
+    );
+  }
+
+  if (done === "sent") {
+    return (
+      <div role="status" className="auth-card">
+        <Brand href="/" />
+        <h1>Revisa tu correo</h1>
+        <p>
+          Si <strong className="printed">{email.trim()}</strong> tiene una cuenta, le enviamos un enlace que sirve por
+          30 minutos.
+        </p>
+        <p>Si no aparece, mira en el correo no deseado.</p>
+        <button type="button" className="btn-secondary" onClick={() => go("request")}>
+          Pedirlo de nuevo
+        </button>
+        <p>
+          <Link href="/login" className="back-link">
+            Iniciar sesión
+          </Link>
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="auth-shell">
-      <div className="auth-card">
-        <div className="toolbar" style={{ justifyContent: "space-between" }}>
-          <Brand href="/" />
-          <span className="badge">Recuperación</span>
-        </div>
+    <div className="auth-card">
+      <Brand href="/" />
 
-        <div>
+      {mode === "request" ? (
+        <>
           <h1>Recuperar contraseña</h1>
-          <p style={{ marginTop: 4, fontSize: 13 }}>
-            Solicita un enlace temporal o ingresa el token recibido para establecer una nueva contraseña.
-          </p>
-        </div>
-
-        <div className="tabs" style={{ padding: "0 0 8px" }}>
-          <button
-            type="button"
-            className={mode === "request" ? "active" : ""}
-            onClick={() => setMode("request")}
-          >
-            Solicitar enlace
-          </button>
-          <button
-            type="button"
-            className={mode === "confirm" ? "active" : ""}
-            onClick={() => setMode("confirm")}
-          >
-            Tengo un token
-          </button>
-        </div>
-
-        {mode === "request" ? (
           <form onSubmit={requestReset}>
             <label>
-              Correo electrónico registrado
+              Correo con que entras
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nombre@empresa.cl"
+                autoComplete="email"
                 required
               />
             </label>
+            {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
             <button type="submit" disabled={busy}>
-              {busy ? "Enviando..." : "Enviar instrucciones"}
+              {busy ? "Enviando" : "Enviarme un enlace"}
             </button>
           </form>
-        ) : (
+        </>
+      ) : (
+        <>
+          <h1>Elige una contraseña nueva</h1>
           <form onSubmit={confirmReset}>
+            {!fromLink && (
+              <label>
+                Código del correo
+                <input type="text" value={token} onChange={(e) => setToken(e.target.value)} required />
+                <span className="quiet">
+                  Viene después de <code>token=</code> en el enlace.
+                </span>
+              </label>
+            )}
             <label>
-              Token de recuperación
-              <input
-                type="text"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder="Pega aquí el token recibido"
-                required
-              />
-            </label>
-            <label>
-              Nueva contraseña (mínimo 12 caracteres)
+              Contraseña nueva, de 12 caracteres o más
               <input
                 type="password"
                 minLength={12}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
                 required
               />
             </label>
+            {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
             <button type="submit" disabled={busy}>
-              {busy ? "Guardando..." : "Restablecer contraseña"}
+              {busy ? "Guardando" : "Guardar contraseña"}
             </button>
           </form>
-        )}
+        </>
+      )}
 
-        {message && <AlertBanner tone="ok">{message}</AlertBanner>}
-        {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-
-        <Link href="/login" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
-          Volver a iniciar sesión
-        </Link>
+      <div>
+        <p>
+          <button type="button" className="forgot-password-switch" onClick={() => go(mode === "request" ? "confirm" : "request")}>
+            {mode === "request" ? "El enlace no me abre" : "Pedir otro enlace"}
+          </button>
+        </p>
+        <p>
+          <Link href="/login" className="back-link">
+            Iniciar sesión
+          </Link>
+        </p>
       </div>
     </div>
   );
@@ -155,8 +203,10 @@ function ForgotPasswordForm() {
 
 export default function ForgotPasswordPage() {
   return (
-    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando...</p></div></div>}>
-      <ForgotPasswordForm />
-    </Suspense>
+    <div className="auth-shell">
+      <Suspense fallback={<div className="auth-card"><p>Abriendo</p></div>}>
+        <ForgotPasswordForm />
+      </Suspense>
+    </div>
   );
 }

@@ -1,0 +1,137 @@
+.billing-now h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.billing-now .btn-sm {
+  margin: 4px 0 0 -6px;
+}
+
+.billing-plans {
+  margin: 14px 0 12px;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.billing-plans article {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 120px;
+  gap: 4px 20px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.billing-plans article.current {
+  margin-inline: -14px;
+  padding-inline: 14px;
+  background: var(--pen-soft);
+}
+
+.billing-plans h3 {
+  font-size: 19px;
+}
+
+.billing-plans p {
+  display: grid;
+  color: var(--ink-primary);
+}
+
+.billing-price .printed {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.billing-act {
+  display: grid;
+  justify-items: end;
+}
+
+.billing-more summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.billing-more > :not(summary) {
+  margin-top: 14px;
+}
+
+.billing-pay {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+}
+
+.billing-key {
+  max-width: 620px;
+}
+
+.billing-key fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+}
+
+.billing-key button {
+  justify-self: start;
+}
+
+.billing-payments,
+.billing-keys {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.billing-payments li {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 130px 110px;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.billing-payments li > :nth-child(n + 3) {
+  text-align: right;
+}
+
+.billing-keys li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.billing-plans .billing-extra {
+  grid-column: 1 / -1;
+}
+
+.billing-features {
+  margin: 0;
+  padding-left: 20px;
+  columns: 2 300px;
+}
+
+@media (max-width: 760px) {
+  .billing-plans article {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .billing-plans article > .billing-act {
+    grid-area: 1 / 2;
+  }
+
+  .billing-pay,
+  .billing-key fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .billing-payments li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

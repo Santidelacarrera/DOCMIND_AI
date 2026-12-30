@@ -1,0 +1,128 @@
+/* Riesgos: the clause as printed on its sheet, and the note someone would leave in the margin. */
+.risks-form {
+  padding: 20px 22px 22px;
+  background: var(--desk);
+  border-radius: var(--radius-lg);
+}
+
+.risks-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: end;
+}
+
+.risks-scope {
+  margin-left: 10px;
+  color: var(--ink-secondary);
+  font-weight: 400;
+}
+
+.risks-categories {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 9px 24px;
+}
+
+.risks-severity {
+  max-width: 260px;
+  margin-top: 18px;
+}
+
+.stack.risks-result {
+  gap: 34px;
+}
+
+.risks-group {
+  font-size: 21px;
+}
+
+details > .risks-list {
+  margin-top: 18px;
+}
+
+.risks-list {
+  display: grid;
+  gap: 30px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.risks-finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 14px 32px;
+  align-items: start;
+}
+
+.risks-quotes {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: var(--desk);
+  border-radius: var(--radius-lg);
+}
+
+.risks-sheet {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin: 0;
+  padding: 16px 20px 18px;
+  background: var(--paper);
+  border-radius: 1px;
+  box-shadow: 0 1px 1px rgba(29, 33, 48, 0.14), 0 10px 22px -16px rgba(29, 33, 48, 0.45);
+}
+
+.risks-sheet p {
+  font-family: var(--font-printed);
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--ink-primary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.risks-note {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.risks-note h4 {
+  font-size: 18px;
+}
+
+.risks-note details p {
+  margin-top: 8px;
+}
+
+@media (max-width: 780px) {
+  .risks-form {
+    padding: 18px 16px;
+  }
+
+  .risks-pick,
+  .risks-finding {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .risks-categories {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .risks-scope {
+    display: block;
+    margin-left: 0;
+  }
+
+  .risks-quotes {
+    margin-inline: -16px;
+    padding: 12px;
+  }
+
+  .risks-note {
+    padding-top: 0;
+  }
+}

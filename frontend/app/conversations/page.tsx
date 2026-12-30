@@ -3,10 +3,16 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import RowMenu from "../../components/RowMenu";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count } from "../../lib/fieldLabels";
 import { formatDateTimeCL } from "../../lib/format";
+import { askErrorMessage } from "../../lib/multidoc";
 import { useWorkspace } from "../../lib/workspace";
+import Sources, { type Source } from "../assistant/Sources";
+import "../assistant/assistant.css";
+import "./conversations.css";
 
 type ConversationSummary = {
   id: string;
@@ -20,15 +26,7 @@ type Turn = {
   role: "user" | "assistant";
   text: string;
   abstained?: boolean;
-  citations?: Array<{
-    document_id: string;
-    document?: string;
-    filename?: string;
-    page?: number;
-    page_number?: number;
-    excerpt?: string;
-    snippet?: string;
-  }>;
+  citations?: Source[];
 };
 
 export default function ConversationsPage() {
@@ -37,9 +35,14 @@ export default function ConversationsPage() {
   const [convs, setConvs] = useState<ConversationSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Deleting is asked on the row itself, and a failure is told there too.
+  const [deletingId, setDeletingId] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -57,7 +60,10 @@ export default function ConversationsPage() {
       const list = (await res.json()) as ConversationSummary[];
       setConvs(list);
       if (list.length > 0 && !selectedId) setSelectedId(list[0].id);
+    } else {
+      setError("No se pudieron cargar tus conversaciones. Recarga la página en un momento.");
     }
+    setLoaded(true);
   }, [orgId, selectedId]);
 
   const loadTurns = useCallback(async () => {
@@ -88,7 +94,7 @@ export default function ConversationsPage() {
       body: JSON.stringify({}),
     });
     if (!res.ok) {
-      setError("No se pudo crear la conversación.");
+      setError("No se pudo empezar otra conversación. Prueba de nuevo en un momento.");
       return;
     }
     const created = (await res.json()) as ConversationSummary;
@@ -107,8 +113,8 @@ export default function ConversationsPage() {
         body: JSON.stringify({ question: question.trim(), top_k: 6 }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || "Error al consultar en la conversación.");
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        setError(askErrorMessage(body.detail));
         return;
       }
       setQuestion("");
@@ -120,12 +126,36 @@ export default function ConversationsPage() {
   }
 
   async function removeConversation(id: string) {
-    if (!orgId) return;
-    const res = await api(`/api/v1/conversations/${id}?organization_id=${orgId}`, { method: "DELETE" });
-    if (res.ok) {
+    if (!orgId || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      const res = await api(`/api/v1/conversations/${id}?organization_id=${orgId}`, { method: "DELETE" });
+      if (!res.ok) {
+        setDeleteError("No se pudo borrar. Prueba de nuevo.");
+        return;
+      }
+      setConvs((all) => all.filter((c) => c.id !== id));
+      setDeletingId("");
       if (selectedId === id) setSelectedId("");
       await loadList();
+    } catch {
+      setDeleteError("No hubo conexión y no se borró. Prueba de nuevo.");
+    } finally {
+      setDeleteBusy(false);
     }
+  }
+
+  function askToDelete(id: string) {
+    setDeleteError(null);
+    setDeletingId(id);
+  }
+
+  function keepConversation(row: Element | null) {
+    setDeletingId("");
+    setDeleteError(null);
+    // Back to where the person was: the menu of that row.
+    requestAnimationFrame(() => row?.querySelector<HTMLElement>("summary")?.focus());
   }
 
   if (ready && !authenticated) {
@@ -144,122 +174,128 @@ export default function ConversationsPage() {
   return (
     <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Historial cifrado"
-        title="Conversaciones documentales"
-        description="Hilos cifrados con AES-GCM por organización y usuario, con trazabilidad hacia las páginas citadas."
+        title="Conversaciones"
+        description="Solo tú las ves, y se guardan cifradas."
         actions={
-          <Link href="/assistant" className="btn">
-            Abrir DocMind Assistant
-          </Link>
+          <button type="button" className="btn-secondary" onClick={() => void createConversation()}>
+            Nueva conversación
+          </button>
         }
       />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
-      <div className="assistant-shell">
-        <aside className="assistant-sidebar">
-          <button type="button" onClick={() => void createConversation()}>
-            Nueva conversación
-          </button>
-          {convs.length === 0 ? (
-            <p style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>Sin hilos guardados.</p>
-          ) : (
-            <ul className="clean-list">
-              {convs.map((c) => (
-                <li key={c.id}>
-                  <div>
+      {!loaded ? (
+        <p>Buscando tus conversaciones</p>
+      ) : convs.length === 0 ? (
+        !error && (
+          <EmptyState
+            title="Aquí quedan tus conversaciones"
+            description="Todavía no tienes ninguna."
+            action={
+              <Link href="/assistant" className="btn">
+                Ir a Preguntar
+              </Link>
+            }
+          />
+        )
+      ) : (
+        <div className="conversations-desk">
+          <ul className="conversations-list" aria-label="Tus conversaciones">
+            {convs.map((c) =>
+              c.id === deletingId ? (
+                <li key={c.id} className="deleting">
+                  <p id="deleting-question">¿Borrar la del {formatDateTimeCL(c.updated_at)}? No se puede recuperar.</p>
+                  {deleteError && <p role="alert" className="doc-failure">{deleteError}</p>}
+                  <div className="toolbar">
                     <button
                       type="button"
-                      className="btn-ghost btn-sm"
-                      style={{
-                        padding: 0,
-                        minHeight: "auto",
-                        color: selectedId === c.id ? "var(--accent)" : "var(--ink-primary)",
-                        fontWeight: selectedId === c.id ? 600 : 400,
-                      }}
-                      onClick={() => setSelectedId(c.id)}
+                      className="btn-danger btn-sm"
+                      aria-describedby="deleting-question"
+                      disabled={deleteBusy}
+                      onClick={() => void removeConversation(c.id)}
                     >
-                      Hilo ({c.messages} mensajes)
+                      {deleteBusy ? "Borrando" : "Borrar"}
                     </button>
-                    <div style={{ fontSize: 11, color: "var(--ink-tertiary)" }}>
-                      {formatDateTimeCL(c.updated_at)}
-                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      aria-describedby="deleting-question"
+                      // The menu that had the focus is gone; start on the harmless answer.
+                      autoFocus
+                      disabled={deleteBusy}
+                      onClick={(e) => keepConversation(e.currentTarget.closest("li"))}
+                    >
+                      Cancelar
+                    </button>
                   </div>
+                </li>
+              ) : (
+                <li key={c.id} className={selectedId === c.id ? "open" : undefined}>
                   <button
                     type="button"
-                    className="btn-ghost btn-sm"
-                    style={{ color: "var(--danger)" }}
-                    onClick={() => void removeConversation(c.id)}
+                    className="btn-ghost"
+                    aria-current={selectedId === c.id ? "true" : undefined}
+                    onClick={() => setSelectedId(c.id)}
                   >
-                    Borrar
+                    <span>{formatDateTimeCL(c.updated_at)}</span>
+                    <span className="quiet">{c.messages === 0 ? "vacía" : count(c.messages, "mensaje", "mensajes")}</span>
                   </button>
+                  <RowMenu label={`Opciones de la conversación del ${formatDateTimeCL(c.updated_at)}`}>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm danger"
+                      aria-label={`Borrar la conversación del ${formatDateTimeCL(c.updated_at)}`}
+                      onClick={() => askToDelete(c.id)}
+                    >
+                      Borrar
+                    </button>
+                  </RowMenu>
                 </li>
-              ))}
-            </ul>
-          )}
-        </aside>
-
-        <section className="assistant-main">
-          <div className="assistant-thread">
-            {turns.length === 0 ? (
-              <EmptyState
-                title="Conversación lista"
-                description="Selecciona o crea una conversación y formula tu pregunta sobre los documentos."
-              />
-            ) : (
-              turns.map((t) => (
-                <div
-                  key={t.seq}
-                  className={`turn-row ${t.role === "user" ? "turn-user" : "turn-assistant"}`}
-                >
-                  <div className="turn-role">
-                    {t.role === "user" ? "Usuario" : "DocMind Assistant"}{" "}
-                    {t.abstained && <Badge tone="warn">Sin evidencia suficiente</Badge>}
-                  </div>
-                  <div className="turn-body">{t.text}</div>
-                  {t.citations && t.citations.length > 0 && (
-                    <div className="stack" style={{ gap: 6, marginTop: 4 }}>
-                      {t.citations.map((c, idx) => {
-                        const docName = c.document || c.filename || "Documento";
-                        const pageNum = c.page ?? c.page_number ?? 1;
-                        const quoteText = c.excerpt || c.snippet || "";
-                        return (
-                          <blockquote key={idx} className="citation-quote">
-                            <strong>
-                              <Link
-                                href={`/documents/${c.document_id}?page=${pageNum}`}
-                                style={{ color: "var(--accent)" }}
-                              >
-                                {docName}, p.{pageNum}
-                              </Link>
-                            </strong>
-                            : {quoteText}
-                          </blockquote>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))
+              ),
             )}
-          </div>
+          </ul>
 
-          <form onSubmit={ask} className="assistant-composer">
-            <textarea
-              rows={2}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Escribe tu consulta de seguimiento..."
-              disabled={!selectedId}
-            />
-            <div className="toolbar" style={{ justifyContent: "flex-end" }}>
-              <button type="submit" disabled={busy || !selectedId || !question.trim()}>
-                {busy ? "Consultando..." : "Enviar"}
-              </button>
-            </div>
-          </form>
-        </section>
-      </div>
+          <section className="conversations-sheet" aria-label="Conversación abierta">
+            {turns.length === 0 ? (
+              <p>Escribe abajo la primera pregunta.</p>
+            ) : (
+              turns.map((t) =>
+                t.role === "user" ? (
+                  <h2 key={t.seq} className="assistant-question">
+                    {t.text}
+                  </h2>
+                ) : (
+                  <div key={t.seq} className="assistant-answer">
+                    <div className="assistant-said">
+                      <p className="assistant-text">{t.text}</p>
+                      {t.abstained && <p className="assistant-unsure">No hay respaldo suficiente. Prueba con otras palabras.</p>}
+                    </div>
+                    <Sources sources={t.citations ?? []} />
+                  </div>
+                ),
+              )
+            )}
+
+            <form onSubmit={ask} className="assistant-ask">
+              <label className="sr-only" htmlFor="conversation-question">Sigue preguntando en esta conversación</label>
+              <textarea
+                id="conversation-question"
+                rows={2}
+                placeholder="Sigue preguntando"
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                disabled={!selectedId}
+              />
+              <div className="toolbar conversations-send">
+                <button type="submit" disabled={busy || !selectedId || !question.trim()}>
+                  {busy ? "Buscando" : "Preguntar"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </AppShell>
   );
 }

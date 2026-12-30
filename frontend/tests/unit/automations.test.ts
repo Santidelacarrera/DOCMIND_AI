@@ -8,9 +8,11 @@ import {
   conditionTypesFor,
   describeAction,
   describeCondition,
+  describeRunDetail,
   emptyAction,
   emptyCondition,
   parseNumberCL,
+  ruleSentence,
   runsPath,
 } from "../../lib/automations.ts";
 
@@ -93,12 +95,55 @@ describe("buildRule", () => {
 
 describe("describe", () => {
   it("names conditions and actions in Spanish", () => {
-    assert.equal(describeCondition({ type: "field", field: "total", op: "gte", number: 5 }, () => ""), "total mayor o igual a 5");
-    assert.equal(describeCondition({ type: "project", project_id: "p" }, () => "Ventas"), "proyecto = Ventas");
-    assert.equal(describeCondition({ type: "approval_outcome", equals: "rejected" }, () => ""), "aprobación rechazada");
+    assert.equal(describeCondition({ type: "field", field: "total", op: "gte", number: 5 }, () => ""), "el total es mayor o igual a 5");
+    assert.equal(describeCondition({ type: "project", project_id: "p" }, () => "Ventas"), "está en el proyecto «Ventas»");
+    assert.equal(describeCondition({ type: "approval_outcome", equals: "rejected" }, () => ""), "se rechazó");
     const names = { workflow: () => "Facturas", webhook: () => "https://example.com/h" };
-    assert.equal(describeAction({ type: "request_approval", workflow_id: "w" }, names), "aprobación con «Facturas»");
-    assert.equal(describeAction({ type: "send_webhook", webhook_id: "h" }, names), "webhook https://example.com/h");
+    assert.equal(describeAction({ type: "request_approval", workflow_id: "w" }, names), "pedir aprobación con el flujo «Facturas»");
+    assert.equal(describeAction({ type: "send_webhook", webhook_id: "h" }, names), "avisar a https://example.com/h");
+  });
+
+  it("says each value the way people read it", () => {
+    const say = (cond: Record<string, unknown>) => describeCondition(cond, () => "");
+    assert.equal(say({ type: "category", equals: "contract" }), "el tipo es «Contrato»");
+    assert.equal(say({ type: "field", field: "fecha_emision", op: "lt", date: "2026-03-01" }), "la fecha de emisión es anterior al 01-03-2026");
+    assert.equal(say({ type: "field", field: "rut_emisor", op: "eq", text: "77.777.777-7" }), "el RUT del emisor es igual a «77.777.777-7»");
+    assert.equal(say({ type: "field", field: "centro_costo", op: "ne", number: 0 }), "«centro_costo» es distinto de 0");
+    assert.equal(say({ type: "low_confidence", min_fields: 1 }), "al menos 1 dato quedó dudoso");
+    assert.equal(say({ type: "low_confidence", threshold: 0.6, min_fields: 2 }), "al menos 2 datos quedaron con menos de 60% de confianza");
+  });
+
+  it("reads a whole rule as one sentence", () => {
+    const names = { project: () => "Ferretería", workflow: () => "Facturas", webhook: () => "https://example.com/h" };
+    assert.equal(
+      ruleSentence(
+        {
+          event: "document.processed",
+          project_id: "p",
+          conditions: [{ type: "category", equals: "invoice" }, { type: "field", field: "total", op: "gt", number: 500000 }],
+          actions: [{ type: "add_tag", tag: "grande" }, { type: "request_approval" }],
+        },
+        names,
+      ),
+      "Cuando se termine de leer un documento en el proyecto «Ferretería», si el tipo es «Factura» y el total es mayor que 500.000, etiquetar el documento como «grande» y pedir aprobación con el flujo que corresponda.",
+    );
+    assert.equal(
+      ruleSentence({ event: "document.failed", project_id: null, conditions: [], actions: [{ type: "add_tag", tag: "x" }] }, names),
+      "Cuando no se pueda leer un documento, etiquetar el documento como «x».",
+    );
+  });
+
+  it("does not invent a name the reader cannot see", () => {
+    const hidden = { project: () => "", workflow: () => "", webhook: () => "" };
+    assert.equal(describeCondition({ type: "project", project_id: "p" }, hidden.project), "está en un proyecto que no puedes ver");
+    assert.equal(describeAction({ type: "request_approval", workflow_id: "w" }, hidden), "pedir aprobación con un flujo ya elegido");
+    assert.equal(describeAction({ type: "send_webhook", webhook_id: "h" }, hidden), "avisar a un webhook registrado");
+  });
+
+  it("puts the detail of a run in words and keeps a code it does not know", () => {
+    assert.equal(describeRunDetail("add_tag:TAGGED; send_webhook:WEBHOOK_INACTIVE"), "Etiqueta puesta; no se avisó: el webhook está apagado");
+    assert.equal(describeRunDetail("conditions: field:FIELD_MISSING, category:CATEGORY_DIFFERENT"), "El documento no trae ese dato; el documento es de otro tipo");
+    assert.equal(describeRunDetail("add_tag:OTRO"), "OTRO");
   });
 });
 
