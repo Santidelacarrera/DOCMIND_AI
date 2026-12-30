@@ -331,6 +331,9 @@ export default function AlertsPage() {
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "un proyecto";
 
   const unread = inbox?.unread_count ?? 0;
+  // With rules and nothing unread, «Estás al día» already says it all.
+  const nothingYet =
+    inbox !== null && rulesLoaded && inbox.items.length === 0 && (rules.length === 0 || !onlyUnread);
 
   return (
     <AppShell current="alerts" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
@@ -360,6 +363,8 @@ export default function AlertsPage() {
                 "Buscando tus avisos"
               ) : unread > 0 ? (
                 <mark>{count(unread, "aviso sin leer", "avisos sin leer")}</mark>
+              ) : nothingYet ? (
+                "Avisos"
               ) : (
                 "Estás al día"
               )}
@@ -383,9 +388,9 @@ export default function AlertsPage() {
               )}
             </div>
           </div>
-          {inbox && rulesLoaded && inbox.items.length === 0 && (
+          {nothingYet && (
             <EmptyState
-              title={onlyUnread ? "No tienes avisos sin leer" : "Todavía no hay avisos"}
+              title="Todavía no hay avisos"
               description={
                 rules.length > 0
                   ? "Llegan cuando un documento cumple una regla."

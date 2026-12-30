@@ -546,8 +546,10 @@ export default function FinancePage() {
                               <span className="printed">{formatRutCL(s.rut)}</span>
                             </th>
                             <td>
-                              <span className="tabular">{formatNumberCL(s.count)}</span>
-                              <span className="finance-unit"> {s.count === 1 ? "documento" : "documentos"}</span>
+                              <span>
+                                <span className="tabular">{formatNumberCL(s.count)}</span>
+                                <span className="finance-unit"> {s.count === 1 ? "documento" : "documentos"}</span>
+                              </span>
                               {s.corrected > 0 && (
                                 <span title={`${count(s.corrected, "corregido", "corregidos")} a mano`}>
                                   <PenTick seed={s.rut} label={`${count(s.corrected, "corregido", "corregidos")} a mano`} />
@@ -565,10 +567,12 @@ export default function FinancePage() {
                           <tr className="finance-unknown">
                             <th scope="row">Sin proveedor</th>
                             <td>
-                              <span className="tabular">{formatNumberCL(summary.unidentified_supplier.count)}</span>
-                              <span className="finance-unit">
-                                {" "}
-                                {summary.unidentified_supplier.count === 1 ? "documento" : "documentos"}
+                              <span>
+                                <span className="tabular">{formatNumberCL(summary.unidentified_supplier.count)}</span>
+                                <span className="finance-unit">
+                                  {" "}
+                                  {summary.unidentified_supplier.count === 1 ? "documento" : "documentos"}
+                                </span>
                               </span>
                             </td>
                             <td />

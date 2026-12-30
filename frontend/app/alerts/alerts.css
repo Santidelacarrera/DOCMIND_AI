@@ -49,6 +49,7 @@
 }
 
 .alerts-list h3 .quiet {
+  display: inline-block;
   margin-left: 12px;
   font-weight: 400;
   letter-spacing: 0;
@@ -144,7 +145,11 @@
     padding: 0;
   }
 
+  .alerts-list h3 a {
+    margin-right: 8px;
+  }
+
   .alerts-list h3 .quiet {
-    margin-left: 8px;
+    margin-left: 0;
   }
 }

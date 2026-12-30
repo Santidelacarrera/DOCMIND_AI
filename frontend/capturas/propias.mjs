@@ -63,7 +63,7 @@ const report = { title: "Informe ejecutivo", template_name: "Ejecutivo", notes: 
 
 const rule = (id, name, kind, params, active = true, project_id = null) => ({ id, name, kind, params, project_id, active, created_at: null, updated_at: null });
 const rules = [ rule("r1", "Vencimientos de la semana", "date_due", { days: 7 }), rule("r2", "Facturas sobre $1.000.000", "field_threshold", { op: "gt", amount: 1000000, field: "monto_total" }, true, "p1"), rule("r3", "Contratos nuevos", "new_document_category", { category: "contract" }, false) ];
-const note = (id, title, body, evidence, document_id, h, read = false) => ({ id, rule_id: "r1", document_id, title, body, payload: { evidence }, created_at: new Date(now - h * 3600e3).toISOString(), read_at: read ? now.toISOString() : null });
+const note = (id, title, body, evidence, document_id, h, read = false) => ({ id, rule_id: "r1", document_id, title, body, payload: { evidence, rule_name: title.split(': ')[1] }, created_at: new Date(now - h * 3600e3).toISOString(), read_at: read ? now.toISOString() : null });
 const notes = [
   note("n1", "Vencimiento próximo: Vencimientos de la semana", `El campo «fecha_vencimiento» de «factura-1846-maderas-del-sur.pdf» vence el ${cl(plus(3))} (en 3 días).`, [{ field: "fecha_vencimiento", value: plus(3), page: 1, snippet: "Vencimiento: 2 de enero de 2027" }], "d1", 2),
   note("n2", "Alerta de monto: Facturas sobre $1.000.000", "El campo «monto_total» de «factura-0932-molino-san-jose.pdf» vale $1.142.000, mayor que $1.000.000.", [{ field: "monto_total", value: "1.142.000", page: 2, snippet: "Total 1.142.000" }], "d5", 20),
