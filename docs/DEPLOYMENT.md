@@ -1,6 +1,6 @@
 # Deployment
 
-`docker-compose.yml` is development-only. Staging uses `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` with secrets injected by the platform; it must set `ENVIRONMENT=staging`, `COOKIE_SECURE=true`, `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, exact `CORS_ORIGINS`, and `ANTIVIRUS_PROVIDER=clamav`. Run `alembic upgrade head` before rolling API and worker replicas.
+`docker-compose.yml` is development-only. Staging uses `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` with secrets injected by the platform; it must set `ENVIRONMENT=staging`, `COOKIE_SECURE=true`, `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, and exact `CORS_ORIGINS`. The overlay sets `ANTIVIRUS_PROVIDER=clamav` and brings a `clamav` service. Its one-shot `migrate` service runs `alembic upgrade head` before the API, worker and scheduler start; on any other platform run that command as its own release step.
 
 Production requires managed PostgreSQL and Redis, private encrypted object storage, ClamAV (or an equivalent provider implementation), TLS termination/reverse proxy, secret manager, centralized structured logs/metrics and alerting. The application sets browser security headers; the ingress owns certificates, TLS redirects and request-size limits.
 
@@ -21,15 +21,16 @@ Cada paso indica si se ejecutó tal cual en el sandbox. Lo marcado como **no ver
 | `COOKIE_SECURE` | `true` | Sí |
 | `CORS_ORIGINS` | Origen HTTPS exacto | Sí |
 | `FRONTEND_BASE_URL` | URL HTTPS | Sí |
-| `STORAGE_PROVIDER` | `s3` con `S3_BUCKET`, `S3_REGION`, `S3_KMS_KEY_ID` | Sí (`local` se rechaza) |
-| `ANTIVIRUS_PROVIDER` | `clamav` | Sí (`disabled` se rechaza) |
+| `STORAGE_PROVIDER` | `s3` con `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID` y `AWS_SECRET_ACCESS_KEY` | Sí (`local` se rechaza) |
+| `S3_KMS_KEY_ID` | Clave KMS para `SSE-KMS` | No la exige el arranque; recomendada |
+| `ANTIVIRUS_PROVIDER`, `CLAMAV_HOST`, `CLAMAV_PORT` | `clamav` y la dirección de clamd (`clamav:3310` con Compose) | Sí (`disabled` se rechaza) |
+| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant gestionado o detrás de TLS: `https://` y clave. El `qdrant` de Compose va por http y se rechaza | Solo si se usa `/ask`; vacío lo desactiva |
+| `MIGRATION_DATABASE_URL` | Conexión del dueño de las tablas | Con RLS activa, y solo en el paso o servicio que migra |
+| `OCR_LANGUAGES` | `spa+eng` | No: la imagen ya trae ese valor. No la dejes en `eng` |
 | `SMTP_HOST` | servidor SMTP | Sí |
-| `CONTEXTRAG_SYNC_ENABLED` | `false` por defecto | No |
-| `CONTEXTRAG_URL`, `CONTEXTRAG_KEYS_FILE`, `CONTEXTRAG_ALLOWED_HOSTS` | solo si la sincronización está activa | Sí si `true` |
-| `CONTEXTRAG_CONTENT_MODE` | `masked` (por defecto) | `raw` se rechaza en staging/producción |
 | `STORAGE_RECONCILE_DELETE` | `false` por defecto | Dejar en `false` salvo decisión explícita |
 
-Ver `.env.example` para la lista completa y los valores de desarrollo.
+Ver `.env.example` para la lista completa y los valores de desarrollo. Las variables `CONTEXTRAG_*` ya no existen y se ignoran.
 
 ### Local, verificado (sandbox)
 
@@ -41,18 +42,19 @@ Ver `.env.example` para la lista completa y los valores de desarrollo.
 
 ### No verificado
 
-* **Celery beat, ventanas largas.** Beat sí se ha ejecutado localmente con Redis y PostgreSQL reales (`backend/scripts/beat_smoke.sh`): `deliver-contextrag-events` (30 s), `recover-stuck-jobs` y `process-vector-deletions` (60 s) se enviaron y terminaron con éxito. **No observado:** `purge-expired-data` y `reconcile-contextrag` (3600 s) y `reconcile-storage` (86400 s), porque la ventana de la prueba fue de 75 s. Su lógica sí está probada a mano y en `tests/test_periodic_tasks.py`. Ver `docs/EXTERNAL_DEPENDENCIES.md`.
-* Despliegue en staging con `docker compose -f docker-compose.yml -f docker-compose.prod.yml`. No ejecutado: el daemon de Docker se arrancó en el sandbox y se usaron contenedores sueltos (PostgreSQL 17, Qdrant, ClamAV, SMTP y S3 de prueba) para las pruebas en vivo, pero la composición completa no se ha levantado. Ver `docs/EXTERNAL_DEPENDENCIES.md`.
-* Migraciones contra PostgreSQL 17 (el de CI).
-* Object storage S3 real, ClamAV real, SMTP real.
+* **Celery beat, ventanas largas.** Comprobación del 2026-10-27, con las tareas de entonces (las de ContextRAG ya no existen; las actuales están en `beat_schedule`, `backend/app/worker.py`). Beat sí se ha ejecutado localmente con Redis y PostgreSQL reales (`backend/scripts/beat_smoke.sh`): `deliver-contextrag-events` (30 s), `recover-stuck-jobs` y `process-vector-deletions` (60 s) se enviaron y terminaron con éxito. **No observado:** `purge-expired-data` y `reconcile-contextrag` (3600 s) y `reconcile-storage` (86400 s), porque la ventana de la prueba fue de 75 s. Su lógica sí está probada a mano y en `tests/test_periodic_tasks.py`. Ver `docs/EXTERNAL_DEPENDENCIES.md`.
+* Despliegue en staging con `docker compose -f docker-compose.yml -f docker-compose.prod.yml`. No ejecutado: el daemon de Docker se arrancó en el sandbox y se usaron contenedores sueltos (PostgreSQL 17, Qdrant, ClamAV, SMTP y S3 de prueba) para las pruebas en vivo, pero la composición completa no se ha levantado. Tampoco se han ejecutado los servicios `migrate` y `clamav` del overlay: el CI solo valida que el archivo es correcto. Ver `docs/EXTERNAL_DEPENDENCIES.md`.
+* Object storage S3 real y SMTP real con TLS. ClamAV se probó con un contenedor 1.4 (`docs/EXTERNAL_DEPENDENCIES.md`), pero no la actualización de firmas a lo largo del tiempo.
+* Las migraciones contra PostgreSQL 17 sí se aplican en cada CI (job `e2e`, base vacía); no se han aplicado sobre una base con datos reales.
 
 ### Orden de despliegue
 
-1. Migraciones: `alembic upgrade head`, una sola vez, antes de arrancar réplicas.
+1. Migraciones: `alembic upgrade head`, una sola vez, antes de arrancar réplicas. Con el overlay lo hace el servicio `migrate`, del que dependen los demás; con RLS activa necesita `MIGRATION_DATABASE_URL`.
 2. **Modelos locales** (una vez, y de nuevo al cambiar `EMBEDDING_MODEL` o `RERANK_MODEL`). La imagen incluye `fastembed` pero no los ficheros del modelo, que van al volumen `models` montado en `/opt/models` (solo lectura en `api` y `worker`):
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm      -e EMBEDDING_LOCAL_FILES_ONLY=false -v docmind_models:/opt/models:rw      api python scripts/fetch_models.py
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --no-deps -e EMBEDDING_LOCAL_FILES_ONLY=false -v docmind_models:/opt/models:rw api python scripts/fetch_models.py
    ```
+   `docmind_models` vale para un proyecto de Compose llamado `docmind`; con otro nombre es `<proyecto>_models` (`docker volume ls`).
    El script descarga el modelo (público, sin credenciales) y lo vuelve a cargar sin red. Si sale con un código distinto de 0, no hay que arrancar: sin el modelo, la API no puede indexar ni responder.
    **Verificado** el 2026-11-12 con la imagen de producción: el modelo multilingüe y `bge-reranker-v2-m3-int8` se cargan con `--network none`.
 3. API y workers.
@@ -102,13 +104,30 @@ Probado sin red (`tests/test_vertex_provider.py`): endpoint regional y global, t
 
 * `/metrics` sin autenticación: restringirlo en el ingress. Las etiquetas usan la plantilla de ruta; las rutas no coincidentes se agrupan como `unmatched` (verificado con `tests/test_metrics_labels.py`).
 * Logs JSON por stdout. Los mensajes de excepción no se registran, solo los marcos y los tipos.
-* `GET /api/v1/contextrag/events` para administradores de cada organización.
 
 ---
 
+## Railway
+
+La producción prevista es Railway. Esto es lo que se sabe por el repositorio y lo que no:
+
+* **No hay configuración de Railway en el repositorio** (ni `railway.json` ni `railway.toml`), y `docker-compose.prod.yml` no describe Railway. Los servicios `migrate` y `clamav` del overlay no aparecen allí solos.
+* `backend/Dockerfile` no define comando de arranque. Cada servicio (`api`, `worker`, `scheduler`) necesita el suyo; sirven de referencia los de `docker-compose.prod.yml` (`api`, `worker`, `migrate`) y `docker-compose.yml` (`scheduler`).
+* Un servicio construido con `backend/Dockerfile` trae español e inglés para el OCR y `OCR_LANGUAGES=spa+eng`. Una variable `OCR_LANGUAGES` definida en Railway la reemplaza.
+* Migraciones: [rls/ACTIVATION_RAILWAY.md](rls/ACTIVATION_RAILWAY.md), paso 2, describe un servicio `migrate` con la misma imagen y el comando `alembic upgrade head`. El orden respecto de `api`, `worker` y `scheduler` no lo garantiza nada del repositorio.
+* Antivirus: hace falta un clamd accesible desde `api` por la red privada (`CLAMAV_HOST`, `CLAMAV_PORT`), con 3 a 4 GB de memoria y un volumen para las firmas.
+
+**Comprobaciones del propietario en Railway** (pendientes; el repositorio no permite saberlo):
+
+1. Que `api`, `worker` y `scheduler` se construyen con `backend/Dockerfile` y no con otro constructor. En la consola de `worker`, `tesseract --list-langs` debe listar `spa`.
+2. Si existe la variable `OCR_LANGUAGES` y qué valor tiene.
+3. Qué corre hoy las migraciones y en qué momento. `alembic current` debe decir `(head)`.
+4. A qué clamd apunta `CLAMAV_HOST` y si responde.
+5. Que `QDRANT_URL` empieza por `https://` y tiene clave, o está vacía a propósito.
+
 ## Compose overlay networks
 
-`docker-compose.prod.yml` puts the bundled `db`/`redis` on an internal `backend` network without egress, while `api` and `worker` also join `edge` for outbound traffic to object storage, the LLM provider and ClamAV. Set `REDIS_PASSWORD` and use it in `REDIS_URL`. Prefer managed PostgreSQL/Redis in production; the bundled services are for single-host staging.
+`docker-compose.prod.yml` puts the bundled `db`/`redis` on an internal `backend` network without egress, while `api` and `worker` also join `edge` for outbound traffic to object storage and the LLM provider. `clamav` lives on `edge` because it downloads its signatures; `migrate` joins both so it can reach a managed database. Set `REDIS_PASSWORD` and use it in `REDIS_URL`. Prefer managed PostgreSQL/Redis in production; the bundled services are for single-host staging.
 
 ---
 Relacionado: [[empresa]]

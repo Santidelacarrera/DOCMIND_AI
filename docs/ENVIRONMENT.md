@@ -11,16 +11,19 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `METRICS_TOKEN` | Bearer opcional para proteger `/metrics` junto al filtro de red | Token aleatorio si `/metrics` es alcanzable |
 | `COOKIE_SECURE`, `CORS_ORIGINS` | Cookies solo HTTPS, orígenes permitidos | `true`, solo `https://` |
 | `NEXT_PUBLIC_API_URL` (web) | Origen de la API que usa la web y que entra en su política de seguridad de contenido. Se fija al compilar la imagen `web` (argumento de build), así que hay que reconstruirla al cambiarlo, y conviene definir el mismo valor en el servicio web. Tiene que ser un origen sin ruta y https, salvo hacia la misma máquina: `localhost`, `127.0.0.1` o `[::1]`. Si no lo es, el build falla con el motivo | `https://api.ejemplo.cl` |
-| `ANTIVIRUS_PROVIDER` | `disabled` / `clamav` | `clamav` (obligatorio en staging/producción) |
+| `ANTIVIRUS_PROVIDER` | `disabled` / `clamav` | `clamav` (obligatorio en staging/producción; `docker-compose.prod.yml` lo fija) |
+| `CLAMAV_HOST`, `CLAMAV_PORT` | Dirección de clamd. Si no responde, las subidas se rechazan (503 `ANTIVIRUS_UNAVAILABLE`) | `clamav` y `3310` con el servicio de `docker-compose.prod.yml` |
 | `DATABASE_URL`, `REDIS_URL` | Conexiones | Servicios gestionados, con TLS y contraseña; usuario de base de datos sin superusuario ni `BYPASSRLS` |
 | `RLS_ENFORCED` | RLS fase 3 (ADR-004): `DATABASE_URL` es `docmind_app` y `/ready` responde 503 `RLS_ROLE_UNSAFE` si ese rol es superusuario, tiene `BYPASSRLS` o es dueño de tablas | `true` tras el periodo de prueba en staging |
 | `DATABASE_SYSTEM_URL` | Conexión `docmind_system` solo para las tareas de mantenimiento entre organizaciones. Obligatoria con `RLS_ENFORCED=true`; vacía, se usa `DATABASE_URL` | Credenciales propias, distintas de las de la app |
+| `MIGRATION_DATABASE_URL` | Conexión del dueño de las tablas, solo para Alembic. Vacía, Alembic usa `DATABASE_URL` | Necesaria con RLS activa. Solo en el servicio o paso que migra (`migrate`), nunca en `api`, `worker` ni `scheduler` |
 
 ## Documentos y procesamiento
 
 | Variable | Qué hace |
 |---|---|
-| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES`, `OCR_LANGUAGES` | Límites de subida, OCR e idiomas Tesseract (`eng`, `spa+eng`) |
+| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES` | Límites de subida y de páginas con OCR |
+| `OCR_LANGUAGES` | Idiomas de Tesseract separados por `+`. `spa+eng` en la imagen del backend y en `.env.example`; sin la variable y fuera de la imagen, `eng`. Cada idioma debe estar instalado (`tesseract --list-langs`): si falta uno, el documento escaneado falla con `OCR_LANGUAGE_MISSING`, sin reintentos, y el log del worker dice cuál |
 | `LLM_PROVIDER` | `mock` (desarrollo), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
 | `VERTEX_PROJECT`, `VERTEX_LOCATION`, `VERTEX_MODEL` | Proyecto de Google Cloud, región (`southamerica-east1` deja los datos en São Paulo; `global` usa el endpoint global) y modelo (vacío = `GEMINI_MODEL`). Credenciales: Application Default Credentials de una cuenta de servicio, nunca una clave en `.env` |
 | `GEMINI_INPUT_PRICE_PER_1M`, `GEMINI_OUTPUT_PRICE_PER_1M` | Precios vigentes, también para `vertex`: alimentan `estimated_cost` y la métrica `docmind_llm_estimated_cost_total` |
@@ -34,7 +37,7 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 
 | Variable | Qué hace |
 |---|---|
-| `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` | Índice vectorial. Vacío desactiva `/ask` (503) |
+| `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` | Índice vectorial. Vacío desactiva `/ask` (503). En staging/producción `QDRANT_URL` debe ser `https://` y llevar clave: el `qdrant` de Compose va por http, así que se usa uno gestionado o detrás de TLS |
 | `EMBEDDING_PROVIDER` | `hashing` (desarrollo, léxico, rechazado en staging/producción), `local` (fastembed), `openai` (externo, requiere `EMBEDDING_ALLOW_EXTERNAL` y `EMBEDDING_ALLOWED_HOSTS`) |
 | `EMBEDDING_MODEL` | Por defecto el multilingüe MiniLM. Cambiarlo sobre un índice existente se rechaza (`EMBEDDING_MODEL_MISMATCH`) |
 | `ASK_MIN_EVIDENCE_COVERAGE` | Cobertura léxica mínima de la pregunta para responder (0,5, ADR-002) |

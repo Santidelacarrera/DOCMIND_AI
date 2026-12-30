@@ -18,7 +18,7 @@ QUEUED ──claim──▶ PROCESSING ─▶ OCR_PROCESSING ─▶ EXTRACTING �
 | Situation | Behaviour | Code |
 |---|---|---|
 | Storage / LLM transient (I/O error, 5xx, rate limit, connection) | job back to `QUEUED`, `retry_count+1`, exponential backoff, up to 3 retries | `PROCESSING_RETRY` → then `STORAGE_UNAVAILABLE` / `LLM_UNAVAILABLE` |
-| Permanent (corrupt/encrypted/too long PDF, missing object, request refused, OCR failure, invalid LLM answer) | `FAILED` immediately, no retry | `DOCUMENT_INVALID`, `PDF_ENCRYPTED`, `PDF_PAGE_LIMIT_EXCEEDED`, `STORAGE_OBJECT_MISSING`, `OCR_FAILED`, `LLM_REQUEST_FAILED`, `LLM_SCHEMA_INVALID` |
+| Permanent (corrupt/encrypted/too long PDF, missing object, request refused, OCR failure, invalid LLM answer) | `FAILED` immediately, no retry | `DOCUMENT_INVALID`, `PDF_ENCRYPTED`, `PDF_PAGE_LIMIT_EXCEEDED`, `STORAGE_OBJECT_MISSING`, `OCR_FAILED`, `OCR_LANGUAGE_MISSING`, `LLM_REQUEST_FAILED`, `LLM_SCHEMA_INVALID` |
 | Soft time limit (`PROCESSING_TIMEOUT_SECONDS − 15 s`) | `FAILED` | `PROCESSING_TIMEOUT` |
 | Worker dies mid-job | after `STUCK_JOB_SECONDS` the recovery task re-enqueues it | – |
 | Broker message lost (Redis flushed, crash between commit and enqueue, broker down at upload) | after `QUEUED_STUCK_SECONDS` the recovery task re-enqueues it | – |
