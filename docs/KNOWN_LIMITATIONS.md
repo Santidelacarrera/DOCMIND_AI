@@ -21,7 +21,7 @@ Lo que DocMind AI **no** garantiza ni da por validado en producción hoy.
 
 ## Operación y producto
 
-* **Cobros reales sin traducción de eventos.** Con `BILLING_LIVE_ENABLED=true`, el webhook de facturación solo entiende el formato propio de DOCMIND: un evento real de Stripe, Mercado Pago o Transbank se rechaza (falla cerrado, no da de alta un plan por error). Falta traducir el formato de cada pasarela antes de activar cobros ([`BILLING_INTEGRATION.md`](BILLING_INTEGRATION.md), «Formato de los eventos»).
+* **Cobros reales sin probar con ninguna pasarela.** Los avisos de Mercado Pago ya se leen, probados solo contra una API simulada; faltan la prueba con cuentas de prueba y los pendientes de [`BILLING_INTEGRATION.md`](BILLING_INTEGRATION.md), sección 5 (entre ellos, que cambiar de plan no cancela la suscripción anterior). Los eventos reales de Stripe y Transbank todavía se rechazan: falla cerrado, no da de alta un plan por error.
 * **Servicios de infraestructura.** Almacenamiento S3 con SSE-KMS, SMTP, Alertmanager y backups automáticos están documentados y probados localmente; su configuración en cada entorno se sigue fuera de este repositorio.
 * **Qdrant sin respaldo binario automático:** los vectores se reconstruyen reprocesando o con [`scripts/reindex_vectors.py`](../backend/scripts/reindex_vectors.py).
 * **Visor sin renderizado nativo de `.docx`:** Word y hojas/presentaciones muestran texto extraído y ofrecen descarga del original; la paginación de Word sin saltos explícitos es estimada.
