@@ -5,10 +5,10 @@ import "./landing.css";
 
 // Made up: the RUTs are repeated digits. The last row is the invoice at the top of the page.
 const SHEET_ROWS = [
-  ["55.555.555-5", "20.418", "02-12-2026", "84.034", "15.966", "100.000"],
+  ["55.555.555-5", "20418", "02-12-2026", "84.034", "15.966", "100.000"],
   ["88.888.888-8", "731", "09-12-2026", "312.000", "59.280", "371.280"],
-  ["66.666.666-6", "5.207", "15-12-2026", "1.250.000", "237.500", "1.487.500"],
-  ["77.777.777-7", "1.846", "18-12-2026", "497.540", "94.533", "592.073"],
+  ["66.666.666-6", "5207", "15-12-2026", "1.250.000", "237.500", "1.487.500"],
+  ["77.777.777-7", "1846", "18-12-2026", "497.540", "94.533", "592.073"],
 ];
 
 export default function HomePage() {
@@ -115,7 +115,7 @@ export default function HomePage() {
               <p>A Excel o CSV, una fila por documento, para cargarlo donde ya trabajas.</p>
             </li>
           </ol>
-          <figure className="grid-sheet">
+          <figure className="grid-sheet" tabIndex={0} aria-label="Planilla de ejemplo">
             <table>
               <thead>
                 <tr>

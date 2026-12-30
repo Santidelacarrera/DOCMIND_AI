@@ -474,8 +474,8 @@
 }
 
 .offices > div {
-  min-height: 250px;
-  padding: 34px 36px 40px;
+  min-height: 214px;
+  padding: 34px 36px 36px;
   background: var(--paper);
   box-shadow: 0 1px 1px rgba(80, 60, 0, 0.2), 0 26px 34px -28px rgba(80, 60, 0, 0.7);
 }
@@ -635,7 +635,16 @@
     font-size: 14px;
   }
 
+  .landing-top .brand-mark {
+    font-size: 19px;
+  }
+
   .landing-top nav {
-    gap: 14px;
+    gap: 12px;
+    font-size: 16px;
+  }
+
+  .landing-top .btn {
+    padding-inline: 11px;
   }
 }

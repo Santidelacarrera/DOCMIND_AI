@@ -99,6 +99,8 @@ input,
 select,
 textarea {
   word-spacing: inherit;
+  font-variant-numeric: inherit;
+  text-rendering: inherit;
 }
 
 ::selection {
@@ -154,6 +156,7 @@ code,
 pre {
   font-family: var(--font-mono);
   font-size: 0.88em;
+  word-spacing: 0;
 }
 
 code {
@@ -1102,6 +1105,11 @@ mark {
 .field:not(.low-confidence) .field-edit input:not(:hover, :focus) {
   border-color: transparent;
   padding-inline: 0;
+}
+
+.field:not(.low-confidence) :is(input, button) {
+  min-height: 34px;
+  padding-block: 4px;
 }
 
 .field-source {
