@@ -18,7 +18,7 @@ from app import clause_compare, report_render, rut
 from app.api_support import neutralize_formula, strip_xml_illegal
 from app.ingestion.answering import ABSTENTION, terms
 from app.ingestion.entities import RuleConfig, RuleEntityDetector
-from app.ingestion.pii import es_dni_ok, phone_ok
+from app.ingestion.pii import EMAIL_PATTERN, es_dni_ok, phone_ok
 from app.rag import conflicts as conflict_detection
 from app.rag.safety import has_active_content
 from app.rag.text import split_sentences
@@ -156,12 +156,14 @@ _DATE_RE = re.compile(
     r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:de\s+)?\d{4})\b",
     re.IGNORECASE,
 )
+# Amount with a currency before or after it. The groups of three digits are capped at eight
+# (amounts up to the 10^26 range), so the work per starting position stays bounded.
 _AMOUNT_RE = re.compile(
-    r"(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN|\$|€|£)\s*-?\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?"
-    r"|-?\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN)\b",
+    r"(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN|\$|€|£)\s*-?\d{1,3}(?:[.,\s]\d{3}){0,8}(?:[.,]\d{1,2})?"
+    r"|-?\d{1,3}(?:[.,\s]\d{3}){0,8}(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CLP|UF|MXN|ARS|PEN)\b",
     re.IGNORECASE,
 )
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+_EMAIL_RE = EMAIL_PATTERN  # one bounded definition shared with PII masking
 _PHONE_RE = re.compile(r"(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,5}(?!\w)")
 _DNI_RE = re.compile(r"\b(?:\d{8}|[XYZxyz]\d{7})[- ]?[A-Za-z]\b")
 

@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Rendimiento de patrones con textos largos y encabezado repetido en CSV
+- Patrón de correo acotado: el del enmascarado de datos personales y el de extracción de entidades es ahora uno solo (`pii.EMAIL_PATTERN`) con cada parte acotada (parte local hasta 64, cada etiqueta del dominio hasta 63, hasta 30 etiquetas antes del TLD, TLD hasta 63), así que el tiempo crece en línea con el largo del texto. Un correo que empieza justo donde termina otro se sigue encontrando.
+- `pii.detect()` más rápido: la elección entre hallazgos que se solapan busca con bisección en vez de comparar cada uno con todos los ya elegidos; el resultado es el mismo.
+- Patrón de montos acotado: en `intelligence._AMOUNT_RE` los grupos de tres dígitos llegan hasta ocho; los montos habituales se encuentran igual que antes.
+- Tope del encabezado repetido en CSV: el encabezado va entero en la primera página y en las siguientes se repite recortado a unos 200 caracteres en un límite de columna, con la marca ` …`. Un encabezado corto se repite igual que antes. Las filas no se cortan.
+- Campos muy largos en CSV: un archivo que el lector de CSV rechaza (por ejemplo, un campo sobre su límite de tamaño) devuelve `DOCUMENT_INVALID` en vez de un error inesperado. El límite del lector no cambia.
+
 ### Datos personales: RUT y otros identificadores escritos con dígitos no ASCII (notas 156 y 157)
 - El enmascarado de datos personales valida RUT, tarjetas, IBAN, documentos de identidad, IP y teléfonos con sus dígitos pasados a ASCII (dígitos árabes, de ancho completo y otros dígitos decimales), sin cambiar el texto que se enmascara. Un RUT válido escrito con cuerpo en dígitos árabes, todo en dígitos árabes o en ancho completo se enmascara igual que en ASCII, la verificación posterior también lo encuentra y el mismo RUT da el mismo seudónimo se escriba como se escriba. `app/rut.py` sigue aceptando solo dígitos ASCII.
 - Tributario: un RUT con dígitos que no son ASCII ahora dice que no tiene forma de RUT, en vez de un mensaje confuso sobre el dígito verificador.

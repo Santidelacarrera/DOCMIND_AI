@@ -9,6 +9,7 @@ hosted service) -- its spans go through exactly the same masking and verificatio
 Masking is irreversible by design: no mapping from placeholder to value is kept.
 """
 
+import bisect
 import hashlib
 import hmac
 import re
@@ -97,11 +98,20 @@ class Rule:
     priority: int = 0  # higher wins when spans overlap and have the same length
 
 
+# E-mail address. Every part has an upper bound (local part 64, each domain label 63, at most
+# thirty labels before the TLD, TLD 63) so the work per starting position stays constant and the
+# scan of a long text without spaces stays linear. No lookbehind: an address that starts right
+# where another one ends is still found.
+EMAIL_PATTERN = re.compile(
+    r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,29}\.[A-Za-z]{2,63}"
+)
+
+
 RULES: tuple[Rule, ...] = (
     Rule("SECRET", re.compile(r"\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}"
                               r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
                               r"|xox[abprs]-[A-Za-z0-9-]{10,})\b"), priority=9),
-    Rule("EMAIL", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), priority=8),
+    Rule("EMAIL", EMAIL_PATTERN, priority=8),
     Rule("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z\d]{4}){2,7}(?:[ ]?[A-Z\d]{1,4})?\b"), iban_ok, 7),
     Rule("CREDIT_CARD", re.compile(r"(?<![\w-])(?:\d[ -]?){13,19}(?![\w-])"), luhn_ok, 6),
     Rule("ES_NATIONAL_ID", re.compile(r"\b(?:\d{8}|[XYZxyz]\d{7})[- ]?[A-Za-z]\b"),
@@ -127,10 +137,18 @@ def detect(text: str, extra: Sequence[EntityDetector] = ()) -> list[Span]:
     for detector in extra:
         candidates.extend((s, 5) for s in detector.detect(text))
     candidates.sort(key=lambda c: (-(c[0].end - c[0].start), -c[1], c[0].start))
+    # Spans already taken never overlap each other, so kept ordered by (start, end) their ends
+    # never decrease: a candidate overlaps one of them exactly when the last taken span that
+    # starts before the candidate ends reaches past the candidate's start. One binary search per
+    # candidate instead of a comparison against every span already taken.
     chosen: list[Span] = []
+    taken: list[tuple[int, int]] = []
     for span, _ in candidates:
-        if all(span.end <= o.start or span.start >= o.end for o in chosen):
-            chosen.append(span)
+        k = bisect.bisect_left(taken, (span.end,))
+        if k and taken[k - 1][1] > span.start:
+            continue
+        bisect.insort(taken, (span.start, span.end))
+        chosen.append(span)
     return sorted(chosen, key=lambda s: s.start)
 
 
