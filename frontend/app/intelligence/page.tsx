@@ -26,6 +26,7 @@ import {
   splitDiff,
   STATUS_LABEL,
   visibleClauses,
+  wordsApart,
 } from "../../lib/compare";
 import { count, fieldLabel, toShown } from "../../lib/fieldLabels";
 import { translateStatus } from "../../lib/format";
@@ -102,7 +103,10 @@ function ClauseSheet({
   return (
     <div className="intelligence-sheet">
       <div className="intelligence-sheet-head">
-        <span className="printed">{filename}</span>
+        <span>
+          <span className="printed">{filename}</span>
+          {which === "before" && ", la base"}
+        </span>
         {side && (
           <Link href={pageHref(documentId, side.page)} className="back-link">
             {pageLabel(side)}
@@ -272,7 +276,13 @@ function Contradiction({ item }: { item: ConflictItem }) {
                   <span>Página {source.page ?? 1}</span>
                 )}
               </div>
-              {source.text && <p className="intelligence-text">{source.text}</p>}
+              {source.text && (
+                <p className="intelligence-text">
+                  {wordsApart(source.text, item.sources?.[idx === 0 ? 1 : 0]?.text ?? source.text).map((run, n) => (
+                    <span key={n}>{run.other ? <mark>{run.text}</mark> : run.text} </span>
+                  ))}
+                </p>
+              )}
             </div>
           ))}
         </div>

@@ -29,6 +29,10 @@
   margin-top: 18px;
 }
 
+.stack.risks-result {
+  gap: 34px;
+}
+
 .risks-group {
   display: flex;
   flex-wrap: wrap;

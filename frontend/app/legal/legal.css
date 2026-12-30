@@ -55,6 +55,10 @@
   font-weight: 600;
 }
 
+.legal-what .tabular {
+  white-space: nowrap;
+}
+
 .legal-phrase {
   font-family: var(--font-printed);
   font-size: 15.5px;

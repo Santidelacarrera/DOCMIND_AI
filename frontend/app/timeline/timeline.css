@@ -68,7 +68,7 @@
 .timeline-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 2px 14px;
 }
 
@@ -92,6 +92,16 @@
   padding: 9px 14px;
   background: var(--desk);
   scroll-margin-top: 24px;
+}
+
+div.timeline-today {
+  margin-top: 26px;
+}
+
+.timeline-doc {
+  margin-left: 12px;
+  font-size: 14px;
+  color: var(--ink-tertiary);
 }
 
 .timeline-today + .timeline-event {
@@ -118,6 +128,11 @@
 }
 
 @media (max-width: 560px) {
+  .timeline-doc {
+    display: block;
+    margin-left: 0;
+  }
+
   .timeline-event {
     grid-template-columns: minmax(0, 1fr);
   }

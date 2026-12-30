@@ -42,13 +42,13 @@ const CATEGORIES = [
 ];
 
 /** Where today falls between what already happened and what is coming. */
-function TodayLine({ today }: { today: string }) {
+function TodayLine({ today, as: Tag = "li" }: { today: string; as?: "li" | "div" }) {
   return (
-    <li id="hoy" className="timeline-today">
+    <Tag id="hoy" className="timeline-today">
       <strong>
         Hoy, <span className="tabular">{formatDateCL(today)}</span>
       </strong>
-    </li>
+    </Tag>
   );
 }
 
@@ -74,8 +74,7 @@ function TimelineRow({ event: ev }: { event: TimelineEvent }) {
             {doc.filename}
             {ev.page ? `, página ${ev.page}` : ""}
           </Link>
-          <span className="quiet">
-            {" "}
+          <span className="timeline-doc">
             {[translateCategory(doc.category), doc.project_name].filter(Boolean).join(", ")}
           </span>
         </p>
@@ -185,6 +184,7 @@ export default function TimelinePage() {
   const firstAhead = firstFromToday(events, today);
   // With more events to load, "today" may still be further on.
   const todayAtEnd = events.length > 0 && !firstAhead && !meta?.has_more;
+  const thisMonth = today.slice(0, 7);
 
   return (
     <AppShell current="timeline" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
@@ -214,9 +214,9 @@ export default function TimelinePage() {
               </select>
             </label>
             <label>
-              Qué pasó
+              Tipo de fecha
               <select value={draft.eventType} onChange={(e) => set("eventType", e.target.value)}>
-                <option value="">Todo</option>
+                <option value="">Todas</option>
                 {(meta?.event_types ?? EVENT_TYPE_OPTIONS).map((t) => (
                   <option key={t.code} value={t.code}>
                     {t.label}
@@ -306,20 +306,29 @@ export default function TimelinePage() {
                 </a>
               )}
             </div>
-            {groups.map((group, index) => (
-              <section key={group.key} className="timeline-month" aria-labelledby={`mes-${group.key}`}>
-                <h3 id={`mes-${group.key}`}>{group.label}</h3>
-                <ol className="timeline-events">
-                  {group.events.map((ev) => (
-                    <Fragment key={ev.id}>
-                      {ev.id === firstAhead && <TodayLine today={today} />}
-                      <TimelineRow event={ev} />
-                    </Fragment>
-                  ))}
-                  {todayAtEnd && index === groups.length - 1 && <TodayLine today={today} />}
-                </ol>
-              </section>
-            ))}
+            {groups.map((group, index) => {
+              // Today goes between two months unless one of them is this month.
+              const before = group.key > thisMonth && group.events[0].id === firstAhead;
+              const last = todayAtEnd && index === groups.length - 1;
+              return (
+                <Fragment key={group.key}>
+                  {before && <TodayLine today={today} as="div" />}
+                  <section className="timeline-month" aria-labelledby={`mes-${group.key}`}>
+                    <h3 id={`mes-${group.key}`}>{group.label}</h3>
+                    <ol className="timeline-events">
+                      {group.events.map((ev) => (
+                        <Fragment key={ev.id}>
+                          {ev.id === firstAhead && !before && <TodayLine today={today} />}
+                          <TimelineRow event={ev} />
+                        </Fragment>
+                      ))}
+                      {last && group.key === thisMonth && <TodayLine today={today} />}
+                    </ol>
+                  </section>
+                  {last && group.key !== thisMonth && <TodayLine today={today} as="div" />}
+                </Fragment>
+              );
+            })}
             {meta?.has_more && (
               <button
                 type="button"

@@ -156,6 +156,10 @@
   vertical-align: top;
 }
 
+.intelligence-fields .quiet {
+  font-weight: 400;
+}
+
 .intelligence-fields td {
   overflow-wrap: anywhere;
 }

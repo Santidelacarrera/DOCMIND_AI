@@ -168,6 +168,15 @@
   border-color: var(--danger);
 }
 
+.approvals-cancel {
+  margin-left: -6px;
+}
+
+.approvals-date,
+.approvals-signature .tabular {
+  white-space: nowrap;
+}
+
 .approvals-ask {
   grid-template-columns: minmax(0, 520px) auto;
   justify-content: start;
@@ -262,10 +271,15 @@
   }
 
   .approvals-list li {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .approvals-name {
-    flex-basis: 60%;
+  .approvals-list li > button {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .approvals-state {
+    grid-area: 2 / 1;
   }
 }

@@ -13,6 +13,7 @@ import {
   severityTone,
   splitDiff,
   visibleClauses,
+  wordsApart,
 } from "../../lib/compare.ts";
 
 function item(status: ClauseItem["status"], severity: ClauseItem["severity"], label: string): ClauseItem {
@@ -68,8 +69,17 @@ describe("clause comparison helpers", () => {
       changeSentence({ kind: "negacion", label: "negación", old: ["no"], new: [] }),
       "Falta una negación que la base sí tiene: no.",
     );
-    assert.deepEqual(clauseReasons({ value_changes: [], reasons: ["Solo cambia puntuación"] }), ["Solo cambia puntuación"]);
+    assert.deepEqual(clauseReasons({ value_changes: [], reasons: ["Solo cambia puntuación"] }), ["Solo cambia puntuación."]);
     assert.deepEqual(clauseReasons({ value_changes: [amount], reasons: ["otro texto"] }), [changeSentence(amount)]);
+  });
+
+  it("finds the words one sentence has and the other does not", () => {
+    assert.deepEqual(wordsApart("Avisará con 60 días, por escrito.", "avisará con 30 días por escrito"), [
+      { text: "Avisará con", other: false },
+      { text: "60", other: true },
+      { text: "días, por escrito.", other: false },
+    ]);
+    assert.deepEqual(wordsApart("", "algo"), []);
   });
 
   it("explains API errors and never shows a raw validation object", () => {

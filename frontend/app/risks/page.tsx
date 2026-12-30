@@ -70,7 +70,7 @@ function Finding({ finding, documentId }: { finding: RiskFinding; documentId: st
         <p>
           <strong>{finding.severity_reason}.</strong> {finding.explanation}
         </p>
-        <p>{finding.recommendation}</p>
+        <p>Recomendación: {finding.recommendation}</p>
       </div>
     </li>
   );
@@ -300,7 +300,7 @@ export default function RisksPage() {
         </AlertBanner>
 
         {report && groups && (
-          <section className="stack" aria-labelledby="risks-title">
+          <section className="stack risks-result" aria-labelledby="risks-title">
             <div className="section-head">
               <div>
                 <h2 id="risks-title">

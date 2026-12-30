@@ -321,7 +321,7 @@ export default function ApprovalsPage() {
   const emailOf = (id: string) =>
     members.find((m) => m.user_id === id)?.email ?? (me && me.id === id ? me.email : "una persona elegida");
   const projectName = (id: string | null) =>
-    id ? `en ${projects.find((p) => p.id === id)?.name ?? "un proyecto"}` : "de todos los proyectos";
+    id ? `en ${projects.find((p) => p.id === id)?.name ?? "un proyecto"}` : "en todos los proyectos";
   const deciders = members.filter((m) => m.role !== "VIEWER");
   const canCancel =
     selected !== null && selected.status === "pending" && (isAdmin || (me !== null && selected.created_by === me.id));
@@ -430,11 +430,16 @@ export default function ApprovalsPage() {
                         <strong>{r.document_filename}</strong>
                         <span className="quiet">
                           {r.status === "pending" ? `${progressLabel(r)}, pedida` : "Pedida"}
-                          {r.created_at ? ` el ${formatDateCL(r.created_at)}` : ""}
+                          {r.created_at && (
+                            <>
+                              {" "}
+                              el <span className="approvals-date">{formatDateCL(r.created_at)}</span>
+                            </>
+                          )}
                         </span>
                       </div>
                       {view === "history" && r.status !== "pending" && (
-                        <span>
+                        <span className="approvals-state">
                           {r.status === "approved" ? (
                             <span className="approvals-approved">
                               <PenTick seed={r.id} />
@@ -496,6 +501,10 @@ export default function ApprovalsPage() {
                 </div>
                 <p>
                   <Link href={`/documents/${selected.document_id}`}>Abrir el documento</Link>
+                </p>
+                <p className="quiet">
+                  Pedida{selected.created_at ? ` el ${formatDateCL(selected.created_at)}` : ""}.
+                  {selected.separation_of_duties && " Quien pidió esta aprobación no puede darla."}
                 </p>
 
                 <ol className="approvals-steps">
@@ -568,11 +577,8 @@ export default function ApprovalsPage() {
                     </div>
                   </div>
                 )}
-                {selected.status === "pending" && selected.separation_of_duties && (
-                  <p className="quiet">Quien pidió esta aprobación no puede darla.</p>
-                )}
                 {canCancel && (
-                  <button type="button" className="btn-ghost btn-sm danger" onClick={() => void cancel()}>
+                  <button type="button" className="btn-ghost btn-sm danger approvals-cancel" onClick={() => void cancel()}>
                     Cancelar solicitud
                   </button>
                 )}
@@ -633,7 +639,7 @@ export default function ApprovalsPage() {
                       {w.name} {!w.active && <Badge>En pausa</Badge>}
                     </h3>
                     <p className="quiet">
-                      {w.applies_to === "any" ? "Todos los documentos" : translateCategory(w.applies_to)}{" "}
+                      {w.applies_to === "any" ? "Todos los documentos" : translateCategory(w.applies_to)},{" "}
                       {projectName(w.project_id)}.
                       {w.separation_of_duties ? " Quien pide la aprobación no puede darla." : ""}
                     </p>

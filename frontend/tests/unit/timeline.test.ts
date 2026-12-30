@@ -102,7 +102,7 @@ describe("links and marks", () => {
       byPerson: true,
     });
     assert.equal(provenanceMark(event("a", "2026-03-01", { verified: true })).byPerson, false);
-    assert.equal(provenanceMark(event("a", "2026-03-01", { origin: "campo_extraido" })).label, "Está entre los datos del documento");
+    assert.equal(provenanceMark(event("a", "2026-03-01", { origin: "campo_extraido" })).label, "Dato del documento");
   });
 
   it("explains API error codes", () => {

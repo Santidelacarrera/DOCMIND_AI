@@ -93,7 +93,8 @@ export function changeSentence(change: ValueChange): string {
 
 /** The reasons of a difference: from the values that changed when there are any, else as the API words them. */
 export function clauseReasons(item: Pick<ClauseItem, "value_changes" | "reasons">): string[] {
-  return item.value_changes.length > 0 ? item.value_changes.map(changeSentence) : item.reasons;
+  if (item.value_changes.length > 0) return item.value_changes.map(changeSentence);
+  return item.reasons.map((reason) => (/[.!?…]$/.test(reason) ? reason : `${reason}.`));
 }
 
 export function pageLabel(side: ClauseSide | null): string {
@@ -132,6 +133,22 @@ export function compareErrorMessage(detail: unknown, fallback: string): string {
   if (typeof detail !== "string" || !detail) return fallback;
   if (Object.hasOwn(ERROR_MESSAGES, detail)) return ERROR_MESSAGES[detail];
   return `${fallback} (${detail})`;
+}
+
+const bare = (word: string) => word.toLowerCase().replace(/^[^\p{L}\p{N}$%]+|[^\p{L}\p{N}$%]+$/gu, "");
+
+/** A sentence cut in runs, `other: true` for the words that the other sentence does not have. */
+export function wordsApart(text: string, against: string): Array<{ text: string; other: boolean }> {
+  const known = new Set(against.split(/\s+/).map(bare));
+  const runs: Array<{ text: string; other: boolean }> = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const key = bare(word);
+    const other = key !== "" && !known.has(key);
+    const last = runs.at(-1);
+    if (last && last.other === other) last.text += ` ${word}`;
+    else runs.push({ text: word, other });
+  }
+  return runs;
 }
 
 export function exportPath(orgId: string, format: ExportFormat): string {

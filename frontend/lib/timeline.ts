@@ -140,7 +140,7 @@ export function documentHref(event: TimelineEvent): string {
 /** De dónde salió la fecha; `byPerson` lleva el visto a mano. */
 export function provenanceMark(event: TimelineEvent): { label: string; byPerson: boolean } {
   if (event.origin === "campo_extraido" && event.verified) return { label: "Revisado por una persona", byPerson: true };
-  if (event.origin === "campo_extraido") return { label: "Está entre los datos del documento", byPerson: false };
+  if (event.origin === "campo_extraido") return { label: "Dato del documento", byPerson: false };
   return { label: "Encontrado en el texto", byPerson: false };
 }
 
