@@ -186,6 +186,9 @@
 /* «Página 4», alone under the name of its document */
 .sr-only + .assistant-page {
   display: inline-block;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 .sr-only + .assistant-page::first-letter {
