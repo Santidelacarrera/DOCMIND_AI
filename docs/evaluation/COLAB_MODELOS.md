@@ -78,7 +78,9 @@ Las reglas las aplica `backend/scripts/compare_models.py` y quedaron escritas an
 
 4. Decide con la regla del apartado 5 de ese documento.
 
-La evaluación de extracción (parte C) todavía no acepta documentos propios: antes de medir ahí un modelo abierto con documentos reales hay que agregarle esa opción.
+La evaluación de extracción (parte C) también acepta documentos propios con `--corpus-dir`, en tu PC y nunca en Colab: ver la sección 7 de [REAL_DOCUMENT_EVALUATION.md](REAL_DOCUMENT_EVALUATION.md).
+
+Las librerías de DocuMind se instalan con sus hashes y Ollama se comprueba con el suyo. `uv`, `fastembed-gpu` y `onnxruntime-gpu` van con versión fija pero sin hash, porque no están en `requirements-lock.txt`. Es otra razón para usar el cuaderno solo con el corpus sintético.
 
 Cambiar un modelo es un cambio aparte, con su propia revisión:
 
