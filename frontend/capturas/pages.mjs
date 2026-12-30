@@ -61,3 +61,16 @@ export const pages = [
   { name: "registro-lecturas", path: "/audit", full: false, do: async (p) => { await p.getByRole("button", { name: /Lectura de documentos/ }).click(); } },
   { name: "registro-vacio", path: "/audit", do: as("o2"), full: false },
 ];
+// Palabras a la vista en la hoja (sin menú lateral; de un desplegable, solo la opción elegida).
+const words = (p) => p.evaluate(() => {
+  let n = 0; const w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) { const e = w.currentNode.parentElement;
+    if (e.closest(".sr-only")) continue;
+    if (e.closest("option")) { if (!e.closest("option").selected || !e.closest("select").checkVisibility()) continue; }
+    else if (!e.checkVisibility({ visibilityProperty: true })) continue;
+    n += (w.currentNode.textContent.match(/[\p{L}\d][^\s]*/gu) ?? []).length; }
+  return n; });
+for (const page of pages) {
+  const run = page.do;
+  page.do = async (p, size) => { const a = await words(p); if (run) await run(p, size); if (size === "pc") console.log("PALABRAS", page.name, a, run ? await words(p) : ""); };
+}
