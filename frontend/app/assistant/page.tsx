@@ -716,7 +716,7 @@ export default function AssistantPage() {
                     <p className="assistant-text">{t.text}</p>
                     {t.abstained && (
                       <p className="assistant-unsure">
-                        Prueba con otras palabras o elige en cuáles buscar.
+                        No hay respaldo suficiente. Prueba con otras palabras o elige en cuáles buscar.
                       </p>
                     )}
 
