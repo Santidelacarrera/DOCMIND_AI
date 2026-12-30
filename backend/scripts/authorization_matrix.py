@@ -19,6 +19,7 @@ CHECK = re.compile(
     r"(?:membership|require_document|require_project|accessible_project_ids|verify_and_parse_webhook|authenticate_realtime_websocket)\([^)]*\)"
 )
 NO_CHECK_BY_DESIGN = {
+    "/api/v1/public/config",
     "/api/v1/plans",
     "/api/v1/billing/webhooks/{provider}",
     "/api/v1/auth/login",
