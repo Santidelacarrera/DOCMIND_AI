@@ -4,8 +4,10 @@ import argparse
 import dataclasses
 import os
 import shutil
+import signal
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -47,11 +49,25 @@ def main(argv: list[str] | None = None) -> int:
     elif args.output_dir is None:
         args.output_dir = Path("eval_reports")
 
+    _exit_on_signals()
     work = Path(tempfile.mkdtemp(prefix="docmind-eval-"))
     try:
         return _run(args, work)
     finally:
         _remove_work(work)
+
+
+def _exit_on_signals() -> None:
+    """Turn a request to stop (closing the terminal, ``kill``, ``docker stop``) into a normal exit, so the
+    temporary copies of the documents are deleted. SIGKILL cannot be caught: it leaves the folder behind."""
+
+    def stop(number: int, frame: object) -> None:
+        sys.exit(128 + number)
+
+    if threading.current_thread() is threading.main_thread():  # the only one that may set handlers
+        for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), stop)
 
 
 def _remove_work(work: Path) -> None:
