@@ -367,7 +367,7 @@ export default function FinancePage() {
               <div className="stat-card">
                 <small>Corregidos a mano</small>
                 <strong>{formatNumberCL(kpis.corrected)}</strong>
-                <span className="stat-meta">Valor distinto al del modelo</span>
+                <span className="stat-meta">Valor distinto al extraído</span>
               </div>
             </section>
 

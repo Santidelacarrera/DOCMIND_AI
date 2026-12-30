@@ -616,7 +616,9 @@ function DocumentViewerInner() {
                     </Badge>
                     {!extraction.method.confidence_calibrated && (
                       <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                        Puntaje orientativo del modelo (no calibrado)
+                        {extraction.method.kind === "rules"
+                          ? "Extraído por reglas, sin IA (puntaje orientativo)"
+                          : "Puntaje orientativo del modelo (no calibrado)"}
                       </span>
                     )}
                   </div>
