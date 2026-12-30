@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
 import FilePicker from "../../components/FilePicker";
 import { PenTick } from "../../components/PenMark";
 import { AlertBanner, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { count } from "../../lib/fieldLabels";
-import { formatBytesCL } from "../../lib/format";
+import { formatBytesCL, translateFailure } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 import "./onboarding.css";
 
@@ -133,7 +133,7 @@ export default function OnboardingPage() {
     if (!orgId) return;
     const tpl = templates.find((t) => t.id === selectedTemplateId);
     if (!tpl) {
-      setError({ step: 2, text: "Elige qué papeles te llegan más." });
+      setError({ step: 2, text: "Elige qué papeles te llegan." });
       return;
     }
     setBusy(true);
@@ -154,7 +154,7 @@ export default function OnboardingPage() {
         return;
       }
       setTemplateSet(TEMPLATES[tpl.id]?.name ?? tpl.name);
-      setNotice({ step: 2, text: `Anotado: ${(TEMPLATES[tpl.id]?.name ?? tpl.name).toLowerCase()}. Desde ahora buscamos esos datos.` });
+      setNotice({ step: 2, text: "Anotado. Después lo puedes cambiar en Datos a extraer." });
     } finally {
       setBusy(false);
     }
@@ -180,7 +180,12 @@ export default function OnboardingPage() {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
         setError({
           step: 3,
-          text: body.detail ? `No se pudo subir (${body.detail}).` : "No se pudo subir. Prueba de nuevo en un momento.",
+          text:
+            body.detail === "DUPLICATE_DOCUMENT"
+              ? "Ese documento ya está subido."
+              : body.detail
+                ? translateFailure(body.detail)
+                : "No se pudo subir. Prueba de nuevo en un momento.",
         });
         return;
       }
@@ -266,136 +271,106 @@ export default function OnboardingPage() {
     </form>
   );
 
+  const hasProject = projects.length > 0;
+  const hasDocuments = docsCount > 0;
+  // The step to do now is the open one; with a document inside there is nothing left to ask for.
+  const now = !loaded || hasDocuments ? 0 : !hasProject ? 1 : !templateSet ? 2 : 3;
+
+  const steps: Array<{ title: string; done: boolean; body: ReactNode }> = [
+    {
+      title: !hasProject
+        ? "Abre un proyecto"
+        : projects.length === 1
+          ? `Ya tienes el proyecto ${projects[0].name}`
+          : `Ya tienes ${count(projects.length, "proyecto", "proyectos")}`,
+      done: hasProject,
+      body: (
+        <>
+          {!hasProject && <p>Uno por cliente, por causa o por mes, como lo ordenes tú.</p>}
+          {projectForm}
+        </>
+      ),
+    },
+    {
+      title: templateSet ? `Buscamos los datos de ${templateSet.toLowerCase()}` : "Dinos qué papeles te llegan",
+      done: Boolean(templateSet),
+      body: (
+        <form onSubmit={applyTemplate}>
+          <label>
+            {project ? `Lo que más llega en ${project.name}` : "Lo que más llega"}
+            <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)}>
+              {templates.length === 0 ? (
+                <option value="dte_cl">{TEMPLATES.dte_cl.name}</option>
+              ) : (
+                templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {TEMPLATES[t.id]?.name ?? t.name}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+          {chosen && TEMPLATES[chosen.id] && <p className="quiet">{TEMPLATES[chosen.id].reads}</p>}
+          <button type="submit" disabled={busy || templates.length === 0}>
+            Buscar estos datos
+          </button>
+        </form>
+      ),
+    },
+    {
+      title: hasDocuments ? `Ya hay ${count(docsCount, "documento", "documentos")}` : "Sube un documento que conozcas",
+      done: hasDocuments,
+      body: loaded && !hasProject ? <p>Primero abre un proyecto.</p> : uploadForm,
+    },
+  ];
+
   return (
     <AppShell current="dashboard" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Primeros pasos"
-        description={
-          projects.length > 0 && docsCount > 0
-            ? "Ya tienes un proyecto y documentos adentro: con eso puedes trabajar."
-            : "Son tres cosas y las hacemos juntos. Si te interrumpen, vuelve cuando puedas: lo que ya hiciste queda guardado."
-        }
-      />
+      <PageHeader title="Primeros pasos" />
 
       <div className="onboarding">
-        <ol className="onboarding-steps">
-          <li>
-            <span className="onboarding-mark">{projects.length > 0 ? <PenTick seed="proyecto" draw /> : "1"}</span>
-            <section aria-labelledby="paso-proyecto">
-              <h2 id="paso-proyecto">Abre un proyecto</h2>
-              {projects.length === 0 && (
-                <p>
-                  Es la carpeta donde van a quedar los documentos. Hay quienes abren una por cliente, otros por causa o por
-                  mes. Parte por la que más te apure.
-                </p>
-              )}
-              {says(1)}
-              {projects.length > 0 ? (
-                <>
-                  <p>
-                    {projects.length === 1
-                      ? `Ya tienes uno: ${projects[0].name}.`
-                      : `Ya tienes ${projects.length}, entre ellos ${projects[0].name}.`}
-                  </p>
-                  <details className="onboarding-fold">
-                    <summary>Abrir otro proyecto</summary>
-                    {projectForm}
+        <div>
+          <ol className="onboarding-steps">
+            {steps.map((step, i) => (
+              <li key={i}>
+                <span className="onboarding-mark">{step.done ? <PenTick seed={`paso-${i + 1}`} draw /> : i + 1}</span>
+                <div>
+                  <details open={now === i + 1}>
+                    <summary>
+                      <h2>{step.title}</h2>
+                    </summary>
+                    <div className="onboarding-body">{step.body}</div>
                   </details>
-                </>
-              ) : (
-                loaded && projectForm
-              )}
-            </section>
-          </li>
-
-          <li>
-            <span className="onboarding-mark">{templateSet ? <PenTick seed="papeles" draw /> : "2"}</span>
-            <section aria-labelledby="paso-papeles">
-              <h2 id="paso-papeles">Cuéntanos qué papeles te llegan más</h2>
-              {!templateSet && (
-                <p>
-                  Así sabemos qué datos buscar en los documentos de{" "}
-                  {project ? <strong>{project.name}</strong> : "tu proyecto"}. Después puedes cambiarlo en Datos a extraer.
-                </p>
-              )}
-              {says(2)}
-              <form onSubmit={applyTemplate}>
-                <label>
-                  Lo que más llega
-                  <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)}>
-                    {templates.length === 0 ? (
-                      <option value="dte_cl">{TEMPLATES.dte_cl.name}</option>
-                    ) : (
-                      templates.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {TEMPLATES[t.id]?.name ?? t.name}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </label>
-                {chosen && TEMPLATES[chosen.id] && <p className="quiet">{TEMPLATES[chosen.id].reads}</p>}
-                <button type="submit" className="btn-secondary" disabled={busy || templates.length === 0}>
-                  Buscar estos datos
-                </button>
-              </form>
-            </section>
-          </li>
-
-          <li>
-            <span className="onboarding-mark">{docsCount > 0 ? <PenTick seed="documento" draw /> : "3"}</span>
-            <section aria-labelledby="paso-documento">
-              <h2 id="paso-documento">Sube uno de verdad</h2>
-              {docsCount === 0 && (
-                <p>
-                  Uno que conozcas bien, para comparar lo que leímos con lo que dice el papel. Lo dudoso te lo marcamos en
-                  amarillo.
-                </p>
-              )}
-              {says(3)}
-              {docsCount > 0 && (
-                <p>
-                  Ya hay {count(docsCount, "documento", "documentos")}. Mira lo que leímos en{" "}
-                  <Link href="/documents" className="back-link">
-                    Documentos
-                  </Link>{" "}
-                  o{" "}
-                  <Link href="/assistant" className="back-link">
-                    pregunta algo sobre lo que dicen
-                  </Link>
-                  .
-                </p>
-              )}
-              {loaded && projects.length === 0 ? (
-                <p className="quiet">Primero abre un proyecto, en el paso 1.</p>
-              ) : docsCount > 0 ? (
-                <details className="onboarding-fold">
-                  <summary>Subir otro documento</summary>
-                  {uploadForm}
-                </details>
-              ) : (
-                uploadForm
-              )}
-            </section>
-          </li>
-        </ol>
+                  {says(i + 1)}
+                </div>
+              </li>
+            ))}
+          </ol>
+          {hasDocuments && (
+            <div className="toolbar onboarding-next">
+              <Link href="/documents" className="btn">
+                Ver lo que leímos
+              </Link>
+              <Link href="/assistant" className="btn btn-secondary">
+                Preguntar algo
+              </Link>
+            </div>
+          )}
+        </div>
 
         <aside className="onboarding-later">
-          <h2>Cuando tengas un rato</h2>
+          <h2>Después</h2>
           <p>
             <Link href="/members" className="back-link">
               Invita a quien trabaja contigo
             </Link>
-            . Cada persona entra con su propia cuenta y ve los proyectos que le abras.
           </p>
-          {mfaEnabled ? (
-            <p>Ya tienes la verificación en dos pasos activada. Bien ahí.</p>
-          ) : (
+          {!mfaEnabled && (
             <p>
               <Link href="/settings" className="back-link">
                 Activa la verificación en dos pasos
-              </Link>
-              . Es opcional, pero la recomendamos si administras la cuenta.
+              </Link>{" "}
+              (recomendado)
             </p>
           )}
           <p>
