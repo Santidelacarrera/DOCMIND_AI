@@ -12,6 +12,7 @@ Masking is irreversible by design: no mapping from placeholder to value is kept.
 import hashlib
 import hmac
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -35,6 +36,14 @@ class EntityDetector(Protocol):
 
 
 # --------------------------------------------------------------------------- validators
+def ascii_digits(value: str) -> str:
+    """``value`` with every Unicode decimal digit (Arabic-Indic, full-width...) as its ASCII digit.
+
+    Validators and pseudonyms see this form; the text that gets masked stays as written. Patterns
+    use ``\\d``, which already matches those digits, so detection and validation agree."""
+    return "".join(str(d) if (d := unicodedata.decimal(c, None)) is not None else c for c in value)
+
+
 def luhn_ok(number: str) -> bool:
     digits = [int(c) for c in re.sub(r"\D", "", number)]
     if not 13 <= len(digits) <= 19:
@@ -93,7 +102,7 @@ RULES: tuple[Rule, ...] = (
                               r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
                               r"|xox[abprs]-[A-Za-z0-9-]{10,})\b"), priority=9),
     Rule("EMAIL", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), priority=8),
-    Rule("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b"), iban_ok, 7),
+    Rule("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z\d]{4}){2,7}(?:[ ]?[A-Z\d]{1,4})?\b"), iban_ok, 7),
     Rule("CREDIT_CARD", re.compile(r"(?<![\w-])(?:\d[ -]?){13,19}(?![\w-])"), luhn_ok, 6),
     Rule("ES_NATIONAL_ID", re.compile(r"\b(?:\d{8}|[XYZxyz]\d{7})[- ]?[A-Za-z]\b"),
          lambda v: es_dni_ok(re.sub(r"[- ]", "", v)), 6),
@@ -112,7 +121,7 @@ def detect(text: str, extra: Sequence[EntityDetector] = ()) -> list[Span]:
     for rule in RULES:
         for m in rule.pattern.finditer(text):
             value = m.group(0).strip()
-            if rule.validate is None or rule.validate(value):
+            if rule.validate is None or rule.validate(ascii_digits(value)):
                 end = m.start() + len(m.group(0).rstrip())
                 candidates.append((Span(m.start(), end, rule.kind), rule.priority))
     for detector in extra:
@@ -155,7 +164,7 @@ class PiiMasker:
         self._extra = tuple(extra)
 
     def _token(self, kind: str, value: str, seen: dict[tuple[str, str], int]) -> str:
-        canonical = re.sub(r"[\s.-]", "", value).casefold()
+        canonical = re.sub(r"[\s.-]", "", ascii_digits(value)).casefold()
         if self._key is not None:
             digest = hmac.new(self._key, f"{kind}:{canonical}".encode(), hashlib.sha256).hexdigest()[:8]
             return f"[{kind}:{digest}]"

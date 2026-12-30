@@ -162,6 +162,14 @@ def test_rut_problem_explains_the_check_digit() -> None:
     assert "no tiene forma de RUT" in str(tax_cl.rut_problem("sin rut"))
 
 
+def test_rut_problem_with_non_ascii_digits_says_it_is_not_a_rut() -> None:
+    fullwidth = "".join(chr(0xFF10 + int(c)) if c.isdigit() else c for c in "12.345.678-5")
+    arabic_body = "".join(chr(0x0660 + int(c)) if c.isdigit() else c for c in "12.345.678") + "-5"
+    for value in (fullwidth, arabic_body):
+        problem = str(tax_cl.rut_problem(value))
+        assert "no tiene forma de RUT" in problem and "módulo 11" not in problem
+
+
 def test_roles_prefer_the_template_name_and_count_detail_lines() -> None:
     doc = doc_of({"invoice_number": "X-9", "folio": "77", "total_amount": 5, "monto_total": 6,
                   "detalle": [{"item": 1}, {"item": 2}, {"item": 3}]})

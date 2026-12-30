@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Datos personales: RUT y otros identificadores escritos con dígitos no ASCII (notas 156 y 157)
+- El enmascarado de datos personales valida RUT, tarjetas, IBAN, documentos de identidad, IP y teléfonos con sus dígitos pasados a ASCII (dígitos árabes, de ancho completo y otros dígitos decimales), sin cambiar el texto que se enmascara. Un RUT válido escrito con cuerpo en dígitos árabes, todo en dígitos árabes o en ancho completo se enmascara igual que en ASCII, la verificación posterior también lo encuentra y el mismo RUT da el mismo seudónimo se escriba como se escriba. `app/rut.py` sigue aceptando solo dígitos ASCII.
+- Tributario: un RUT con dígitos que no son ASCII ahora dice que no tiene forma de RUT, en vez de un mensaje confuso sobre el dígito verificador.
+
 ### RUT propio de la organización y libro de compras por receptor (nota 127.3)
 - La organización guarda su RUT (`organizations.rut`, migración `0026_organization_rut`). `GET /api/v1/organizations/profile` lo muestra a cualquier miembro y `PATCH` lo fija o lo borra (solo dueño o administrador, solo personas). Se valida con módulo 11 y se guarda normalizado (`76123456-0`); uno inválido, `0-0` o escrito con dígitos que no son ASCII (por ejemplo de ancho completo), responde 422 `ORGANIZATION_RUT_INVALID` y no cambia nada. Cada cambio queda en `audit_logs` (`organization.rut.update`) con el valor anterior y el nuevo.
 - Libro de compras (`/api/v1/tax/cl/export`): con RUT guardado incluye solo los documentos cuyo RUT receptor es ese, salvo las facturas de compra (tipo 46), que se deciden solo por el emisor porque las emite el comprador y su receptor es el vendedor: entran las que emitió la propia organización y las demás (otro emisor, o sin emisor válido) se cuentan aparte como `purchase_invoice_not_own`; los demás se cuentan aparte (otro receptor, sin receptor, receptor inválido) en los encabezados `X-DocuMind-Excluded-*` y en el nuevo `GET /api/v1/tax/cl/purchase-book`. Sin RUT guardado, todo sigue igual y la respuesta lo dice (`own_rut_configured: false`). La revisión y el resumen de proveedores no cambian.

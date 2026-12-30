@@ -103,6 +103,55 @@ def test_keyed_pseudonyms_are_stable_per_tenant_and_differ_across_tenants() -> N
     assert pii.placeholder_counts(a1) == {"EMAIL": 1}
 
 
+def _digits(text: str, zero: int) -> str:
+    return "".join(chr(zero + int(c)) if c.isdigit() else c for c in text)
+
+
+_RUT = "12.345.678-5"
+_RUT_SPELLINGS = {
+    "ascii": _RUT,
+    "arabic_body_ascii_dv": _digits(_RUT[:-1], 0x0660) + _RUT[-1],
+    "arabic": _digits(_RUT, 0x0660),
+    "eastern_arabic": _digits(_RUT, 0x06F0),
+    "fullwidth": _digits(_RUT, 0xFF10),
+}
+
+
+@pytest.mark.parametrize("spelling", list(_RUT_SPELLINGS))
+def test_rut_in_any_decimal_digits_is_masked_and_found_by_residual(spelling: str) -> None:
+    sample = f"RUT {_RUT_SPELLINGS[spelling]} del cliente"
+    assert pii.PiiMasker().residual(sample) == {"CL_RUT": 1}
+    result = pii.PiiMasker().mask(sample)
+    assert result.counts == {"CL_RUT": 1}
+    assert result.text == "RUT [CL_RUT_1] del cliente"
+    assert pii.PiiMasker().residual(result.text) == {}
+
+
+def test_same_rut_in_different_digits_gets_the_same_pseudonym() -> None:
+    masker = pii.PiiMasker(key=b"k" * 32, tenant_id=TENANT_A)
+    tokens = {masker.mask(f"RUT {value}").text for value in _RUT_SPELLINGS.values()}
+    assert len(tokens) == 1 and tokens.pop().startswith("RUT [CL_RUT:")
+    together = pii.PiiMasker().mask(" / ".join(_RUT_SPELLINGS.values()))
+    assert together.text == " / ".join(["[CL_RUT_1]"] * len(_RUT_SPELLINGS))
+
+
+def test_rut_with_wrong_check_digit_stays_unmasked_in_any_digits() -> None:
+    for zero in (0x30, 0x0660, 0xFF10):
+        assert pii.PiiMasker().mask(f"RUT {_digits('12.345.678-4', zero)}").counts == {}
+
+
+@pytest.mark.parametrize(("sample", "kind"), [
+    (_digits("Card 4111 1111 1111 1111", 0x0660), "CREDIT_CARD"),
+    (_digits("IBAN ES91 2100 0418 4502 0005 1332", 0x0660), "IBAN"),
+    (_digits("SSN 078-05-1120", 0x0660), "US_SSN"),
+    (_digits("DNI 12345678Z", 0x0660), "ES_NATIONAL_ID"),
+])
+def test_other_checksummed_ids_in_arabic_digits_are_masked(sample: str, kind: str) -> None:
+    result = pii.PiiMasker().mask(sample)
+    assert result.counts == {kind: 1}, result
+    assert pii.PiiMasker().residual(result.text) == {}
+
+
 def test_custom_ner_detector_goes_through_the_same_masking_and_verification() -> None:
     class Names:
         def detect(self, t: str) -> list[pii.Span]:
