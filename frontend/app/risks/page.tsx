@@ -304,7 +304,9 @@ export default function RisksPage() {
             <div className="section-head">
               <div>
                 <h2 id="risks-title">
-                  {count(report.summary.total, "cláusula para mirar", "cláusulas para mirar")}
+                  {report.summary.total === 0
+                    ? "Ninguna cláusula para mirar"
+                    : count(report.summary.total, "cláusula para mirar", "cláusulas para mirar")}
                 </h2>
                 <p>
                   <Link href={`/documents/${encodeURIComponent(report.document_id)}`}>{report.filename}</Link>,{" "}

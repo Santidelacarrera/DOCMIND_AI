@@ -237,7 +237,7 @@ function FieldDifferences({ fields }: { fields: FieldComparison[] }) {
       {same.length > 0 && different.length > 0 && (
         <details className="more-filters">
           <summary>{same.length === 1 ? "Ver el dato que coincide" : `Ver los ${same.length} datos que coinciden`}</summary>
-          <ul className="clean-list">
+          <ul className="clean-list intelligence-folded">
             {same.map((f) => (
               <li key={f.field}>
                 <span>{fieldLabel(f.field)}</span>
@@ -583,7 +583,7 @@ export default function IntelligencePage() {
             {rules && (
               <details className="more-filters">
                 <summary>Cómo se decide la severidad</summary>
-                <ul className="clean-list">
+                <ul className="clean-list intelligence-folded">
                   {SEVERITY_ORDER.map((s) => (
                     <li key={s}>
                       <span>

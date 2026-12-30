@@ -195,3 +195,7 @@
     gap: 2px;
   }
 }
+
+.legal-facts:empty {
+  display: none;
+}
