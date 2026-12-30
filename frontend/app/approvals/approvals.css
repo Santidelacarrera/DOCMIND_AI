@@ -22,7 +22,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1.5px solid var(--ink-primary);
 }
 
 .approvals-list li {
@@ -178,7 +177,7 @@ details > :is(.approvals-ask, .approvals-flows, .empty-state) {
   margin-top: 14px;
 }
 
-.approvals-flows + details {
+details > :is(.approvals-flows, .empty-state) + details {
   margin-top: 18px;
 }
 

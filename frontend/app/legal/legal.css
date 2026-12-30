@@ -186,6 +186,10 @@
     gap: 4px 12px;
   }
 
+  .legal-when:empty {
+    display: none;
+  }
+
   .legal-fact {
     gap: 2px;
   }

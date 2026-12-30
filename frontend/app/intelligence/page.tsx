@@ -532,15 +532,16 @@ export default function IntelligencePage() {
   const comparisons = result?.clause_comparison?.comparisons ?? [];
   const conflicts = result?.conflicts ?? result?.contradictions ?? [];
   const fields = result?.field_comparisons ?? result?.divergences ?? [];
-  const clauseDifferences = comparisons.reduce(
-    (total, c) => total + c.summary.by_status.modificada + c.summary.by_status.agregada + c.summary.by_status.eliminada,
-    0,
-  );
+  const clauseCounts = comparisons.map((c) => c.summary.by_status);
+  const clauseDifferences = clauseCounts.reduce((sum, by) => sum + by.modificada + by.agregada + by.eliminada, 0);
+  const clauseTotal = clauseCounts.reduce((sum, by) => sum + by.igual, clauseDifferences);
   const fieldDifferences = fields.filter((f) => f.status !== "identical").length;
   const found = [
-    clauseDifferences ? count(clauseDifferences, "cláusula distinta", "cláusulas distintas") : "",
-    fieldDifferences ? count(fieldDifferences, "dato que no coincide", "datos que no coinciden") : "",
-    conflicts.length ? count(conflicts.length, "posible contradicción", "posibles contradicciones") : "",
+    clauseDifferences
+      ? `${clauseDifferences} de ${count(clauseTotal, "cláusula", "cláusulas")} ${clauseDifferences === 1 ? "cambia" : "cambian"}`
+      : "",
+    fieldDifferences ? count(fieldDifferences, "dato no coincide", "datos no coinciden") : "",
+    conflicts.length ? `hay ${count(conflicts.length, "posible contradicción", "posibles contradicciones")}` : "",
   ].filter(Boolean);
   const severity = result?.severity_summary;
   const rules = result?.clause_comparison?.severity_rules;
@@ -597,7 +598,7 @@ export default function IntelligencePage() {
               <p className="intelligence-lead">{result.summary}</p>
             ) : (
               <p className="intelligence-lead">
-                {found.length > 0 ? `${AND.format(found)}.` : "No encontramos diferencias."}
+                {found.length > 0 ? `${AND.format(found).replace(/^h/, "H")}.` : "No encontramos diferencias."}
               </p>
             )}
           </section>
@@ -655,9 +656,6 @@ export default function IntelligencePage() {
                       nested={nested}
                       foldMinor={severityFilter === "todas"}
                     />
-                  )}
-                  {severityFilter === "todas" && by.igual > 0 && (
-                    <p className="quiet">{count(by.igual, "cláusula igual", "cláusulas iguales")}</p>
                   )}
                 </div>
               );
