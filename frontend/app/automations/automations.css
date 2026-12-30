@@ -19,18 +19,29 @@
 }
 
 .automations-rules li {
-  align-items: flex-start;
-  padding: 16px 0 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  padding: 12px 0;
   border-top: 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .automations-rules li:first-child {
-  padding-top: 16px;
+  padding-top: 12px;
 }
 
 .automations-rule {
-  flex: 1 1 420px;
+  grid-column: 1;
+  padding: 6px 0;
+}
+
+.automations-rules .badge {
+  margin-top: 8px;
+}
+
+.automations-rules .row-menu {
+  grid-column: 3;
 }
 
 .automations-sentence {
@@ -45,25 +56,15 @@
 }
 
 .automations-try {
-  flex: 1 0 100%;
-}
-
-.automations-try summary,
-.automations-new > summary {
-  width: fit-content;
-  color: var(--pen);
-}
-
-.automations-new > summary {
-  font-weight: 700;
-}
-
-.automations-try .toolbar {
-  margin: 10px 0;
+  grid-column: 1 / -1;
 }
 
 .automations-try select {
   flex: 0 1 320px;
+}
+
+.automations-try p {
+  margin-top: 10px;
 }
 
 /* ---- Una regla se escribe como una frase ----------------------------------- */
@@ -131,6 +132,10 @@
   width: 72px;
 }
 
+.automations-parts .short input[type="text"] {
+  width: 200px;
+}
+
 .automations-save {
   display: grid;
   gap: 16px;
@@ -140,8 +145,16 @@
   border-top: 1px solid var(--border-default);
 }
 
+.automations-save > p:empty {
+  display: none;
+}
+
 .automations-save label {
   width: min(100%, 380px);
+}
+
+.automations-filters {
+  margin-top: 12px;
 }
 
 .automations-filters select {
@@ -151,11 +164,36 @@
 
 .automations-runs li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 2fr);
+  align-items: baseline;
+}
+
+.automations-failed {
+  color: var(--danger);
 }
 
 .automations-runs a {
   color: var(--pen);
+}
+
+@media (max-width: 900px) {
+  .automations-runs li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+  }
+
+  /* La regla y la fecha arriba; el documento y lo que se hizo, debajo. */
+  .automations-runs li > :nth-child(1) {
+    grid-area: 1 / 2;
+  }
+
+  .automations-runs li > :nth-child(2) {
+    grid-area: 1 / 1;
+  }
+
+  .automations-runs li > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 700px) {

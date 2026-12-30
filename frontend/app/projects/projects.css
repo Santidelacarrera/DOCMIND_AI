@@ -63,13 +63,19 @@
 .projects-grant {
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
   align-items: end;
+  margin-top: 14px;
 }
 
 .projects-summary {
   padding: 18px 20px 20px;
   background: var(--surface-subtle);
+}
+
+.projects-summary p:first-child {
+  margin-bottom: 10px;
   font-size: 16px;
   line-height: 1.6;
+  color: var(--ink-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -90,5 +96,15 @@
 
 .projects-access li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+@media (max-width: 560px) {
+  .projects-access .quiet {
+    grid-area: 2 / 1;
+  }
+
+  .projects-access .row-menu {
+    grid-area: 1 / 2 / 3;
+  }
 }

@@ -3,11 +3,11 @@
   margin: 18px 0 22px;
 }
 
-.audit-note.section-head {
-  align-items: center;
+.tabs + .empty-state {
+  margin-top: 22px;
 }
 
-.tabs + .empty-state {
+.audit-day:first-of-type {
   margin-top: 22px;
 }
 

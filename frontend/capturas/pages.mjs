@@ -2,36 +2,59 @@ const as = (org) => async (p) => {
   await p.evaluate((o) => sessionStorage.setItem("docmind_active_org", o), org);
   await p.reload({ waitUntil: "networkidle" });
 };
+const menu = (p, name) => p.getByLabel(name, { exact: true }).click();
+const btn = (p, name) => p.getByRole("button", { name, exact: true }).click();
+// Una respuesta con error para una llamada (después de cargar la página).
+const failing = (p, glob, detail, status = 409) => p.route(glob, (r) => ["GET", "OPTIONS"].includes(r.request().method()) ? r.fallback() : r.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "http://localhost:3000", "access-control-allow-credentials": "true" }, body: JSON.stringify({ detail }) }));
 export const pages = [
-  { name: "proyectos", path: "/projects", do: async (p) => { await p.getByRole("button", { name: "Resumir el proyecto" }).click(); await p.waitForTimeout(300); } },
+  { name: "proyectos", path: "/projects" },
+  { name: "proyectos-resumen", path: "/projects", full: false, do: async (p) => { await btn(p, "Resumir"); await p.locator("summary", { hasText: "Dar acceso" }).click(); await menu(p, "Opciones de fernanda@estudio.example"); await btn(p, "Quitar acceso a fernanda@estudio.example"); await p.waitForTimeout(300); } },
   { name: "proyectos-vacio", path: "/projects", do: as("o2"), full: false },
   { name: "proyectos-miembro", path: "/projects", do: as("o3"), full: false },
-  { name: "personas", path: "/members", do: async (p) => { await p.getByText("Qué puede hacer cada rol").click(); } },
+  { name: "personas", path: "/members" },
+  { name: "personas-menu", path: "/members", full: false, do: (p) => menu(p, "Opciones de la invitación a marcela.soto@estudio.example") },
+  { name: "personas-quitar", path: "/members", do: async (p) => {
+    await failing(p, "**/api/v1/members/**", "LAST_OWNER");
+    await btn(p, "Invitar a alguien"); await p.getByText("Qué puede hacer cada rol").click(); await p.getByText("Invitaciones anteriores").click();
+    await menu(p, "Opciones de camila@estudio.example"); await btn(p, "Quitar a camila@estudio.example"); await btn(p, "Quitar"); await p.waitForTimeout(300); } },
   { name: "personas-miembro", path: "/members", do: as("o3"), full: false },
-  { name: "clasificacion", path: "/classification", do: async (p) => {
-    await p.getByRole("button", { name: "Editar" }).first().click();
+  { name: "clasificacion", path: "/classification" },
+  { name: "clasificacion-abierta", path: "/classification", do: async (p) => {
+    await p.locator("summary", { hasText: "Tus reglas" }).click();
+    await menu(p, "Opciones de la regla Orden de compra"); await btn(p, "Editar la regla Orden de compra");
+    await btn(p, "Probarla");
     await p.getByLabel("Documento a probar").selectOption("d1");
-    await p.getByRole("button", { name: "Probar con la que estás escribiendo" }).click();
-    await p.getByRole("button", { name: "Volver a clasificar" }).click();
+    await btn(p, "Con la que estás escribiendo"); await p.getByText("Por qué", { exact: true }).click();
+    await p.locator("summary", { hasText: "Volver a clasificar" }).click(); await btn(p, "Volver a clasificar");
+    await menu(p, "Opciones de la regla Guía de despacho"); await btn(p, "Borrar la regla Guía de despacho");
     await p.waitForTimeout(400); await p.evaluate(() => window.scrollTo(0, 0)); } },
   { name: "clasificacion-vacio", path: "/classification", do: as("o2") },
   { name: "datos", path: "/schemas" },
-  { name: "datos-editar", path: "/schemas", do: async (p) => {
-    await p.getByRole("button", { name: "Abrir la versión 2" }).click();
-    await p.getByText("Dónde aparece y cuándo revisarlo").nth(3).click();
-    await p.getByLabel("Documento para probar").selectOption("d1");
-    await p.getByRole("button", { name: "Probar", exact: true }).click();
+  { name: "datos-editar", path: "/schemas", do: async (p) => { await btn(p, "Abrir Factura de compra"); await p.waitForTimeout(200); } },
+  { name: "datos-detalles", path: "/schemas", do: async (p) => {
+    await btn(p, "Abrir Factura de compra");
+    await menu(p, "Opciones de Folio"); await btn(p, "Detalles de Folio");
+    await menu(p, "Opciones de Forma de pago"); await btn(p, "Opciones y detalles de Forma de pago");
+    await p.getByText("Más opciones").click();
+    await p.getByText("Probar con un documento").click();
+    await p.getByLabel("Documento para probar").selectOption("d1"); await btn(p, "Probar");
     await p.waitForTimeout(400); } },
+  { name: "datos-nueva", path: "/schemas", do: async (p) => { await btn(p, "Nueva lista"); await p.getByLabel("Partir de").selectOption("dte_cl"); await p.waitForTimeout(200); } },
   { name: "datos-error", path: "/schemas", do: async (p) => {
-    await p.getByRole("button", { name: "Agregar dato" }).click();
-    await p.getByLabel("Qué es").last().selectOption("list");
-    await p.getByLabel("Nombre de la lista").fill("Compras"); await p.getByRole("button", { name: "Guardar lista" }).click(); await p.waitForTimeout(300); } },
-  { name: "datos-json", path: "/schemas", only: "pc", do: async (p) => { await p.getByText("Para quien conecta otros sistemas").click(); await p.getByRole("button", { name: "Editar el JSON" }).click(); } },
+    await btn(p, "Nueva lista"); await p.getByLabel("Nombre", { exact: true }).fill("Compras");
+    await btn(p, "Agregar dato"); await p.keyboard.type("Número de guía"); await p.getByLabel("Tipo de Número de guía").selectOption("list");
+    await btn(p, "Agregar columna"); await btn(p, "Guardar lista"); await p.waitForTimeout(300); } },
+  { name: "datos-json", path: "/schemas", only: "pc", do: async (p) => { await btn(p, "Nueva lista"); await p.getByText("Para quien conecta otros sistemas").click(); await btn(p, "Editar el JSON"); } },
   { name: "datos-vacio", path: "/schemas", do: as("o2"), full: false },
-  { name: "reglas", path: "/automations", do: async (p) => {
-    await p.getByText("Probarla con un documento").first().click();
-    await p.getByLabel("Documento para probar la regla Facturas grandes").selectOption("d2");
-    await p.getByRole("button", { name: "Probar", exact: true }).first().click(); await p.waitForTimeout(300); } },
+  { name: "reglas", path: "/automations" },
+  { name: "reglas-probar", path: "/automations", do: async (p) => {
+    await menu(p, "Opciones de la regla Facturas grandes"); await btn(p, "Probar la regla Facturas grandes");
+    await p.getByLabel("Documento para probar la regla Facturas grandes").selectOption("d2"); await btn(p, "Probar");
+    await failing(p, "**/automations/rules/a2*", "FORBIDDEN", 403);
+    await p.locator("summary", { hasText: "Filtrar" }).click(); await p.waitForTimeout(300); } },
+  { name: "reglas-eliminar", path: "/automations", full: false, do: async (p) => {
+    await failing(p, "**/automations/rules/a2*", "FORBIDDEN", 403);
+    await menu(p, "Opciones de la regla Lecturas dudosas"); await btn(p, "Eliminar la regla Lecturas dudosas"); await btn(p, "Eliminar"); await p.waitForTimeout(300); } },
   { name: "reglas-escribir", path: "/automations", do: async (p) => {
     await p.getByText("Escribir una regla").click();
     await p.getByRole("button", { name: "Agregar una condición" }).click();
@@ -48,17 +71,18 @@ export const pages = [
     await p.getByLabel("Acción 2", { exact: true }).selectOption("send_webhook");
     await p.getByLabel("Webhook registrado").selectOption("h1");
     await p.waitForTimeout(200); } },
-  { name: "reglas-aprobacion", path: "/automations", full: false, do: async (p) => { await p.getByText("Probarla con un documento").nth(2).click(); await p.getByText("Escribir una regla").click(); await p.getByLabel("Cuando", { exact: true }).selectOption("approval.completed"); await p.getByRole("button", { name: "Agregar una condición" }).click(); await p.getByLabel("Condición 1", { exact: true }).selectOption("approval_outcome"); await p.getByLabel("Acción 1", { exact: true }).selectOption("set_category"); await p.getByLabel("Tipo que le pone").selectOption("*"); } },
   { name: "reglas-vacio", path: "/automations", do: as("o2") },
   { name: "reglas-miembro", path: "/automations", do: as("o3"), full: false },
   ...["projects", "members", "schemas", "classification", "automations", "audit"].map((r) => ({ name: `angosto-${r}`, path: `/${r}`, only: "cel", full: false, axe: false, do: async (p) => {
     await p.setViewportSize({ width: 375, height: 812 });
-    for (const d of await p.locator("main details:not([open]) > summary").all()) if (await d.isVisible()) await d.click();
-    if (r === "schemas") { await p.getByRole("button", { name: "Agregar dato" }).click(); await p.getByLabel("Qué es").last().selectOption("list"); await p.getByRole("button", { name: "Agregar columna" }).click(); await p.getByRole("button", { name: "Agregar columna" }).scrollIntoViewIfNeeded(); }
+    if (r === "schemas") await btn(p, "Nueva lista");
+    if (r === "members") await btn(p, "Invitar a alguien");
+    for (const d of await p.locator("main details:not([open]):not(.row-menu) > summary").all()) if (await d.isVisible()) await d.click();
+    if (r === "schemas") { await btn(p, "Agregar dato"); await p.locator("fieldset select").last().selectOption("list"); await btn(p, "Agregar columna"); await p.getByRole("button", { name: "Agregar columna" }).scrollIntoViewIfNeeded(); }
   } })),
   { name: "registro", path: "/audit" },
-  { name: "registro-codigos", path: "/audit", full: false, do: async (p) => { await p.getByLabel("Mostrar los códigos").check(); } },
-  { name: "registro-lecturas", path: "/audit", full: false, do: async (p) => { await p.getByRole("button", { name: /Lectura de documentos/ }).click(); } },
+  { name: "registro-codigos", path: "/audit", full: false, do: async (p) => { await menu(p, "Opciones del registro"); await btn(p, "Mostrar los códigos"); } },
+  { name: "registro-lecturas", path: "/audit", full: false, do: async (p) => { await btn(p, "Lectura de documentos"); } },
   { name: "registro-vacio", path: "/audit", do: as("o2"), full: false },
 ];
 // Palabras a la vista en la hoja (sin menú lateral; de un desplegable, solo la opción elegida).
