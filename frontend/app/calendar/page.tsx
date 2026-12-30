@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import AppShell from "../../components/AppShell";
+import { PenTick } from "../../components/PenMark";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
   CALENDAR_TYPE_OPTIONS,
   EMPTY_CALENDAR_FILTERS,
-  WEEKDAY_SHORT,
+  WEEKDAY_NAMES,
   buildMonthGrid,
   calendarErrorMessage,
   calendarPath,
@@ -23,23 +24,78 @@ import {
   monthTitle,
   moveFocus,
   shiftMonth,
+  shortDay,
+  type CalendarDay,
+  type CalendarEvent,
   type CalendarFilters,
   type CalendarResponse,
   type YearMonth,
 } from "../../lib/calendar";
+import { count, fieldLabel } from "../../lib/fieldLabels";
 import { formatNumberCL, translateCategory } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import "./calendar.css";
 
 type Project = { id: string; name: string };
 
-// Color de la marca de cada tipo en la grilla (el nombre del tipo siempre va en texto también).
-const TYPE_COLORS: Record<string, string> = {
-  vencimiento: "#b91c1c",
-  pago: "#15803d",
-  renovacion: "#7c3aed",
-  audiencia_plazo: "#b45309",
-  otro: "#475569",
-};
+const TYPE_CODES = CALENDAR_TYPE_OPTIONS.map((t) => t.code);
+
+/** The kind of date, written on a slip of its colour (calendar.css): the colour never stands alone. */
+function TypeSlip({ code, label }: { code: string; label: string }) {
+  return <span className={`calendar-slip calendar-${TYPE_CODES.includes(code) ? code : "otro"}`}>{label}</span>;
+}
+
+function Event({ ev }: { ev: CalendarEvent }) {
+  // "Otro" says nothing: the timeline knows whether it is an issue date, a signature or a start.
+  const label = ev.type === "otro" && ev.timeline_type !== "otro" ? ev.timeline_type_label : ev.type_label;
+  return (
+    <li className="calendar-event">
+      <TypeSlip code={ev.type} label={label} />
+      <Link href={eventDocumentHref(ev)} aria-label={`Abrir ${ev.document.filename}${ev.page ? ` en la página ${ev.page}` : ""}`}>
+        {ev.document.filename}
+      </Link>
+      <details>
+        <summary>
+          {ev.verified && <PenTick seed={ev.id} />}
+          Fecha {ev.verified ? "revisada" : "sin revisar"}
+          {ev.page && `, página ${ev.page}`}
+        </summary>
+        {ev.fragment && <blockquote className="citation-quote">{ev.fragment}</blockquote>}
+        <p className="quiet">
+          {[
+            ev.origin === "campo_extraido" ? "Dato leído del documento" : "Encontrada en el texto",
+            ev.field_name ? `«${fieldLabel(ev.field_name)}»` : "",
+            translateCategory(ev.document.category),
+            ev.document.project_name ?? "",
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        </p>
+      </details>
+    </li>
+  );
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The phone view: one block per day that has something. */
+function AgendaDays({ days, today }: { days: CalendarDay[]; today: string }) {
+  return days.map((day) => (
+    <section key={day.date} className="calendar-agenda-day" aria-label={capital(longDay(day.date))}>
+      <h3 className={day.date === today ? "calendar-is-today" : undefined}>
+        <span className="printed">{Number(day.date.slice(8))}</span>
+        <small>{day.date === today ? "hoy" : longDay(day.date).split(" ")[0]}</small>
+      </h3>
+      <ul>
+        {day.events.map((ev) => (
+          <Event key={ev.id} ev={ev} />
+        ))}
+      </ul>
+    </section>
+  ));
+}
 
 function todayIso(): string {
   const now = new Date();
@@ -182,16 +238,35 @@ export default function CalendarPage() {
   }
 
   const weeks = buildMonthGrid(month);
-  const byDay = indexByDay(data?.days ?? []);
+  const range = monthRange(month);
+  // While another month loads, the answer on hand is still the previous one: do not show it under the new title.
+  const shown = data && data.from === range.from ? data : null;
+  const days = shown?.days ?? [];
+  const byDay = indexByDay(days);
   const selectedDay = byDay.get(selected);
   const title = monthTitle(month);
+  const filterCount = [applied.projectId, applied.eventType].filter(Boolean).length;
+  const inThisMonth = today >= range.from && today <= range.to;
+  const past = inThisMonth ? days.filter((d) => d.date < today) : [];
+  const coming = inThisMonth ? days.filter((d) => d.date >= today) : days;
 
   return (
     <AppShell current="calendar" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Inteligencia documental"
         title="Calendario"
-        description="Vencimientos, pagos, renovaciones, audiencias y plazos de tus documentos, día por día. Cada evento muestra el documento, la página y el fragmento literal que lo respalda."
+        actions={
+          orgId ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void downloadIcs()}
+              disabled={downloading}
+              aria-label={`Descargar ${title} como archivo de calendario .ics`}
+            >
+              {downloading ? "Descargando" : "Descargar mes (.ics)"}
+            </button>
+          ) : undefined
+        }
       />
 
       {error && (
@@ -200,80 +275,33 @@ export default function CalendarPage() {
         </AlertBanner>
       )}
 
-      <div className="stack">
-        <section className="panel stack" aria-label="Filtros del calendario">
-          <form onSubmit={applyFilters} className="stack">
-            <div className="grid-3">
-              <label>
-                Proyecto
-                <select value={draft.projectId} onChange={(e) => setDraft((p) => ({ ...p, projectId: e.target.value }))}>
-                  <option value="">Todos los proyectos visibles</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Tipo de evento
-                <select value={draft.eventType} onChange={(e) => setDraft((p) => ({ ...p, eventType: e.target.value }))}>
-                  <option value="">Todos los tipos</option>
-                  {(data?.event_types ?? CALENDAR_TYPE_OPTIONS).map((t) => (
-                    <option key={t.code} value={t.code}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="toolbar">
-              <button type="submit" disabled={loading || !orgId}>
-                {loading ? "Cargando..." : "Aplicar filtros"}
-              </button>
-              <button type="button" className="btn-secondary" onClick={clearFilters} disabled={loading || !orgId}>
-                Limpiar filtros
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => void downloadIcs()}
-                disabled={downloading || !orgId}
-                aria-label={`Descargar ${title} como archivo de calendario .ics`}
-              >
-                {downloading ? "Descargando..." : "Descargar .ics del mes"}
-              </button>
-            </div>
-          </form>
-        </section>
+      {/* The dates are this computer's: they are drawn once the session is known, not on the server. */}
+      {ready && (
+        <div className="stack calendar-body">
+          {shown?.documents_truncated && (
+            <AlertBanner tone="warn">
+              Solo se revisaron los {formatNumberCL(shown.max_documents)} documentos más recientes. Elige un proyecto para
+              ver los anteriores.
+            </AlertBanner>
+          )}
+          {shown?.text_truncated && (
+            <AlertBanner tone="warn">
+              Hay demasiado texto: algunas páginas quedaron sin revisar. Elige un proyecto.
+            </AlertBanner>
+          )}
+          {shown?.events_truncated && (
+            <AlertBanner tone="warn">
+              Solo se ven las primeras {formatNumberCL(shown.max_events)} fechas del mes. Elige un proyecto o un tipo.
+            </AlertBanner>
+          )}
 
-        {data?.documents_truncated && (
-          <AlertBanner tone="warn">
-            Se analizaron los {formatNumberCL(data.max_documents)} documentos más recientes. Filtra por proyecto para ver
-            fechas de documentos más antiguos.
-          </AlertBanner>
-        )}
-        {data?.text_truncated && (
-          <AlertBanner tone="warn">
-            Se alcanzó el tope de texto que se lee por consulta: algunas páginas no se revisaron. Filtra por proyecto para
-            acotar la búsqueda.
-          </AlertBanner>
-        )}
-        {data?.events_truncated && (
-          <AlertBanner tone="warn">
-            Se muestran los primeros {formatNumberCL(data.max_events)} eventos del mes. Filtra por proyecto o tipo para ver
-            el resto.
-          </AlertBanner>
-        )}
-
-        <section className="panel stack" aria-labelledby="calendar-month-title">
-          <div className="section-head">
+          <div className="calendar-head">
             <h2 id="calendar-month-title" aria-live="polite">
               {title}
             </h2>
             <div className="toolbar">
               <button type="button" className="btn-secondary btn-sm" onClick={() => goMonth(-1)} aria-label="Mes anterior">
-                ‹ Anterior
+                Anterior
               </button>
               <button
                 type="button"
@@ -284,182 +312,175 @@ export default function CalendarPage() {
                 Hoy
               </button>
               <button type="button" className="btn-secondary btn-sm" onClick={() => goMonth(1)} aria-label="Mes siguiente">
-                Siguiente ›
+                Siguiente
               </button>
             </div>
+            <details className="calendar-filter">
+              <summary>
+                Filtrar
+                {filterCount > 0 && <Badge tone="accent">{count(filterCount, "filtro puesto", "filtros puestos")}</Badge>}
+              </summary>
+              <form onSubmit={applyFilters} aria-label="Filtros del calendario">
+                <label>
+                  Proyecto
+                  <select value={draft.projectId} onChange={(e) => setDraft((p) => ({ ...p, projectId: e.target.value }))}>
+                    <option value="">Todos</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Tipo de fecha
+                  <select value={draft.eventType} onChange={(e) => setDraft((p) => ({ ...p, eventType: e.target.value }))}>
+                    <option value="">Todos</option>
+                    {(data?.event_types ?? CALENDAR_TYPE_OPTIONS).map((t) => (
+                      <option key={t.code} value={t.code}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="toolbar">
+                  <button type="submit" disabled={loading || !orgId}>
+                    Filtrar
+                  </button>
+                  {filterCount > 0 && (
+                    <button type="button" className="btn-ghost" onClick={clearFilters} disabled={loading || !orgId}>
+                      Quitar filtros
+                    </button>
+                  )}
+                </div>
+              </form>
+            </details>
           </div>
-          {data && (
-            <p style={{ margin: 0, fontSize: 13, color: "var(--ink-tertiary)" }}>
-              {formatNumberCL(data.total)} evento(s) en el mes · {formatNumberCL(data.documents_scanned)} documento(s)
-              revisado(s). Usa las flechas para moverte por los días; Inicio/Fin van al comienzo y fin de la semana, RePág y
-              AvPág cambian de mes.
-            </p>
-          )}
 
-          <div style={{ overflowX: "auto" }}>
-            <table
-              role="grid"
-              aria-labelledby="calendar-month-title"
-              aria-busy={loading}
-              style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed", minWidth: 560 }}
-            >
-              <thead>
-                <tr>
-                  {WEEKDAY_SHORT.map((d) => (
-                    <th
-                      key={d}
-                      scope="col"
-                      style={{ fontSize: 12, color: "var(--ink-tertiary)", padding: "4px 0", fontWeight: 600 }}
-                    >
-                      {d}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {weeks.map((week) => (
-                  <tr key={week[0].iso}>
-                    {week.map((cell) => {
-                      const day = byDay.get(cell.iso);
-                      const counts = countByType(day);
-                      const isSelected = cell.iso === selected;
-                      return (
-                        <td key={cell.iso} role="gridcell" aria-selected={isSelected} style={{ padding: 2, verticalAlign: "top" }}>
-                          <button
-                            type="button"
-                            ref={(el) => {
-                              if (el) cellRefs.current.set(cell.iso, el);
-                              else cellRefs.current.delete(cell.iso);
-                            }}
-                            tabIndex={isSelected ? 0 : -1}
-                            aria-label={dayAriaLabel(cell.iso, day?.count ?? 0)}
-                            aria-current={cell.iso === today ? "date" : undefined}
-                            onClick={() => select(cell.iso)}
-                            onKeyDown={(e) => onGridKey(e, cell.iso)}
-                            style={{
-                              width: "100%",
-                              minHeight: 72,
-                              display: "flex",
-                              flexDirection: "column",
-                              alignItems: "flex-start",
-                              gap: 4,
-                              padding: 6,
-                              borderRadius: 6,
-                              border: isSelected ? "2px solid var(--accent)" : "1px solid var(--border-default)",
-                              background: cell.inMonth ? "var(--surface)" : "var(--surface-subtle)",
-                              color: cell.inMonth ? "var(--ink-primary)" : "var(--ink-muted)",
-                              fontWeight: cell.iso === today ? 700 : 400,
-                              textAlign: "left",
-                            }}
-                          >
-                            <span className="tabular" aria-hidden="true">
-                              {cell.day}
-                            </span>
-                            {counts.map((c) => (
-                              <span
-                                key={c.code}
-                                aria-hidden="true"
-                                title={c.label}
-                                style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11 }}
-                              >
-                                <span
-                                  style={{
-                                    width: 8,
-                                    height: 8,
-                                    borderRadius: 4,
-                                    background: TYPE_COLORS[c.code] ?? TYPE_COLORS.otro,
-                                    flex: "none",
-                                  }}
-                                />
-                                {c.count} {c.label}
-                              </span>
-                            ))}
-                          </button>
-                        </td>
-                      );
-                    })}
+          <div className="calendar-desk">
+            <section aria-labelledby="calendar-month-title">
+              <table
+                role="grid"
+                className="calendar-grid"
+                aria-labelledby="calendar-month-title"
+                aria-describedby="calendar-keys"
+                aria-busy={loading}
+              >
+                <thead>
+                  <tr>
+                    {WEEKDAY_NAMES.map((d) => (
+                      <th key={d} scope="col">
+                        {d}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                </thead>
+                <tbody>
+                  {weeks.map((week) => (
+                    <tr key={week[0].iso}>
+                      {week.map((cell) => {
+                        const day = byDay.get(cell.iso);
+                        const isSelected = cell.iso === selected;
+                        const isToday = cell.iso === today;
+                        return (
+                          <td key={cell.iso} role="gridcell" aria-selected={isSelected}>
+                            <button
+                              type="button"
+                              ref={(el) => {
+                                if (el) cellRefs.current.set(cell.iso, el);
+                                else cellRefs.current.delete(cell.iso);
+                              }}
+                              className={[
+                                "calendar-cell",
+                                cell.inMonth ? "" : "calendar-other-month",
+                                isSelected ? "calendar-selected" : "",
+                                isToday ? "calendar-is-today" : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              tabIndex={isSelected ? 0 : -1}
+                              aria-label={dayAriaLabel(cell.iso, day?.count ?? 0)}
+                              aria-current={isToday ? "date" : undefined}
+                              onClick={() => select(cell.iso)}
+                              onKeyDown={(e) => onGridKey(e, cell.iso)}
+                            >
+                              <span className="calendar-number" aria-hidden="true">
+                                <span className="printed">{cell.day}</span>
+                                {isToday && <small>hoy</small>}
+                              </span>
+                              {countByType(day).map((c) => (
+                                <span key={c.code} aria-hidden="true">
+                                  <TypeSlip code={c.code} label={c.count > 1 ? `${c.label} (${c.count})` : c.label} />
+                                </span>
+                              ))}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p id="calendar-keys" className="sr-only">
+                {shown && shown.total > 0
+                  ? `${count(shown.total, "fecha", "fechas")} este mes, en ${count(shown.documents_scanned, "documento revisado", "documentos revisados")}. `
+                  : ""}
+                Las flechas cambian de día, Inicio y Fin van a los extremos de la semana, y RePág y AvPág cambian de mes.
+              </p>
+            </section>
 
-        <section className="panel stack" aria-labelledby="calendar-day-title" aria-live="polite">
-          <div className="section-head">
-            <h2 id="calendar-day-title" style={{ textTransform: "none" }}>
-              {longDay(selected).charAt(0).toUpperCase() + longDay(selected).slice(1)}
-            </h2>
-            {selectedDay && <Badge tone="accent">{formatNumberCL(selectedDay.count)} evento(s)</Badge>}
+            <section className="calendar-day" aria-labelledby="calendar-day-title" aria-live="polite">
+              <h2 id="calendar-day-title">
+                {selected === today && "Hoy, "}
+                {selected === today ? shortDay(selected) : capital(shortDay(selected))}
+              </h2>
+              {loading && !shown ? (
+                <p>Buscando las fechas.</p>
+              ) : selectedDay ? (
+                <ul>
+                  {selectedDay.events.map((ev) => (
+                    <Event key={ev.id} ev={ev} />
+                  ))}
+                </ul>
+              ) : shown && shown.total > 0 ? (
+                <p>Nada este día.</p>
+              ) : shown ? (
+                <NothingThisMonth filtered={filterCount > 0} />
+              ) : null}
+            </section>
           </div>
-          {loading && !data ? (
-            <p>Cargando calendario...</p>
-          ) : !selectedDay ? (
-            <EmptyState
-              title="Sin eventos este día"
-              description={
-                data && data.total > 0
-                  ? "Elige otro día marcado en la grilla."
-                  : "No hay fechas en los documentos procesados que puedes ver para este mes."
-              }
-              action={
-                <Link href="/documents" className="btn btn-secondary">
-                  Ir a documentos
-                </Link>
-              }
-            />
-          ) : (
-            <ul className="clean-list">
-              {selectedDay.events.map((ev) => (
-                <li key={ev.id} style={{ alignItems: "flex-start" }}>
-                  <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                      <Badge>{ev.type_label}</Badge>
-                      {ev.type === "otro" && ev.timeline_type !== "otro" && (
-                        <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>{ev.timeline_type_label}</span>
-                      )}
-                      <Badge tone={ev.verified ? "ok" : ev.origin === "campo_extraido" ? "accent" : "neutral"}>
-                        {ev.verified
-                          ? "Verificado por una persona"
-                          : ev.origin === "campo_extraido"
-                            ? "Campo extraído"
-                            : "Detectado en el texto"}
-                      </Badge>
-                    </div>
-                    <div style={{ fontSize: 13 }}>
-                      <Link
-                        href={eventDocumentHref(ev)}
-                        style={{ color: "var(--accent)", fontWeight: 500 }}
-                        aria-label={`Abrir ${ev.document.filename}${ev.page ? ` en la página ${ev.page}` : ""}`}
-                      >
-                        {ev.document.filename}
-                      </Link>
-                      {ev.page ? ` · página ${ev.page}` : ""}
-                      {ev.document.project_name ? ` · ${ev.document.project_name}` : ""}
-                      {` · ${translateCategory(ev.document.category)}`}
-                      {ev.field_name ? ` · campo «${ev.field_name}»` : ""}
-                    </div>
-                    {ev.fragment && (
-                      <blockquote
-                        style={{
-                          margin: 0,
-                          fontSize: 12,
-                          color: "var(--ink-secondary)",
-                          borderLeft: "2px solid var(--border-default)",
-                          paddingLeft: 8,
-                          overflowWrap: "anywhere",
-                        }}
-                      >
-                        «{ev.fragment}»
-                      </blockquote>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+
+          {/* The same month on a phone: a list by day, from today on. */}
+          <div className="calendar-agenda" aria-busy={loading}>
+            {!shown && loading && <p>Buscando las fechas.</p>}
+            {shown && shown.total === 0 && <NothingThisMonth filtered={filterCount > 0} />}
+            {past.length > 0 && (
+              <details>
+                <summary>{count(past.length, "día anterior", "días anteriores")}</summary>
+                <AgendaDays days={past} today={today} />
+              </details>
+            )}
+            {shown && shown.total > 0 && coming.length === 0 && <p>No queda nada este mes.</p>}
+            <AgendaDays days={coming} today={today} />
+          </div>
+        </div>
+      )}
     </AppShell>
+  );
+}
+
+function NothingThisMonth({ filtered }: { filtered: boolean }) {
+  return (
+    <EmptyState
+      title="Este mes no tiene fechas"
+      description={
+        filtered ? "Quita un filtro o mira otro mes." : "Mira otro mes o sube los documentos que falten."
+      }
+      action={
+        <Link href="/documents" className="btn btn-secondary">
+          Ir a Documentos
+        </Link>
+      }
+    />
   );
 }

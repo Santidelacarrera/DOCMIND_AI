@@ -3,10 +3,16 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { formatDateTimeCL, formatNumberCL } from "../../lib/format";
+import { count } from "../../lib/fieldLabels";
+import { formatDateCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import DoubtfulFields from "./DoubtfulFields";
+import "./review.css";
+
+/** GET /review/queue answers with the oldest 100 at most. */
+const QUEUE_LIMIT = 100;
 
 type ReviewItem = {
   document_id: string;
@@ -40,7 +46,7 @@ export default function ReviewPage() {
     try {
       const res = await api(`/api/v1/review/queue?organization_id=${orgId}`);
       if (!res.ok) {
-        setError("No se pudo cargar la bandeja de revisión humana.");
+        setError("No se pudo cargar lo que falta por revisar. Prueba con «Actualizar» en un momento.");
         return;
       }
       setItems((await res.json()) as ReviewItem[]);
@@ -66,91 +72,53 @@ export default function ReviewPage() {
     );
   }
 
+  const refresh = (
+    <button type="button" className={items.length > 0 ? "btn-ghost" : "btn btn-secondary"} onClick={() => void load()}>
+      Actualizar
+    </button>
+  );
+
   return (
     <AppShell current="review" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Control de calidad"
-        title="Bandeja de revisión humana"
-        description="Documentos con campos de baja lectura OCR, validaciones de esquema observadas o datos que requieren confirmación explícita antes de aprobarse."
-        actions={
-          <button type="button" className="btn-secondary" onClick={() => void load()}>
-            Actualizar bandeja
-          </button>
-        }
-      />
+      <PageHeader title="Por revisar" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
-      <section className="panel stack">
-        <div className="section-head">
-          <h2>Documentos en espera</h2>
-          <Badge tone={items.length > 0 ? "warn" : "ok"}>
-            {formatNumberCL(items.length)} pendiente(s)
-          </Badge>
-        </div>
-
-        {loading ? (
-          <p>Cargando revisiones...</p>
-        ) : items.length === 0 ? (
-          <EmptyState
-            title="Bandeja al día"
-            description="Todos los documentos extraídos tienen sus campos aprobados o no presentaron observaciones."
-            action={
-              <Link href="/documents" className="btn btn-secondary">
-                Ir a documentos
-              </Link>
-            }
-          />
+      {loading && items.length === 0 ? (
+        <p>Buscando lo que falta por revisar</p>
+      ) : items.length === 0 ? (
+        error ? (
+          refresh
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Documento</th>
-                  <th>Campos observados</th>
-                  <th>Observaciones</th>
-                  <th>Fecha extracción</th>
-                  <th>Acción</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.document_id}>
-                    <td>
-                      <Link
-                        href={`/documents/${item.document_id}`}
-                        style={{ color: "var(--accent)", fontWeight: 500 }}
-                      >
-                        {item.filename}
-                      </Link>
-                    </td>
-                    <td>
-                      {item.flagged_fields.length > 0 ? (
-                        <div className="chip-list">
-                          {item.flagged_fields.map((f) => (
-                            <span key={f} className="badge warn">
-                              {f}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        "Revisión general"
-                      )}
-                    </td>
-                    <td className="tabular">{formatNumberCL(item.issue_count)}</td>
-                    <td>{formatDateTimeCL(item.created_at)}</td>
-                    <td>
-                      <Link href={`/documents/${item.document_id}`} className="btn btn-sm">
-                        Revisar y aprobar
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <EmptyState
+            title="No queda nada por revisar"
+            description="Aquí llegan los datos que no se leyeron bien."
+            action={refresh}
+          />
+        )
+      ) : (
+        <section className="review-queue" aria-label="Documentos por revisar">
+          <div className="section-head">
+            <h2>
+              {items.length >= QUEUE_LIMIT
+                ? `Los ${QUEUE_LIMIT} más antiguos`
+                : count(items.length, "documento", "documentos")}
+            </h2>
+            {refresh}
           </div>
-        )}
-      </section>
+          <ul className="review-rows">
+            {items.map((item) => (
+              <li key={item.document_id}>
+                <Link href={`/documents/${item.document_id}`} className="review-name">
+                  {item.filename}
+                </Link>
+                <DoubtfulFields fields={item.flagged_fields} issues={item.issue_count} />
+                <span className="review-since">{formatDateCL(item.created_at)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </AppShell>
   );
 }

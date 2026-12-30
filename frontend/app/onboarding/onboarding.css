@@ -1,0 +1,123 @@
+/* Primeros pasos: three things in order, ticked with the pen as they get done. */
+.onboarding {
+  display: grid;
+  grid-template-columns: minmax(0, 620px) minmax(0, 300px);
+  gap: 40px 88px;
+  align-items: start;
+}
+
+.onboarding-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.onboarding-steps > li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.onboarding-steps > li:first-child {
+  padding-top: 0;
+}
+
+.onboarding-mark {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 28px;
+  color: var(--ink-tertiary);
+}
+
+.onboarding-mark .pen-tick {
+  width: 30px;
+  height: 25px;
+}
+
+.onboarding-steps summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 28px;
+  list-style: none;
+}
+
+.onboarding-steps summary::-webkit-details-marker {
+  display: none;
+}
+
+.onboarding-steps summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin: -4px 6px 0 0;
+  border: solid var(--pen);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.onboarding-steps [open] > summary::after {
+  margin-top: 4px;
+  transform: rotate(-135deg);
+}
+
+.onboarding-steps h2 {
+  font-size: 21px;
+  overflow-wrap: anywhere;
+}
+
+.onboarding-body {
+  display: grid;
+  gap: 14px;
+  padding: 12px 0 10px;
+}
+
+.onboarding-steps form {
+  max-width: 440px;
+}
+
+.onboarding-steps form button {
+  justify-self: start;
+}
+
+.onboarding-steps .file-picker {
+  color: var(--ink-secondary);
+}
+
+.onboarding-steps .alert {
+  margin-top: 12px;
+}
+
+.onboarding-file {
+  overflow-wrap: anywhere;
+}
+
+.onboarding-next {
+  margin-top: 24px;
+}
+
+.onboarding-later {
+  display: grid;
+  gap: 12px;
+}
+
+.onboarding-later h2 {
+  font-size: 18px;
+}
+
+@media (max-width: 1080px) {
+  .onboarding {
+    grid-template-columns: minmax(0, 620px);
+  }
+}
+
+@media (max-width: 700px) {
+  .onboarding-steps > li {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 0 6px;
+  }
+}

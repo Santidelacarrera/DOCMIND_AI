@@ -1,0 +1,94 @@
+/* Conexiones: what already exists; the form and the notes for whoever programs the other side wait in a fold. */
+.webhooks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.webhooks-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px 24px;
+  align-items: start;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.webhooks-list li > div {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.webhooks-url {
+  overflow-wrap: anywhere;
+}
+
+.webhooks-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.webhooks-more form {
+  max-width: 480px;
+  margin-top: 16px;
+}
+
+.webhooks-more form > button {
+  justify-self: start;
+}
+
+.webhooks-first h2 {
+  font-size: 21px;
+}
+
+.webhooks-first p {
+  margin-top: 4px;
+}
+
+.webhooks-fold > summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.webhooks-fold > :is(fieldset, p, pre) {
+  max-width: 72ch;
+  margin-top: 12px;
+}
+
+.webhooks-tech pre {
+  margin-bottom: 0;
+  padding: 12px 14px;
+  background: var(--surface-subtle);
+  white-space: pre-wrap;
+}
+
+.webhooks-tech code {
+  overflow-wrap: anywhere;
+}
+
+.webhooks-secret {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: var(--paper);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .webhooks-list li {
+    grid-template-columns: minmax(0, 1fr) 40px;
+  }
+
+  .webhooks-list li > div {
+    grid-column: 1;
+  }
+
+  .webhooks-list .row-menu {
+    grid-area: 1 / 2 / span 3;
+  }
+}

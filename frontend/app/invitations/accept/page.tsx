@@ -3,16 +3,19 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
+import Brand from "../../../components/Brand";
 import SupportContact from "../../../components/SupportContact";
 import { AlertBanner } from "../../../components/ui";
 import { api } from "../../../lib/api";
+import { APP_NAME } from "../../../lib/brand";
 import { acceptErrorMessage, loginForInvitationPath, registerWithInvitationPath } from "../../../lib/publicConfig";
 import { setStoredOrgId } from "../../../lib/workspace";
 
 function AcceptInvitationInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const [token, setToken] = useState(params.get("token") ?? "");
+  const initialToken = params.get("token") ?? "";
+  const [token, setToken] = useState(initialToken);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,8 +42,10 @@ function AcceptInvitationInner() {
       }
       const data = (await res.json()) as { organization_id?: string };
       if (data.organization_id) setStoredOrgId(data.organization_id);
-      setMessage("Invitación aceptada. Redirigiendo a tu organización...");
+      setMessage("Listo, ya eres parte del equipo. Te llevamos al panel.");
       setTimeout(() => router.push("/dashboard"), 700);
+    } catch {
+      setError("No hay conexión con el servidor. Revisa tu internet y prueba de nuevo.");
     } finally {
       setBusy(false);
     }
@@ -49,60 +54,45 @@ function AcceptInvitationInner() {
   return (
     <div className="auth-shell">
       <div className="auth-card">
-        <div className="toolbar" style={{ justifyContent: "space-between" }}>
-          <Link href="/" className="brand-mark">
-            <span className="brand-seal">D</span>
-            <span>DocMind AI</span>
-          </Link>
-          <span className="badge">Invitación</span>
-        </div>
+        <Brand href="/" />
+        <h1>Te invitaron a trabajar en {APP_NAME}</h1>
+        <p>Usa el correo al que llegó la invitación.</p>
 
-        <div>
-          <h1>Aceptar invitación</h1>
-          <p style={{ marginTop: 4, fontSize: 13 }}>
-            Si aún no tienes cuenta, créala con el correo donde recibiste la invitación y entrarás directo a la
-            organización. Si ya tienes una, inicia sesión y acéptala aquí.
-          </p>
-        </div>
-
-        {invitationToken && (
-          <div className="toolbar">
+        {initialToken && (
+          <>
             <Link href={registerWithInvitationPath(invitationToken)} className="btn">
               Crear mi cuenta
             </Link>
             <Link href={loginForInvitationPath(invitationToken)} className="btn btn-secondary">
               Ya tengo cuenta
             </Link>
-          </div>
+          </>
         )}
 
         <form onSubmit={accept}>
-          <label>
-            Token de invitación
-            <input
-              type="text"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="Token recibido por correo"
-              required
-            />
-          </label>
-          <button type="submit" disabled={busy || !invitationToken}>
-            {busy ? "Validando..." : "Unirme a la organización"}
+          {!initialToken && (
+            <label>
+              Código de la invitación
+              <input type="text" value={token} onChange={(e) => setToken(e.target.value)} required />
+              <span className="quiet">
+                Viene después de <code>token=</code> en el enlace.
+              </span>
+            </label>
+          )}
+          {message && <AlertBanner tone="ok">{message}</AlertBanner>}
+          {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
+          <button type="submit" className={initialToken ? "btn-ghost" : undefined} disabled={busy || !invitationToken}>
+            {busy ? "Un momento" : initialToken ? "Ya inicié sesión, unirme" : "Unirme al equipo"}
           </button>
         </form>
 
-        {message && <AlertBanner tone="ok">{message}</AlertBanner>}
-        {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-
-        <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 13 }}>
-          <Link href="/login" style={{ color: "var(--accent)", fontWeight: 500 }}>
-            Iniciar sesión
-          </Link>
-          <Link href="/dashboard" style={{ color: "var(--accent)", fontWeight: 500 }}>
-            Ir al panel
-          </Link>
-        </div>
+        {!initialToken && (
+          <p>
+            <Link href="/login" className="back-link">
+              Iniciar sesión
+            </Link>
+          </p>
+        )}
         <SupportContact />
       </div>
     </div>
@@ -111,7 +101,7 @@ function AcceptInvitationInner() {
 
 export default function AcceptInvitationPage() {
   return (
-    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando invitación...</p></div></div>}>
+    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Abriendo la invitación</p></div></div>}>
       <AcceptInvitationInner />
     </Suspense>
   );

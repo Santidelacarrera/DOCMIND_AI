@@ -7,7 +7,7 @@ const policy = Buffer.from(
   "base64",
 );
 
-test("the Ask page quotes the source, names document, page and fragment, and abstains without evidence", async ({
+test("the Ask page quotes the source, names document, page and quote number, and abstains without evidence", async ({
   page,
   request,
 }) => {
@@ -53,20 +53,21 @@ test("the Ask page quotes the source, names document, page and fragment, and abs
   await page.goto("/ask");
   await page.getByLabel("Pregunta sobre tus documentos").fill(question);
   await page.getByRole("button", { name: "Consultar documentos" }).click();
-  await expect(page.getByRole("heading", { name: "Respuesta fundamentada" })).toBeVisible({ timeout: 15_000 });
-  const source = page.getByRole("link", { name: "politica_e2e.pdf, p.2" });
+  await expect(page.getByRole("heading", { name: "Respuesta", exact: true })).toBeVisible({ timeout: 15_000 });
+  const source = page.getByRole("link", { name: "politica_e2e.pdf, página 2" });
   await expect(source).toBeVisible();
   await expect(page.locator("blockquote")).toContainText("23 dias laborables");
-  await expect(page.getByText(/fragmento \d+/)).toBeVisible();
+  await expect(page.locator(".assistant-slip").getByText("[1]", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "De dónde salió" })).toBeVisible();
 
   await page.getByLabel("Pregunta sobre tus documentos").fill("Cual es el color favorito del gerente?");
   await page.getByRole("button", { name: "Consultar documentos" }).click();
-  await expect(page.getByText("Evidencia insuficiente")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "Fuentes citadas" })).toHaveCount(0);
+  await expect(page.getByText("Sin respaldo suficiente")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "De dónde salió" })).toHaveCount(0);
 
   await page.goto("/ask");
   await page.getByLabel("Pregunta sobre tus documentos").fill(question);
   await page.getByRole("button", { name: "Consultar documentos" }).click();
-  await page.getByRole("link", { name: "politica_e2e.pdf, p.2" }).click();
+  await page.getByRole("link", { name: "politica_e2e.pdf, página 2" }).click();
   await expect(page).toHaveURL(new RegExp(`/documents/${documentId}(\\?page=2)?$`));
 });

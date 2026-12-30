@@ -3,10 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import RowMenu from "../../components/RowMenu";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { formatDateTimeCL, translateStatus } from "../../lib/format";
+import { formatDateCL, translateFailure, translateStatus } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import { actionText, documentOf } from "./actions";
+import "./audit.css";
 
 type AuditItem = { action: string; target_type: string; target_id: string; created_at: string };
 type JobItem = {
@@ -19,12 +22,30 @@ type JobItem = {
   created_at: string;
 };
 
+const TIME = new Intl.DateTimeFormat("es-CL", { hour: "2-digit", minute: "2-digit" });
+
+/** Entries in the order they came, split by calendar day, as in a paper log book. */
+function byDay<T extends { created_at: string }>(rows: T[]): Array<{ day: string; rows: T[] }> {
+  const days: Array<{ day: string; rows: T[] }> = [];
+  for (const row of rows) {
+    const day = formatDateCL(row.created_at);
+    const last = days[days.length - 1];
+    if (last?.day === day) last.rows.push(row);
+    else days.push({ day, rows: [row] });
+  }
+  return days;
+}
+
+const failed = (job: JobItem) => job.status.toUpperCase() === "FAILED";
+
 export default function AuditPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [logs, setLogs] = useState<AuditItem[]>([]);
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [tab, setTab] = useState<"audit" | "jobs">("audit");
+  const [showCodes, setShowCodes] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,8 +64,9 @@ export default function AuditPage() {
       api(`/api/v1/audit-logs?organization_id=${orgId}`),
       api(`/api/v1/jobs?organization_id=${orgId}`),
     ]);
+    setLoaded(true);
     if (!aRes.ok && aRes.status === 403) {
-      setError("La vista de auditoría completa está restringida a administradores o propietarios.");
+      setError("Solo un administrador o un propietario puede ver el registro.");
     } else if (aRes.ok) {
       setLogs((await aRes.json()) as AuditItem[]);
     }
@@ -71,118 +93,127 @@ export default function AuditPage() {
   return (
     <AppShell current="audit" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Trazabilidad operativa"
-        title="Auditoría y cola de procesamiento"
-        description="Registro inmutable de eventos de seguridad, accesos y ejecuciones asíncronas sin exponer contenido confidencial ni credenciales."
-        actions={
-          <button type="button" className="btn-secondary" onClick={() => void load()}>
-            Actualizar registros
-          </button>
-        }
+        title="Registro"
+        description="No se puede editar ni borrar. No muestra contraseñas ni lo que dicen los documentos."
       />
 
       {error && <AlertBanner tone="warn">{error}</AlertBanner>}
 
-      <section className="panel stack">
-        <div className="tabs" style={{ padding: "0 0 10px" }}>
+      <div className="audit-bar">
+        <div className="tabs" role="group" aria-label="Qué ver del registro">
           <button
             type="button"
             className={tab === "audit" ? "active" : ""}
+            aria-pressed={tab === "audit"}
             onClick={() => setTab("audit")}
           >
-            Registro de auditoría ({logs.length})
+            Lo que se hizo
           </button>
           <button
             type="button"
             className={tab === "jobs" ? "active" : ""}
+            aria-pressed={tab === "jobs"}
             onClick={() => setTab("jobs")}
           >
-            Trabajos en segundo plano ({jobs.length})
+            Lectura de documentos
           </button>
         </div>
+        <RowMenu label="Opciones del registro">
+          <button type="button" className="btn-ghost" onClick={() => void load()}>
+            Actualizar
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => setShowCodes((shown) => !shown)}>
+            {showCodes ? "Ocultar los códigos" : "Mostrar los códigos"}
+          </button>
+        </RowMenu>
+      </div>
 
-        {tab === "audit" ? (
-          logs.length === 0 ? (
-            <EmptyState
-              title="Sin eventos de auditoría"
-              description="Los inicios de sesión, descargas, eliminaciones y consultas aparecerán aquí."
-            />
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Evento</th>
-                    <th>Recurso</th>
-                    <th>Identificador</th>
-                    <th>Fecha y hora</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logs.map((row, idx) => (
-                    <tr key={`${row.target_id}-${row.created_at}-${idx}`}>
-                      <td>
-                        <code>{row.action}</code>
-                      </td>
-                      <td>{row.target_type}</td>
-                      <td>
-                        <code>{row.target_id}</code>
-                      </td>
-                      <td>{formatDateTimeCL(row.created_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : jobs.length === 0 ? (
-          <EmptyState
-            title="Sin trabajos registrados"
-            description="Sube documentos para monitorear el historial de ingesta."
-          />
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Documento</th>
-                  <th>Estado</th>
-                  <th>Intento</th>
-                  <th>Detalle error</th>
-                  <th>Creado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {jobs.map((j) => (
-                  <tr key={j.job_id}>
-                    <td>
-                      <Link href={`/documents/${j.document_id}`} style={{ color: "var(--accent)" }}>
-                        {j.filename}
-                      </Link>
-                    </td>
-                    <td>
-                      <Badge
-                        tone={
-                          j.status.toUpperCase() === "COMPLETED"
-                            ? "ok"
-                            : j.status.toUpperCase() === "FAILED"
-                              ? "danger"
-                              : "warn"
-                        }
-                      >
-                        {translateStatus(j.status)}
-                      </Badge>
-                    </td>
-                    <td className="tabular">{j.attempt}</td>
-                    <td>{j.failure_code ?? "—"}</td>
-                    <td>{formatDateTimeCL(j.created_at)}</td>
-                  </tr>
+      {!loaded && <p className="quiet audit-note">Abriendo el registro</p>}
+
+      {loaded && tab === "audit" && logs.length === 0 && !error && (
+        <EmptyState
+          title="El registro está en blanco"
+          description="Aquí queda anotado cuando alguien entra, sube, descarga, corrige o elimina algo."
+        />
+      )}
+      {tab === "audit" && logs.length > 0 && (
+        <>
+          {byDay(logs).map(({ day, rows }) => (
+            <section key={day} className="audit-day" aria-label={day}>
+              <h2 className="tabular">{day}</h2>
+              <ul className="clean-list">
+                {rows.map((row, idx) => {
+                  const documentId = documentOf(row);
+                  return (
+                    <li key={`${row.target_id}-${row.created_at}-${idx}`}>
+                      <time dateTime={row.created_at} className="tabular">
+                        {TIME.format(new Date(row.created_at))}
+                      </time>
+                      <span className="audit-what">
+                        {documentId ? (
+                          <Link href={`/documents/${documentId}`}>{actionText(row.action)}</Link>
+                        ) : (
+                          actionText(row.action)
+                        )}
+                        {showCodes && (
+                          <span className="audit-code">
+                            {row.action}, {row.target_type} {row.target_id}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+          {logs.length >= 100 && <p className="quiet">Se muestran las 100 anotaciones más nuevas.</p>}
+        </>
+      )}
+
+      {loaded && tab === "jobs" && jobs.length === 0 && !error && (
+        <EmptyState
+          title="Todavía no se lee ningún documento"
+          description="Aquí vas a ver si se leyó bien o qué lo detuvo."
+        />
+      )}
+      {tab === "jobs" && jobs.length > 0 && (
+        <>
+          {byDay(jobs).map(({ day, rows }) => (
+            <section key={day} className="audit-day" aria-label={day}>
+              <h2 className="tabular">{day}</h2>
+              <ul className="clean-list">
+                {rows.map((j) => (
+                  <li key={j.job_id}>
+                    <time dateTime={j.created_at} className="tabular">
+                      {TIME.format(new Date(j.created_at))}
+                    </time>
+                    <span className="audit-what">
+                      <Link href={`/documents/${j.document_id}`}>{j.filename}</Link>
+                      {(j.failure_code || failed(j)) && (
+                        <span className="audit-failure">
+                          {j.failure_code ? translateFailure(j.failure_code) : translateStatus(j.status)}
+                        </span>
+                      )}
+                      {showCodes && j.failure_code && <span className="audit-code">{j.failure_code}</span>}
+                    </span>
+                    {/* A finished reading says nothing: only what is under way or was tried again. */}
+                    <span className="quiet">
+                      {[
+                        !failed(j) && j.status.toUpperCase() !== "COMPLETED" ? translateStatus(j.status) : "",
+                        j.attempt > 1 ? `Intento ${j.attempt}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </span>
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+              </ul>
+            </section>
+          ))}
+          {jobs.length >= 50 && <p className="quiet">Se muestran las 50 lecturas más nuevas.</p>}
+        </>
+      )}
     </AppShell>
   );
 }

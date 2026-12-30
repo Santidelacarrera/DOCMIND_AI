@@ -175,8 +175,8 @@ const MONTH_NAMES = [
   "noviembre",
   "diciembre",
 ];
-const WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
-export const WEEKDAY_SHORT = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"];
+/** La semana parte el lunes. */
+export const WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 
 /** "Abril de 2026". */
 export function monthTitle({ year, month }: YearMonth): string {
@@ -189,6 +189,11 @@ export function longDay(iso: string): string {
   const parsed = parseIso(iso);
   if (!parsed) return iso;
   return `${WEEKDAY_NAMES[weekdayIndex(iso)]} ${parsed.day} de ${MONTH_NAMES[parsed.month - 1]} de ${parsed.year}`;
+}
+
+/** "martes 15", para cuando el mes ya está a la vista. */
+export function shortDay(iso: string): string {
+  return longDay(iso).split(" de ")[0];
 }
 
 /** Etiqueta accesible de una celda: día y cantidad de eventos. */
@@ -238,10 +243,10 @@ export function eventDocumentHref(event: CalendarEvent): string {
 const ERROR_MESSAGES: Record<string, string> = {
   INVALID_DATE: "Una de las fechas del rango no es válida.",
   INVALID_DATE_RANGE: "La fecha de inicio no puede ser posterior a la de término.",
-  DATE_RANGE_TOO_LARGE: "El rango pedido es demasiado largo (máximo 400 días).",
+  DATE_RANGE_TOO_LARGE: "Son demasiados días de una vez (el máximo es 400 días).",
   UNKNOWN_EVENT_TYPE: "El tipo de evento elegido no existe.",
   PROJECT_NOT_FOUND: "El proyecto no existe o no tienes acceso a él.",
-  INSUFFICIENT_SCOPE: "La clave usada no tiene permiso para esta acción.",
+  INSUFFICIENT_SCOPE: "Tu cuenta no tiene permiso para esto. Pídeselo a un administrador.",
 };
 
 export function calendarErrorMessage(status: number, detail: unknown, action: "load" | "ics" = "load"): string {
@@ -252,5 +257,7 @@ export function calendarErrorMessage(status: number, detail: unknown, action: "l
     return action === "ics"
       ? "No tienes permiso para exportar el calendario de esta organización."
       : "No tienes permiso para ver el calendario de esta organización.";
-  return action === "ics" ? "No se pudo descargar el archivo .ics." : "No se pudo cargar el calendario.";
+  return action === "ics"
+    ? "No se pudo descargar el archivo .ics. Prueba de nuevo en un momento."
+    : "No se pudo cargar el calendario. Prueba de nuevo en un momento.";
 }

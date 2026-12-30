@@ -42,13 +42,21 @@ test("a private conversation answers with a citation, keeps its turns and can be
 
   await page.goto("/conversations");
   await page.getByRole("button", { name: "Nueva conversación" }).click();
-  await page.getByPlaceholder("Escribe tu consulta de seguimiento...").fill(question);
-  await page.getByRole("button", { name: "Enviar" }).click();
+  await page.getByLabel("Sigue preguntando en esta conversación").fill(question);
+  await page.getByRole("button", { name: "Preguntar", exact: true }).click();
   await expect(page.getByText("23 dias laborables").first()).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("link", { name: "politica_conv.pdf, p.2" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "politica_conv.pdf, página 2" })).toBeVisible();
   await expect(page.getByRole("button", { name: /2 mensajes/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "Borrar" }).first().click();
+  // The row asks before it deletes: until someone says so, the conversation stays.
+  await page.getByLabel(/^Opciones de la conversación/).first().click();
+  await page.getByRole("button", { name: /^Borrar la conversación/ }).click();
+  await expect(page.getByText(/^¿Borrar la del/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.getByRole("button", { name: /2 mensajes/ })).toBeVisible();
+  await page.getByLabel(/^Opciones de la conversación/).first().click();
+  await page.getByRole("button", { name: /^Borrar la conversación/ }).click();
+  await page.getByRole("button", { name: "Borrar", exact: true }).click();
   await expect(page.getByRole("button", { name: /2 mensajes/ })).toHaveCount(0);
   const listed = await request.get(`${API}/api/v1/conversations?organization_id=${org}`, { headers: auth });
   expect(await listed.json()).toEqual([]);
@@ -82,13 +90,13 @@ test("a new version of a document is uploaded from its page and reprocessed", as
   await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto(`/documents/${documentId}`);
-  await page.getByRole("button", { name: "Metadatos" }).click();
+  await page.getByRole("button", { name: "Etiquetas" }).click();
 
   await page.getByLabel(/Subir nueva versión/).setInputFiles({ name: "politica_v1.pdf", mimeType: "application/pdf", buffer: policy });
   await expect(page.getByText("Este archivo ya corresponde a la versión actual.")).toBeVisible({ timeout: 15_000 });
   const changed = Buffer.concat([policy, Buffer.from("\n% v2\n")]);
   await page.getByLabel(/Subir nueva versión/).setInputFiles({ name: "politica_v2.pdf", mimeType: "application/pdf", buffer: changed });
-  await expect(page.getByText(/Nueva versión encolada/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Nueva versión subida/)).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(async () => (await (await request.get(`${API}/api/v1/documents/${documentId}?organization_id=${org}`, {
       headers: auth })).json()).filename, { timeout: 30_000 })

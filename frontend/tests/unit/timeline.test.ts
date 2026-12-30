@@ -8,11 +8,13 @@ const {
   EMPTY_FILTERS,
   documentHref,
   filtersError,
+  firstFromToday,
   groupByMonth,
   monthLabel,
   provenanceMark,
   timelineErrorMessage,
   timelinePath,
+  todayISO,
 } = await import("../../lib/timeline.ts");
 
 type Ev = Parameters<typeof documentHref>[0];
@@ -76,6 +78,17 @@ describe("groupByMonth", () => {
   });
 });
 
+describe("today's line", () => {
+  it("falls before the first event of today or later", () => {
+    const events = [event("a", "2026-03-01"), event("b", "2026-03-31"), event("c", "2026-04-01")];
+    assert.equal(firstFromToday(events, "2026-03-31"), "b");
+    assert.equal(firstFromToday(events, "2026-04-02"), null);
+    assert.equal(firstFromToday([], "2026-04-02"), null);
+    // 23:30 in Chile is already the next day in UTC.
+    assert.equal(todayISO(new Date("2026-07-02T03:30:00Z")), "2026-07-01");
+  });
+});
+
 describe("links and marks", () => {
   it("links to the document page that backs the event", () => {
     assert.equal(documentHref(event("a", "2026-03-01")), "/documents/doc-1?page=2");
@@ -83,12 +96,13 @@ describe("links and marks", () => {
   });
 
   it("tells a person-verified field from text detection", () => {
-    assert.equal(provenanceMark(event("a", "2026-03-01")).label, "Detectado en el texto");
-    assert.equal(
-      provenanceMark(event("a", "2026-03-01", { origin: "campo_extraido", verified: true })).label,
-      "Verificado por una persona",
-    );
-    assert.equal(provenanceMark(event("a", "2026-03-01", { origin: "campo_extraido" })).label, "Campo extraído");
+    assert.equal(provenanceMark(event("a", "2026-03-01")).label, "Encontrado en el texto");
+    assert.deepEqual(provenanceMark(event("a", "2026-03-01", { origin: "campo_extraido", verified: true })), {
+      label: "Revisado por una persona",
+      byPerson: true,
+    });
+    assert.equal(provenanceMark(event("a", "2026-03-01", { verified: true })).byPerson, false);
+    assert.equal(provenanceMark(event("a", "2026-03-01", { origin: "campo_extraido" })).label, "Dato del documento");
   });
 
   it("explains API error codes", () => {

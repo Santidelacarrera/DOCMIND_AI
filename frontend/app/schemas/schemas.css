@@ -1,0 +1,221 @@
+/* A long page: what just happened stays in sight. */
+.schemas-messages {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 0;
+  background: var(--paper);
+}
+
+.schemas-messages:empty {
+  display: none;
+}
+
+.schemas-list {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.schemas-list li {
+  flex-wrap: nowrap;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.schemas-list li:first-child {
+  padding-top: 11px;
+}
+
+.schemas-list li > :first-child {
+  flex: 1;
+}
+
+.schemas-list strong {
+  font-size: 16.5px;
+}
+
+#schemas-editor-title:focus {
+  outline: none;
+}
+
+.schemas-form {
+  gap: 24px;
+}
+
+.schemas-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.schemas-options {
+  margin: 14px 0 10px;
+}
+
+.schemas-json {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  word-spacing: 0;
+}
+
+.schemas-problems {
+  padding: 8px 14px 10px;
+}
+
+.schemas-problems p {
+  color: inherit;
+}
+
+.schemas-advanced button {
+  margin-top: 12px;
+}
+
+.schemas-test {
+  margin-top: 12px;
+}
+
+.schemas-advanced pre {
+  max-height: 340px;
+  margin: 14px 0 0;
+  padding: 16px;
+  overflow: auto;
+  background: var(--surface-subtle);
+}
+
+.schemas-test select {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.schemas-verdict {
+  font-size: 17px;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.schemas-preview {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.schemas-preview li {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1.3fr);
+  align-items: start;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.schemas-preview li:first-child {
+  padding-top: 11px;
+}
+
+/* ---- Editor de la lista --------------------------------------------------- */
+.schemas-field {
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.schemas-field.wrong {
+  border-bottom-color: var(--danger);
+}
+
+.schemas-field-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 40px;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+/* Los nombres de las columnas, una sola vez. */
+.schemas-head {
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid var(--ink-primary);
+  font-size: 14px;
+  color: var(--ink-tertiary);
+}
+
+/* A value without a title is shown by its internal name, which is a name and not an example. */
+.schemas-field-main .named::placeholder {
+  color: var(--ink-primary);
+}
+
+.schemas-field > .quiet {
+  padding-left: 12px;
+}
+
+.schemas-field-more {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 8px;
+  padding: 16px 18px 18px;
+  background: var(--surface-subtle);
+}
+
+.schemas-field-more .schemas-head {
+  border-bottom-width: 1px;
+}
+
+.schemas-field-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px 18px;
+  align-items: end;
+}
+
+.schemas-field-options .inline-check {
+  min-height: 42px;
+}
+
+.schemas-field-options .full {
+  grid-column: 1 / -1;
+}
+
+.schemas-choice {
+  display: grid;
+  gap: 8px;
+  max-width: 520px;
+}
+
+.schemas-choice .toolbar {
+  flex-wrap: nowrap;
+}
+
+.schemas-choice input {
+  flex: 1;
+  min-width: 0;
+}
+
+.schemas-choice > button,
+.schemas-add {
+  justify-self: start;
+}
+
+.schemas-field pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.schemas-add {
+  margin-top: 12px;
+}
+
+@media (max-width: 1000px) {
+  .schemas-preview li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+@media (max-width: 560px) {
+  .schemas-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .schemas-field-more {
+    padding: 14px 12px;
+  }
+}

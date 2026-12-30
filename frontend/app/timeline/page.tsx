@@ -1,25 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
+import { PenTick } from "../../components/PenMark";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count, fieldLabel } from "../../lib/fieldLabels";
 import { formatDateCL, formatNumberCL, translateCategory } from "../../lib/format";
 import {
   EMPTY_FILTERS,
   EVENT_TYPE_OPTIONS,
   documentHref,
   filtersError,
+  firstFromToday,
   groupByMonth,
   provenanceMark,
   timelineErrorMessage,
   timelinePath,
+  todayISO,
   type TimelineEvent,
   type TimelineFilters,
   type TimelineResponse,
 } from "../../lib/timeline";
 import { useWorkspace } from "../../lib/workspace";
+import "./timeline.css";
 
 type Project = { id: string; name: string };
 
@@ -35,6 +40,45 @@ const CATEGORIES = [
   "presentation",
   "general",
 ];
+
+/** Where today falls between what already happened and what is coming. */
+function TodayLine({ today, as: Tag = "li" }: { today: string; as?: "li" | "div" }) {
+  return (
+    <Tag id="hoy" className="timeline-today">
+      <strong>
+        Hoy, <span className="tabular">{formatDateCL(today)}</span>
+      </strong>
+    </Tag>
+  );
+}
+
+/** The day, what it is and where it says so. How it was found and the words themselves open from its name. */
+function TimelineRow({ event: ev }: { event: TimelineEvent }) {
+  const mark = provenanceMark(ev);
+  const { document: doc } = ev;
+  return (
+    <li className="timeline-event">
+      <strong className="tabular timeline-date">{formatDateCL(ev.date)}</strong>
+      <details className="timeline-what">
+        <summary>
+          <h4>{ev.type_label}</h4>
+          {mark.byPerson && <PenTick seed={ev.id} label={mark.label} />}
+        </summary>
+        {ev.fragment && <blockquote className="citation-quote">{ev.fragment}</blockquote>}
+        <p className="quiet">
+          {mark.label}
+          {ev.field_name ? ` (${fieldLabel(ev.field_name)})` : ""}
+          {ev.confidence !== null && !mark.byPerson ? `, lectura al ${Math.round(ev.confidence * 100)}%` : ""}
+        </p>
+        <p className="quiet">{[translateCategory(doc.category), doc.project_name].filter(Boolean).join(", ")}</p>
+      </details>
+      <Link href={documentHref(ev)} className="timeline-doc">
+        {doc.filename}
+        {ev.page ? `, página ${ev.page}` : ""}
+      </Link>
+    </li>
+  );
+}
 
 export default function TimelinePage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
@@ -84,7 +128,7 @@ export default function TimelinePage() {
         setEvents((prev) => (offset === 0 ? page : [...prev, ...page]));
         setMeta(rest);
       } catch {
-        setError("No se pudo conectar con el servidor.");
+        setError("No hay conexión con DocuMind. Revisa tu internet y prueba de nuevo.");
       } finally {
         setLoading(false);
       }
@@ -131,14 +175,16 @@ export default function TimelinePage() {
   }
 
   const groups = groupByMonth(events);
+  const filtersOn = Object.values(applied).filter(Boolean).length;
+  const today = todayISO();
+  const firstAhead = firstFromToday(events, today);
+  // With more events to load, "today" may still be further on.
+  const todayAtEnd = events.length > 0 && !firstAhead && !meta?.has_more;
+  const thisMonth = today.slice(0, 7);
 
   return (
     <AppShell current="timeline" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Inteligencia documental"
-        title="Línea de tiempo"
-        description="Fechas de emisión, vencimiento, pago, firma, vigencia, renovación y plazos procesales de tus documentos, en orden cronológico. Cada evento muestra la página y el fragmento literal que lo respalda."
-      />
+      <PageHeader title="Línea de tiempo" />
 
       {error && (
         <AlertBanner tone="danger" role="alert">
@@ -147,161 +193,137 @@ export default function TimelinePage() {
       )}
 
       <div className="stack">
-        <section className="panel stack" aria-label="Filtros de la línea de tiempo">
-          <form onSubmit={applyFilters} className="stack">
-            <div className="grid-3">
-              <label>
-                Proyecto
-                <select value={draft.projectId} onChange={(e) => set("projectId", e.target.value)}>
-                  <option value="">Todos los proyectos visibles</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Categoría
-                <select value={draft.category} onChange={(e) => set("category", e.target.value)}>
-                  <option value="">Todas las categorías</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {translateCategory(c)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Tipo de evento
-                <select value={draft.eventType} onChange={(e) => set("eventType", e.target.value)}>
-                  <option value="">Todos los tipos</option>
-                  {(meta?.event_types ?? EVENT_TYPE_OPTIONS).map((t) => (
-                    <option key={t.code} value={t.code}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Desde
-                <input type="date" value={draft.dateFrom} onChange={(e) => set("dateFrom", e.target.value)} />
-              </label>
-              <label>
-                Hasta
-                <input type="date" value={draft.dateTo} onChange={(e) => set("dateTo", e.target.value)} />
-              </label>
-            </div>
+        <details className="more-filters">
+          <summary>
+            Filtrar
+            {filtersOn > 0 && <Badge tone="accent">{count(filtersOn, "filtro puesto", "filtros puestos")}</Badge>}
+          </summary>
+          <form onSubmit={applyFilters} className="timeline-filters" aria-label="Filtros de la línea de tiempo">
+            <label>
+              Proyecto
+              <select value={draft.projectId} onChange={(e) => set("projectId", e.target.value)}>
+                <option value="">Todos</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tipo de fecha
+              <select value={draft.eventType} onChange={(e) => set("eventType", e.target.value)}>
+                <option value="">Todas</option>
+                {(meta?.event_types ?? EVENT_TYPE_OPTIONS).map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tipo de documento
+              <select value={draft.category} onChange={(e) => set("category", e.target.value)}>
+                <option value="">Todos</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {translateCategory(c)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Desde
+              <input type="date" value={draft.dateFrom} onChange={(e) => set("dateFrom", e.target.value)} />
+            </label>
+            <label>
+              Hasta
+              <input type="date" value={draft.dateTo} onChange={(e) => set("dateTo", e.target.value)} />
+            </label>
             <div className="toolbar">
               <button type="submit" disabled={loading || !orgId}>
-                {loading ? "Cargando..." : "Aplicar filtros"}
+                Filtrar
               </button>
-              <button type="button" className="btn-secondary" onClick={clearFilters} disabled={loading || !orgId}>
-                Limpiar filtros
-              </button>
+              {filtersOn > 0 && (
+                <button type="button" className="btn-ghost" onClick={clearFilters} disabled={loading || !orgId}>
+                  Quitar filtros
+                </button>
+              )}
             </div>
           </form>
-        </section>
+        </details>
 
         {meta?.documents_truncated && (
           <AlertBanner tone="warn">
-            Se analizaron los {formatNumberCL(meta.max_documents)} documentos más recientes que cumplen los filtros.
-            Filtra por proyecto, categoría o fechas para ver eventos de documentos más antiguos.
+            Solo están los {formatNumberCL(meta.max_documents)} documentos más recientes. Filtra para ver los más antiguos.
           </AlertBanner>
         )}
 
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Eventos</h2>
-            {meta && (
-              <Badge tone="accent">
-                {formatNumberCL(meta.total)} evento(s) · {formatNumberCL(meta.documents_scanned)} documento(s)
-              </Badge>
-            )}
-          </div>
-
-          {loading && events.length === 0 ? (
-            <p>Cargando línea de tiempo...</p>
-          ) : events.length === 0 ? (
-            <EmptyState
-              title="Sin eventos fechados"
-              description={
-                applied === EMPTY_FILTERS
-                  ? "Aún no hay fechas en los documentos procesados que puedes ver."
-                  : "Ningún evento cumple los filtros elegidos."
-              }
-              action={
-                <Link href="/documents" className="btn btn-secondary">
-                  Ir a documentos
-                </Link>
-              }
-            />
+        {events.length === 0 ? (
+          loading || (!meta && !error) ? (
+            <p role="status">Ordenando las fechas de tus documentos.</p>
           ) : (
-            <div className="stack">
-              {groups.map((group) => (
-                <section key={group.key} aria-label={group.label} className="stack">
-                  <h3 style={{ fontSize: 15, margin: 0 }}>{group.label}</h3>
-                  <ul className="clean-list">
-                    {group.events.map((ev) => {
-                      const mark = provenanceMark(ev);
-                      return (
-                        <li key={ev.id} style={{ alignItems: "flex-start" }}>
-                          <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
-                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                              <strong className="tabular">{formatDateCL(ev.date)}</strong>
-                              <Badge>{ev.type_label}</Badge>
-                              <Badge tone={mark.tone}>{mark.label}</Badge>
-                              {ev.confidence !== null && (
-                                <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                                  Confianza {Math.round(ev.confidence * 100)} %
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: 13 }}>
-                              <Link href={documentHref(ev)} style={{ color: "var(--accent)", fontWeight: 500 }}>
-                                {ev.document.filename}
-                              </Link>
-                              {ev.page ? ` · página ${ev.page}` : ""}
-                              {ev.document.project_name ? ` · ${ev.document.project_name}` : ""}
-                              {` · ${translateCategory(ev.document.category)}`}
-                              {ev.field_name ? ` · campo «${ev.field_name}»` : ""}
-                            </div>
-                            {ev.fragment && (
-                              <blockquote
-                                style={{
-                                  margin: 0,
-                                  fontSize: 12,
-                                  color: "var(--ink-secondary)",
-                                  borderLeft: "2px solid var(--border-default)",
-                                  paddingLeft: 8,
-                                  overflowWrap: "anywhere",
-                                }}
-                              >
-                                «{ev.fragment}»
-                              </blockquote>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))}
-              {meta?.has_more && (
-                <div className="toolbar">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={loading}
-                    onClick={() => void load(applied, events.length)}
-                  >
-                    {loading ? "Cargando..." : "Cargar más eventos"}
-                  </button>
-                </div>
+            !error && (
+              <EmptyState
+                title={filtersOn > 0 ? "Ninguna fecha calza con esos filtros" : "Todavía no hay fechas"}
+                description={
+                  filtersOn > 0 ? "Quita alguno." : "Salen de tus contratos, demandas y facturas."
+                }
+                action={
+                  filtersOn > 0 ? undefined : (
+                    <Link href="/documents" className="btn">
+                      Subir documentos
+                    </Link>
+                  )
+                }
+              />
+            )
+          )
+        ) : (
+          <section aria-labelledby="timeline-title">
+            <div className="section-head">
+              <h2 id="timeline-title">{meta ? count(meta.total, "fecha", "fechas") : "Fechas"}</h2>
+              {(firstAhead || todayAtEnd) && (
+                <a href="#hoy" className="btn btn-secondary">
+                  Ir a hoy
+                </a>
               )}
             </div>
-          )}
-        </section>
+            {groups.map((group, index) => {
+              // Today goes between two months unless one of them is this month.
+              const before = group.key > thisMonth && group.events[0].id === firstAhead;
+              const last = todayAtEnd && index === groups.length - 1;
+              return (
+                <Fragment key={group.key}>
+                  {before && <TodayLine today={today} as="div" />}
+                  <section className="timeline-month" aria-labelledby={`mes-${group.key}`}>
+                    <h3 id={`mes-${group.key}`}>{group.label}</h3>
+                    <ol className="timeline-events">
+                      {group.events.map((ev) => (
+                        <Fragment key={ev.id}>
+                          {ev.id === firstAhead && !before && <TodayLine today={today} />}
+                          <TimelineRow event={ev} />
+                        </Fragment>
+                      ))}
+                      {last && group.key === thisMonth && <TodayLine today={today} />}
+                    </ol>
+                  </section>
+                  {last && group.key !== thisMonth && <TodayLine today={today} as="div" />}
+                </Fragment>
+              );
+            })}
+            {meta?.has_more && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={loading}
+                onClick={() => void load(applied, events.length)}
+              >
+                {loading ? "Cargando" : "Ver más fechas"}
+              </button>
+            )}
+          </section>
+        )}
       </div>
     </AppShell>
   );

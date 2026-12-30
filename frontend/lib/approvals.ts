@@ -67,7 +67,7 @@ export const STATUS_LABELS: Record<ApprovalStatus, string> = {
 };
 
 export const STATUS_TONES: Record<ApprovalStatus, "neutral" | "ok" | "warn" | "danger"> = {
-  pending: "warn",
+  pending: "neutral",
   approved: "ok",
   rejected: "danger",
   cancelled: "neutral",
@@ -111,22 +111,26 @@ export function buildSteps(forms: StepForm[]): { steps: ApprovalStep[] } | { err
   return { steps };
 }
 
-/** Una línea con quién decide una etapa y cuántas aprobaciones necesita. */
+/** Quién aprueba la etapa: "un administrador", "ana@… y luis@…", "2 de ana@…, luis@… o paz@…". */
 export function describeStep(step: ApprovalStep, emailOf: (id: string) => string = (id) => id): string {
-  const who = step.user_ids
-    ? step.user_ids.map(emailOf).join(", ")
-    : step.min_role === "admin"
-      ? "administradores"
-      : "miembros o superior";
   const n = step.required_approvals;
-  return `${who} · ${n} ${n === 1 ? "aprobación" : "aprobaciones"}`;
+  const people = step.user_ids?.map(emailOf);
+  if (people) {
+    // Everyone named has to approve, or any of them.
+    const all = n >= people.length;
+    const names = [people.slice(0, -1).join(", "), people.at(-1)].filter(Boolean).join(all ? " y " : " o ");
+    return all || n === 1 ? names : `${n} de ${names}`;
+  }
+  if (step.min_role === "admin") return n === 1 ? "un administrador" : `${n} administradores`;
+  return n === 1 ? "un miembro o administrador" : `${n} miembros o administradores`;
 }
 
-/** "Etapa 2 de 3: Gerencia" mientras está en curso; el estado final si ya se cerró. */
+/** "Gerencia, etapa 2 de 3" mientras está en curso; el estado final si ya se cerró. */
 export function progressLabel(request: Pick<ApprovalRequest, "status" | "current_step" | "steps">): string {
   if (request.status !== "pending") return STATUS_LABELS[request.status];
   const step = request.steps[request.current_step];
-  return `Etapa ${request.current_step + 1} de ${request.steps.length}${step ? `: ${step.name}` : ""}`;
+  const place = request.steps.length > 1 ? `etapa ${request.current_step + 1} de ${request.steps.length}` : "";
+  return [step?.name, place].filter(Boolean).join(", ");
 }
 
 export function requestsPath(
@@ -143,13 +147,13 @@ export function requestsPath(
 
 /** Aviso junto a los campos cuando el documento tiene una solicitud de aprobación en curso. */
 export const PENDING_REQUEST_CORRECTION_WARNING =
-  "Este documento tiene una solicitud de aprobación en curso. Si cambias el valor de un campo, la solicitud ya no se podrá aprobar: habrá que rechazarla o cancelarla y abrir una nueva. Confirmar un campo con el mismo valor no la afecta.";
+  "Hay una aprobación en curso. Si cambias un valor, ya no se podrá aprobar: habrá que rechazarla o cancelarla y pedir otra. Confirmar el mismo valor no la afecta.";
 
 /** Mensaje tras guardar un campo; `blockedRequestId` es `approval_request_blocked` de la respuesta. */
 export function fieldSavedNotice(fieldName: string, blockedRequestId: string | null | undefined): string {
-  const base = `Campo "${fieldName}" actualizado conservando el valor original.`;
+  const base = `«${fieldName}» guardado. El valor original se conserva.`;
   if (!blockedRequestId) return base;
-  return `${base} La solicitud de aprobación en curso ya no se puede aprobar porque cambió un valor: recházala o cancélala y abre una nueva en Aprobaciones.`;
+  return `${base} La aprobación en curso ya no se puede aprobar: recházala o cancélala en Aprobaciones y pide otra.`;
 }
 
 /** Mensaje de error de la API en español (detail puede ser texto u objeto con code). */
@@ -172,15 +176,15 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
     APPROVAL_WORKFLOW_REQUIRED:
       "Este documento se aprueba con su flujo de aprobación (en Aprobaciones), no con la aprobación directa.",
     APPROVAL_CATEGORY_REQUIRED:
-      "Este documento aún no tiene categoría y en su proyecto hay flujos de aprobación por categoría: espera a que termine el procesamiento o pide a un administrador que le asigne la categoría.",
+      "Este documento aún no tiene categoría y en su proyecto hay flujos de aprobación por categoría: espera a que se termine de leer o pide a un administrador que le asigne la categoría.",
     APPROVAL_RUN_CHANGED:
-      "El documento se volvió a procesar después de abrir la solicitud: cancélala y abre una nueva.",
+      "El documento se volvió a leer después de abrir la solicitud: cancélala y abre una nueva.",
     APPROVAL_FIELDS_CHANGED:
-      "Se corrigió un campo de la extracción después de abrir la solicitud: recházala o cancélala y abre una nueva.",
+      "Se corrigió un dato del documento después de abrir la solicitud: recházala o cancélala y abre una nueva.",
     APPROVAL_CONTENT_CHANGED:
-      "Se subió una versión nueva del documento después de abrir la solicitud: nadie decide sobre un contenido que ya no está. Cancélala y abre una nueva cuando se procese la versión.",
+      "Se subió una versión nueva del documento después de abrir la solicitud: nadie decide sobre un contenido que ya no está. Cancélala y abre una nueva cuando se lea esa versión.",
     APPROVAL_SAME_PERSON: "Ya aprobaste una etapa anterior: cada etapa la decide otra persona.",
-    EXTRACTION_NOT_FOUND: "El documento aún no tiene una extracción completada para aprobar.",
+    EXTRACTION_NOT_FOUND: "Todavía no hay datos leídos de ese documento para aprobar.",
     APPROVAL_ALREADY_PENDING: "Este documento ya tiene una solicitud de aprobación en curso.",
     APPROVAL_REQUEST_NOT_FOUND: "No encontramos esa solicitud o no tienes acceso a ella.",
     APPROVAL_CLOSED: "La solicitud ya está cerrada.",
@@ -189,7 +193,7 @@ export function approvalErrorMessage(detail: unknown, fallback: string): string 
     APPROVAL_NOT_ALLOWED: "Esta etapa la deciden otras personas o un rol superior.",
     SEPARATION_OF_DUTIES: "Quien abre la solicitud no puede aprobarla (separación de funciones).",
     APPROVAL_CANCEL_NOT_ALLOWED: "Solo quien abrió la solicitud o un administrador puede cancelarla.",
-    REVIEW_INCOMPLETE: "Antes de la última aprobación hay que verificar los campos marcados de la extracción.",
+    REVIEW_INCOMPLETE: "Antes de la última aprobación hay que revisar los datos marcados del documento.",
     PROJECT_WRITE_DENIED: "Tu acceso a este proyecto es solo de lectura.",
     DOCUMENT_NOT_FOUND: "No encontramos ese documento o no tienes acceso a él.",
     PROJECT_NOT_FOUND: "No encontramos ese proyecto o no tienes acceso a él.",

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { FormEvent, ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import AppShell from "../../../components/AppShell";
+import FilePicker from "../../../components/FilePicker";
+import { PenTick } from "../../../components/PenMark";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../../lib/api";
 import {
@@ -14,8 +16,14 @@ import {
 import { errorMessage as classificationErrorMessage, sourceLabel } from "../../../lib/classification";
 import { EXTRACTION_EXPORT_FORMATS, extractionExportPath } from "../../../lib/exporting";
 import ExportButton from "../../../components/ExportButton";
-import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
+import { formatDateCL, formatDateTimeCL, translateCategory } from "../../../lib/format";
+import { count, fieldLabel, toShown, toStored } from "../../../lib/fieldLabels";
 import { useWorkspace } from "../../../lib/workspace";
+
+// Excel first: it is what people take away. JSON is for whoever connects another system.
+const DOWNLOAD_FORMATS = [...EXTRACTION_EXPORT_FORMATS].sort(
+  (a, b) => Number(b.format === "xlsx") - Number(a.format === "xlsx") || Number(a.format === "json") - Number(b.format === "json"),
+);
 
 type DocDetail = {
   id: string;
@@ -67,7 +75,12 @@ type FieldHistory = {
 
 function shownValue(value: unknown): string {
   if (value === null || value === undefined) return "(vacío)";
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
+  return typeof value === "object" ? JSON.stringify(value) : toShown(String(value));
+}
+
+/** The stored value as text, before it is put the way people read it. */
+function storedText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value ?? "");
 }
 
 type DuplicateCandidate = {
@@ -127,14 +140,18 @@ type VersionDiffPayload = {
   lines: { type: "context" | "add" | "remove" | "hunk"; text: string }[];
 };
 
-function highlightMatch(text: string, query: string): ReactNode {
-  const clean = query.trim();
-  if (!clean) return text;
-  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-  return parts.map((part, idx) =>
-    part.toLowerCase() === clean.toLowerCase() ? <mark key={idx}>{part}</mark> : part,
-  );
+/** The page's text with each of these passages under the highlighter. */
+function highlight(text: string, passages: string[]): ReactNode {
+  const wanted = passages.map((p) => p.trim()).filter((p) => p.length > 1);
+  if (wanted.length === 0) return text;
+  // Longest first, so "N° 1846" wins over "1846" where both start at the same place.
+  const escaped = [...new Set(wanted)]
+    .sort((x, y) => y.length - x.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = new Set(wanted.map((p) => p.toLowerCase()));
+  return text
+    .split(new RegExp(`(${escaped.join("|")})`, "gi"))
+    .map((part, idx) => (found.has(part.toLowerCase()) ? <mark key={idx}>{part}</mark> : part));
 }
 
 function DocumentViewerInner() {
@@ -171,6 +188,8 @@ function DocumentViewerInner() {
     else setDupesError("No se pudieron buscar duplicados.");
   }
 
+  // The score of each value, always next to the warning that it is not calibrated.
+  const [showScores, setShowScores] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
   // Correction history per field, loaded on demand (GET /extraction-fields/{id}/history).
   const [histories, setHistories] = useState<Record<string, FieldHistory | "loading" | "error">>({});
@@ -245,7 +264,7 @@ function DocumentViewerInner() {
       setExtraction(exData);
       const nextEdits: Record<string, string> = {};
       for (const f of exData.fields) {
-        nextEdits[f.id] = typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? "");
+        nextEdits[f.id] = toShown(storedText(f.value));
       }
       setEdits(nextEdits);
     }
@@ -299,7 +318,7 @@ function DocumentViewerInner() {
       setError(body.detail || "No se pudo subir la nueva versión.");
       return;
     }
-    setNotice("Nueva versión encolada para procesamiento.");
+    setNotice("Nueva versión subida. Se está leyendo.");
     await loadAll();
   }
 
@@ -313,7 +332,7 @@ function DocumentViewerInner() {
     if (!orgId) return;
     setError(null);
     setNotice(null);
-    const raw = edits[field.id] ?? "";
+    const raw = toStored(edits[field.id] ?? "", storedText(field.value));
     const q = new URLSearchParams({ organization_id: orgId });
     const r = (reasons[field.id] ?? "").trim();
     if (r) q.set("reason", r);
@@ -323,11 +342,11 @@ function DocumentViewerInner() {
       body: JSON.stringify(raw),
     });
     if (!res.ok) {
-      setError(`No se pudo guardar el campo "${field.name}".`);
+      setError(`No se pudo guardar «${fieldLabel(field.name)}».`);
       return;
     }
     const saved = (await res.json().catch(() => ({}))) as { approval_request_blocked?: string | null };
-    setNotice(fieldSavedNotice(field.name, saved.approval_request_blocked));
+    setNotice(fieldSavedNotice(fieldLabel(field.name), saved.approval_request_blocked));
     await loadAll();
   }
 
@@ -341,12 +360,12 @@ function DocumentViewerInner() {
       const body = (await res.json().catch(() => ({}))) as { detail?: string; pending_fields?: string[] };
       setError(
         body.pending_fields?.length
-          ? `Aún faltan campos por revisar: ${body.pending_fields.join(", ")}`
+          ? `Falta revisar: ${body.pending_fields.map(fieldLabel).join(", ")}`
           : approvalErrorMessage(body.detail, body.detail || "No se pudo aprobar la revisión."),
       );
       return;
     }
-    setNotice("Revisión aprobada y registrada en auditoría.");
+    setNotice("Revisión aprobada.");
     await loadAll();
   }
 
@@ -358,7 +377,7 @@ function DocumentViewerInner() {
     });
     if (res.ok) {
       const data = (await res.json()) as { summary?: string };
-      setSummaryText(data.summary || "No se generó resumen extractivo.");
+      setSummaryText(data.summary || "No hay texto suficiente para un resumen.");
     }
   }
 
@@ -378,11 +397,11 @@ function DocumentViewerInner() {
       body: JSON.stringify(body),
     });
     if (res.ok) {
-      setNotice("Metadatos actualizados.");
+      setNotice("Guardado.");
       await loadAll();
     } else {
       const body = await res.json().catch(() => null);
-      setError(classificationErrorMessage(res.status, body, "No se pudieron actualizar los metadatos."));
+      setError(classificationErrorMessage(res.status, body, "No se pudo guardar."));
     }
   }
 
@@ -405,23 +424,31 @@ function DocumentViewerInner() {
   const matchingPages = docSearch.trim()
     ? pages.filter((p) => p.text.toLowerCase().includes(docSearch.trim().toLowerCase()))
     : pages;
+  const fields = extraction?.fields ?? [];
+  const doubtful = fields.filter((f) => !f.manually_verified && (f.needs_review || f.trust === "review_required"));
+  // What the highlighter covers on the paper: the search, or else the passages nobody has confirmed yet.
+  const passages = docSearch.trim() ? [docSearch] : doubtful.flatMap((f) => f.evidence.snippet ?? []);
   const visiblePage = pages.find((p) => p.page_number === activePage) ?? pages[0];
 
   return (
     <AppShell current="documents" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Visor documental"
-        title={doc?.filename ?? "Cargando documento..."}
+        back={{ href: "/documents", label: "Documentos" }}
+        title={doc?.filename ?? "Abriendo el documento"}
         description={
           doc
-            ? `${translateCategory(doc.category)}${doc.category_source ? ` (${sourceLabel(doc.category_source)})` : ""}${doc.category_needs_review ? " · categoría pendiente de revisión" : ""} · ${doc.pages} página(s) · ${formatBytesCL(doc.size_bytes)} · Subido el ${formatDateTimeCL(doc.created_at)}`
+            ? [
+                translateCategory(doc.category),
+                doc.category_needs_review ? "tipo por confirmar" : "",
+                count(doc.pages, "página", "páginas"),
+                `subido el ${formatDateCL(doc.created_at)}`,
+              ]
+                .filter(Boolean)
+                .join(", ")
             : undefined
         }
         actions={
           <>
-            <Link href="/documents" className="btn btn-secondary">
-              Volver a biblioteca
-            </Link>
             {orgId && docId && (
               <>
                 {downloadUrl !== DEAD_LINK && (
@@ -431,7 +458,7 @@ function DocumentViewerInner() {
                 )}
                 <ExportButton
                   label="Exportar extracción"
-                  formats={EXTRACTION_EXPORT_FORMATS}
+                  formats={DOWNLOAD_FORMATS}
                   pathFor={(format) => extractionExportPath(docId, orgId, format)}
                   fallbackName={(format) => `extraccion.${format}`}
                 />
@@ -443,9 +470,7 @@ function DocumentViewerInner() {
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
       {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
+        <AlertBanner tone="ok">{notice}</AlertBanner>
       )}
 
       <div className="detail-grid">
@@ -454,52 +479,54 @@ function DocumentViewerInner() {
             <div className="toolbar">
               <button
                 type="button"
-                className={viewMode === "text" ? "btn-sm" : "btn-secondary btn-sm"}
+                aria-pressed={viewMode === "text"}
+                className={viewMode === "text" ? "btn-sm" : "btn-ghost btn-sm"}
                 onClick={() => setViewMode("text")}
               >
-                Texto por página
+                Texto
               </button>
               {(isPdf || isImage) && (
                 <button
                   type="button"
-                  className={viewMode === "embed" ? "btn-sm" : "btn-secondary btn-sm"}
+                  aria-pressed={viewMode === "embed"}
+                  className={viewMode === "embed" ? "btn-sm" : "btn-ghost btn-sm"}
                   onClick={() => setViewMode("embed")}
                 >
-                  Vista original
+                  Original
                 </button>
               )}
             </div>
 
-            <div className="toolbar">
+            {pages.length > 1 && <div className="toolbar">
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className="btn-ghost btn-sm"
                 disabled={activePage <= 1}
                 onClick={() => setActivePage((p) => Math.max(1, p - 1))}
               >
                 Anterior
               </button>
-              <span className="tabular" style={{ fontSize: 12.5 }}>
-                Pág. {activePage} / {Math.max(1, pages.length)}
+              <span>
+                Página {activePage} de {pages.length}
               </span>
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className="btn-ghost btn-sm"
                 disabled={activePage >= pages.length}
                 onClick={() => setActivePage((p) => Math.min(pages.length, p + 1))}
               >
                 Siguiente
               </button>
-            </div>
+            </div>}
           </div>
 
-          <div style={{ padding: "10px 14px", borderBottom: "1px solid var(--border-subtle)" }}>
+          <div className="paper-search">
             <input
               type="search"
               aria-label="Buscar texto en el documento"
               value={docSearch}
               onChange={(e) => setDocSearch(e.target.value)}
-              placeholder="Buscar cláusula, RUT, monto o frase dentro del documento..."
+              placeholder="Buscar en el documento"
             />
           </div>
 
@@ -518,34 +545,36 @@ function DocumentViewerInner() {
           )}
 
           {viewMode === "text" && (
-            <div className="page-preview">
+            <div className="page-preview" tabIndex={0} role="region" aria-label="Texto del documento">
               {pages.length === 0 ? (
                 <EmptyState
-                  title="Sin páginas extraídas aún"
-                  description="Ejecuta o espera a que finalice el procesamiento del documento."
+                  title="Todavía no hay texto"
+                  description="El documento se está leyendo. Esta página se actualiza sola."
                 />
               ) : (
                 <>
                   {docSearch.trim() && (
-                    <p style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                      Coincidencias encontradas en {matchingPages.length} de {pages.length} página(s).
+                    <p>
+                      {matchingPages.length === 0
+                        ? "No aparece en el documento."
+                        : `Aparece en ${count(matchingPages.length, "página", "páginas")} de ${pages.length}.`}
                     </p>
                   )}
                   {(docSearch.trim() ? matchingPages : visiblePage ? [visiblePage] : pages).map((p) => (
                     <article
                       key={p.page_number}
-                      className={`page-card${p.page_number === activePage ? " active-page" : ""}`}
+                      className="page-card"
                     >
-                      <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                        <strong>Página {p.page_number}</strong>
-                        <div className="toolbar">
-                          {p.ocr_used && <Badge tone="accent">OCR aplicado</Badge>}
-                          {p.ocr_confidence !== null && (
-                            <Badge>{Math.round(p.ocr_confidence * 100)}% lectura OCR</Badge>
-                          )}
-                        </div>
+                      <div className="page-card-head">
+                        <span>Página {p.page_number}</span>
+                        {p.ocr_used && (
+                          <span>
+                            Leída de una imagen
+                            {showScores && p.ocr_confidence !== null && `, ${Math.round(p.ocr_confidence * 100)}%`}
+                          </span>
+                        )}
                       </div>
-                      <pre>{highlightMatch(p.text || "(Página sin texto legible)", docSearch)}</pre>
+                      <pre>{highlight(p.text || "(Página sin texto legible)", passages)}</pre>
                     </article>
                   ))}
                 </>
@@ -555,73 +584,50 @@ function DocumentViewerInner() {
         </section>
 
         <aside className="inspector-pane" aria-label="Campos extraídos y evidencia">
-          <div className="tabs" role="tablist">
-            <button
-              type="button"
-              className={rightTab === "fields" ? "active" : ""}
-              onClick={() => setRightTab("fields")}
-            >
-              Campos ({extraction?.fields.length ?? 0})
-            </button>
-            <button
-              type="button"
-              className={rightTab === "entities" ? "active" : ""}
-              onClick={() => setRightTab("entities")}
-            >
-              Entidades
-            </button>
-            <button
-              type="button"
-              className={rightTab === "summary" ? "active" : ""}
-              onClick={() => {
-                setRightTab("summary");
-                if (!summaryText) void runSummary();
-              }}
-            >
-              Resumen
-            </button>
-            <button
-              type="button"
-              className={rightTab === "versions" ? "active" : ""}
-              onClick={() => setRightTab("versions")}
-            >
-              Versiones ({versions.length})
-            </button>
-            <button
-              type="button"
-              className={rightTab === "duplicates" ? "active" : ""}
-              onClick={() => {
-                setRightTab("duplicates");
-                if (!dupes) void loadDuplicates();
-              }}
-            >
-              Duplicados
-            </button>
-            <button
-              type="button"
-              className={rightTab === "metadata" ? "active" : ""}
-              onClick={() => setRightTab("metadata")}
-            >
-              Metadatos
-            </button>
+          <div className="tabs" role="group" aria-label="Qué ver del documento">
+            {(
+              [
+                ["fields", "Datos"],
+                ["entities", "Montos"],
+                ["summary", "Resumen"],
+                ["versions", versions.length > 1 ? `Versiones (${versions.length})` : "Versiones"],
+                ["duplicates", "Duplicados"],
+                ["metadata", "Etiquetas"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={rightTab === id ? "active" : ""}
+                aria-pressed={rightTab === id}
+                onClick={() => {
+                  setRightTab(id);
+                  if (id === "summary" && !summaryText) void runSummary();
+                  if (id === "duplicates" && !dupes) void loadDuplicates();
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           {rightTab === "fields" && (
             <div>
-              {extraction && (
+              {extraction && fields.length > 0 && (
                 <div className="pane-bar">
-                  <div className="toolbar">
-                    <Badge tone={extraction.review.status === "approved" ? "ok" : "warn"}>
-                      {extraction.review.status === "approved" ? "Revisión aprobada" : "Pendiente de revisión"}
-                    </Badge>
-                    {!extraction.method.confidence_calibrated && (
-                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                        Puntaje orientativo del modelo (no calibrado)
-                      </span>
-                    )}
-                  </div>
+                  <strong className="review-count">
+                    {extraction.review.status === "approved"
+                      ? "Revisado y aprobado"
+                      : doubtful.length > 0
+                        ? `${count(doubtful.length, "dato", "datos")} por confirmar`
+                        : "Todo confirmado, falta aprobar"}
+                  </strong>
                   {extraction.review.status !== "approved" && (
-                    <button type="button" className="btn-sm" onClick={() => void approveReview()}>
+                    <button
+                      type="button"
+                      className={doubtful.length > 0 ? "btn-secondary" : undefined}
+                      onClick={() => void approveReview()}
+                    >
                       Aprobar revisión
                     </button>
                   )}
@@ -629,150 +635,155 @@ function DocumentViewerInner() {
               )}
 
               {pendingRequest && extraction && extraction.fields.length > 0 && (
-                <div style={{ padding: "8px 16px 0" }}>
+                <div>
                   <AlertBanner tone="warn">{PENDING_REQUEST_CORRECTION_WARNING}</AlertBanner>
                 </div>
               )}
 
               {!extraction || extraction.fields.length === 0 ? (
-                <div style={{ padding: 16 }}>
-                  <EmptyState
-                    title="Sin extracción disponible"
-                    description="Cuando finalice la extracción aparecerán aquí los campos con su cita documental."
-                  />
-                </div>
+                <EmptyState title="Todavía no hay datos" description="Aparecen aquí cuando termine la lectura." />
               ) : (
-                extraction.fields.map((field) => (
-                  <div
-                    key={field.id}
-                    className={`field${field.needs_review || field.trust === "review_required" ? " low-confidence" : ""}`}
+                extraction.fields.map((field) => {
+                  const label = fieldLabel(field.name);
+                  const waiting = doubtful.includes(field);
+                  const changed = (edits[field.id] ?? "") !== toShown(storedText(field.value));
+                  const history = histories[field.id];
+                  return (
+                    <div key={field.id} className={`field${waiting ? " low-confidence" : ""}`}>
+                      <div className="field-line">
+                        <strong>{label}</strong>
+                        <input
+                          type="text"
+                          aria-label={`Valor de ${field.name}`}
+                          value={edits[field.id] ?? ""}
+                          onChange={(e) => setEdits((p) => ({ ...p, [field.id]: e.target.value }))}
+                        />
+                        {(field.evidence.page || field.evidence.snippet) && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            aria-label={`Ver ${label} en ${field.evidence.page ? `la página ${field.evidence.page}` : "el documento"}`}
+                            onClick={() => jumpToCitation(field.evidence.page, field.evidence.snippet)}
+                          >
+                            {field.evidence.page ? `Pág. ${field.evidence.page}` : "Ver"}
+                          </button>
+                        )}
+                        <span className="field-act">
+                          {changed || !field.manually_verified ? (
+                            <button
+                              type="button"
+                              className={changed ? undefined : waiting ? "btn-secondary" : "btn-ghost"}
+                              onClick={() => void saveField(field)}
+                            >
+                              {changed ? "Guardar" : "Está bien"}
+                            </button>
+                          ) : (
+                            <PenTick seed={field.id} label="Revisado por una persona" />
+                          )}
+                        </span>
+                      </div>
+                      {changed && (
+                        <input
+                          type="text"
+                          aria-label={`Motivo corrección ${field.name}`}
+                          placeholder="Por qué lo cambias (opcional)"
+                          value={reasons[field.id] ?? ""}
+                          onChange={(e) => setReasons((p) => ({ ...p, [field.id]: e.target.value }))}
+                        />
+                      )}
+
+                      <div className="field-notes">
+                        {!field.evidence.snippet && <span role="status">No aparece en el documento.</span>}
+                        {!field.manually_verified &&
+                          ["automatic_unverified", "unverified", "review_required"].includes(field.trust) && (
+                            <span>Sin comprobar.</span>
+                          )}
+                        {!field.manually_verified && field.trust === "automatic_evidenced_ocr" && (
+                          <span className="quiet">Salió de una imagen.</span>
+                        )}
+                        {showScores && !field.manually_verified && (
+                          <span className="quiet tabular">{Math.round(field.confidence * 100)}%</span>
+                        )}
+                        {field.manually_verified &&
+                          field.original_value !== null &&
+                          shownValue(field.original_value) !== shownValue(field.value) && (
+                            <span className="quiet">
+                              Antes decía <s className="printed">{shownValue(field.original_value)}</s>
+                            </span>
+                          )}
+                        {(field.correction_count ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            aria-expanded={Boolean(history) && history !== "error"}
+                            onClick={() => void toggleHistory(field.id)}
+                          >
+                            {count(field.correction_count ?? 0, "cambio", "cambios")}
+                          </button>
+                        )}
+                      </div>
+                      {history === "loading" && <span className="quiet">Buscando los cambios</span>}
+                      {history === "error" && <span role="alert">No se pudieron cargar los cambios. Prueba de nuevo.</span>}
+                      {typeof history === "object" && (
+                        <ol aria-label={`Cambios de ${label}`} className="field-history">
+                          {history.corrections.map((c, i) => (
+                            <li key={i}>
+                              {formatDateTimeCL(c.corrected_at)}, {c.corrected_by ?? "clave de API"}{" "}
+                              {c.changed
+                                ? `cambió ${shownValue(c.previous_value)} por ${shownValue(c.new_value)}`
+                                : `confirmó ${shownValue(c.new_value)}`}
+                              {c.reason ? `. ${c.reason}` : ""}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+              {extraction && fields.length > 0 && !extraction.method.confidence_calibrated && (
+                <div className="scores">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    aria-expanded={showScores}
+                    onClick={() => setShowScores((on) => !on)}
                   >
-                    <div className="toolbar" style={{ justifyContent: "space-between" }}>
-                      <strong>{field.name}</strong>
-                      <div className="toolbar">
-                        <Badge
-                          tone={
-                            field.trust === "human_reviewed" ||
-                            field.trust === "automatic_evidenced" ||
-                            field.manually_verified
-                              ? "ok"
-                              : field.needs_review
-                                ? "warn"
-                                : "neutral"
-                          }
-                        >
-                          {field.manually_verified
-                            ? "Verificado manualmente"
-                            : field.needs_review
-                              ? "Revisar"
-                              : `Orientativo ${Math.round(field.confidence * 100)}%`}
-                        </Badge>
-                      </div>
-                    </div>
+                    {showScores ? "Ocultar porcentajes" : "Ver porcentajes de lectura"}
+                  </button>
+                  {showScores && <p className="quiet">Son una pista de un modelo no calibrado, no una garantía.</p>}
+                </div>
+              )}
+            </div>
+          )}
 
-                    {field.evidence.snippet ? (
-                      <blockquote className="citation-quote">
-                        {field.evidence.snippet}
-                      </blockquote>
-                    ) : (
-                      <div style={{ display: "grid", gap: 4 }}>
-                        <span style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          El valor no pudo ubicarse en el texto del documento.
-                        </span>
-                        <span
-                          role="status"
-                          style={{ fontSize: 12, color: "var(--warn)", fontWeight: 500 }}
-                        >
-                          No encontrado en el texto del documento
-                        </span>
-                      </div>
-                    )}
-                    {(field.trust === "automatic_unverified" ||
-                      field.trust === "unverified" ||
-                      field.trust === "review_required") &&
-                      !field.manually_verified && (
-                        <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                          No verificado automáticamente
-                        </span>
-                      )}
-                    {field.trust === "automatic_evidenced_ocr" && !field.manually_verified && (
-                      <span style={{ fontSize: 11.5, color: "var(--ink-tertiary)" }}>
-                        Encontrado en el texto leído por OCR: compáralo con el escaneo
-                      </span>
-                    )}
-
-                    <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 12 }}>
-                      <span style={{ color: "var(--ink-tertiary)" }}>
-                        {field.evidence.page ? `Página ${field.evidence.page}` : "Página no especificada"}
-                        {field.original_value && field.manually_verified
-                          ? ` · Original: ${String(field.original_value)}`
-                          : ""}
-                      </span>
-                      {(field.correction_count ?? 0) > 0 && (
+          {rightTab === "entities" && (
+            <div className="stack tab-body">
+              {!entities ? (
+                <p>Buscando</p>
+              ) : (
+                (
+                  [
+                    ["RUT", entities.tax_ids],
+                    ["Montos", entities.amounts],
+                    ["Fechas", entities.dates],
+                  ] as const
+                ).map(([title, hits]) => (
+                  <div key={title}>
+                    <strong>{title}</strong>
+                    <div className="chip-list">
+                      {(hits ?? []).length === 0 && <span className="quiet">No aparece ninguno</span>}
+                      {(hits ?? []).map((item, idx) => (
                         <button
+                          key={`${item.value}-${idx}`}
                           type="button"
-                          className="btn-ghost btn-sm"
-                          aria-expanded={Boolean(histories[field.id]) && histories[field.id] !== "error"}
-                          onClick={() => void toggleHistory(field.id)}
+                          className="btn-secondary btn-sm printed"
+                          title={`Página ${item.page}`}
+                          onClick={() => jumpToCitation(item.page, item.value)}
                         >
-                          Historial ({field.correction_count})
+                          {item.value}
                         </button>
-                      )}
-                      {(field.evidence.page || field.evidence.snippet) && (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          onClick={() => jumpToCitation(field.evidence.page, field.evidence.snippet)}
-                        >
-                          Ir a evidencia
-                        </button>
-                      )}
-                    </div>
-                    {histories[field.id] === "loading" && (
-                      <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>Cargando historial…</span>
-                    )}
-                    {histories[field.id] === "error" && (
-                      <span role="alert" style={{ fontSize: 12, color: "var(--warn)" }}>
-                        No se pudo cargar el historial.
-                      </span>
-                    )}
-                    {typeof histories[field.id] === "object" && (
-                      <ol aria-label={`Historial de ${field.name}`} style={{ fontSize: 12, margin: 0, paddingLeft: 18 }}>
-                        {(histories[field.id] as FieldHistory).corrections.map((c, i) => (
-                          <li key={i}>
-                            {formatDateTimeCL(c.corrected_at)} · {c.corrected_by ?? "clave de API"}:{" "}
-                            {c.changed
-                              ? `${shownValue(c.previous_value)} → ${shownValue(c.new_value)}`
-                              : `confirmó ${shownValue(c.new_value)}`}{" "}
-                            ({c.reason})
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-
-                    <div className="toolbar">
-                      <input
-                        type="text"
-                        aria-label={`Valor de ${field.name}`}
-                        value={edits[field.id] ?? ""}
-                        onChange={(e) => setEdits((p) => ({ ...p, [field.id]: e.target.value }))}
-                        style={{ flex: 1 }}
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Motivo corrección ${field.name}`}
-                        placeholder="Motivo (opcional)"
-                        value={reasons[field.id] ?? ""}
-                        onChange={(e) => setReasons((p) => ({ ...p, [field.id]: e.target.value }))}
-                        style={{ width: 135 }}
-                      />
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        onClick={() => void saveField(field)}
-                      >
-                        Guardar
-                      </button>
+                      ))}
                     </div>
                   </div>
                 ))
@@ -780,189 +791,110 @@ function DocumentViewerInner() {
             </div>
           )}
 
-          {rightTab === "entities" && (
-            <div style={{ padding: 16 }} className="stack">
-              {!entities ? (
-                <p>Cargando entidades detectadas...</p>
-              ) : (
-                <>
-                  <div>
-                    <strong>Identificadores y RUT</strong>
-                    <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.tax_ids ?? []).length === 0 ? (
-                        <span style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>Sin coincidencias</span>
-                      ) : (
-                        (entities.tax_ids ?? []).map((item, idx) => (
-                          <button
-                            key={`${item.value}-${idx}`}
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => jumpToCitation(item.page, item.value)}
-                          >
-                            {item.value} (p.{item.page})
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <strong>Montos detectados</strong>
-                    <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.amounts ?? []).map((item, idx) => (
-                        <button
-                          key={`${item.value}-${idx}`}
-                          type="button"
-                          className="btn-secondary btn-sm tabular"
-                          onClick={() => jumpToCitation(item.page, item.value)}
-                        >
-                          {item.value} (p.{item.page})
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <strong>Fechas</strong>
-                    <div className="chip-list" style={{ marginTop: 6 }}>
-                      {(entities.dates ?? []).map((item, idx) => (
-                        <button
-                          key={`${item.value}-${idx}`}
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() => jumpToCitation(item.page, item.value)}
-                        >
-                          {item.value} (p.{item.page})
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
           {rightTab === "duplicates" && (
-            <div style={{ padding: 16 }} className="stack">
-              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                Posibles duplicados en los proyectos que puedes ver. Solo se informan: nada se borra ni se fusiona.
-              </p>
+            <div className="stack tab-body">
               {dupesError && <AlertBanner tone="danger">{dupesError}</AlertBanner>}
               {dupes && !dupes.text_fingerprint && (
-                <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                  Este documento tiene poco texto: solo se comparan el archivo y el folio con RUT.
-                </span>
+                <p className="quiet">Tiene poco texto: solo se comparan el archivo y el folio con su RUT.</p>
               )}
               {dupes && dupes.candidates.length === 0 && (
-                <EmptyState title="Sin posibles duplicados" description="No se encontraron documentos parecidos." />
+                <EmptyState title="No hay otro igual" description="Buscamos en los proyectos que puedes ver." />
               )}
               {dupes && dupes.candidates.length > 0 && (
-                <ul className="clean-list">
-                  {dupes.candidates.map((c) => (
-                    <li key={c.document_id}>
-                      <div>
-                        <Link href={`/documents/${c.document_id}`}>
-                          <strong>{c.filename}</strong>
-                        </Link>
-                        <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                          {" "}
-                          · {c.project_name ?? "Proyecto"}
-                          {c.similarity !== null ? ` · similitud ${Math.round(c.similarity * 100)} %` : ""}
-                        </span>
-                      </div>
-                      <div className="toolbar" style={{ gap: 6 }}>
-                        {c.reasons.map((r) => (
-                          <Badge key={r}>{DUPLICATE_REASONS[r] ?? r}</Badge>
-                        ))}
-                        {c.shared_keys.map((k) => (
-                          <span key={`${k.folio}-${k.rut}`} style={{ fontSize: 12 }}>
-                            Folio {k.folio}, RUT {k.rut}
+                <>
+                  <p className="quiet">Buscamos en los proyectos que puedes ver. Aquí no se borra nada.</p>
+                  <ul className="clean-list">
+                    {dupes.candidates.map((c) => (
+                      <li key={c.document_id}>
+                        <div className="doc-name">
+                          <Link href={`/documents/${c.document_id}`}>{c.filename}</Link>
+                          <span className="quiet">
+                            {[
+                              c.project_name ?? "Proyecto",
+                              c.similarity !== null ? `${Math.round(c.similarity * 100)}% parecido` : "",
+                              ...c.shared_keys.map((k) => `folio ${k.folio} y RUT ${k.rut}`),
+                            ]
+                              .filter(Boolean)
+                              .join(", ")}
                           </span>
-                        ))}
-                      </div>
-                      {(c.different_key_fields ?? []).length > 0 && (
-                        <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                          Distinto {(c.different_key_fields ?? []).map((k) => KEY_FIELD_LABELS[k] ?? k).join(" y ")}
-                          {(c.different_key_fields ?? []).includes("folio")
-                            ? ": probablemente otro documento de la misma plantilla."
-                            : "."}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                          {(c.different_key_fields ?? []).length > 0 && (
+                            <span className="quiet">
+                              Cambia el {(c.different_key_fields ?? []).map((k) => KEY_FIELD_LABELS[k] ?? k).join(" y el ")}
+                              {(c.different_key_fields ?? []).includes("folio") ? ": puede ser otra factura del mismo formato." : "."}
+                            </span>
+                          )}
+                        </div>
+                        <div className="toolbar">
+                          {c.reasons.map((r) => (
+                            <Badge key={r}>{DUPLICATE_REASONS[r] ?? r}</Badge>
+                          ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
               {dupes?.truncated && (
-                <span style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                  La organización tiene más documentos de los que se comparan en una consulta.
-                </span>
+                <p className="quiet">Tienes más documentos de los que se comparan de una vez: puede faltar alguno.</p>
               )}
             </div>
           )}
 
           {rightTab === "versions" && (
-            <div style={{ padding: 16 }} className="stack">
-              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                Historial inmutable de versiones cargadas con su huella criptográfica SHA-256.
-              </p>
+            <div className="stack tab-body">
               {versions.length === 0 ? (
-                <EmptyState title="Sin versiones registradas" description="La versión inicial aparecerá tras guardar el archivo." />
+                <EmptyState title="Sin versiones" description="La primera aparece cuando se guarda el archivo." />
               ) : (
                 <ul className="clean-list">
                   {versions.map((v, idx) => (
                     <li key={v.id}>
-                      <div>
-                        <strong>{idx === 0 ? "Versión vigente" : `Versión previa #${v.version ?? versions.length - idx}`}</strong>
-                        <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                          <code>{v.checksum.slice(0, 16)}…</code> · {formatDateTimeCL(v.created_at)}
-                        </div>
+                      <div className="doc-name">
+                        <strong>
+                          Versión {v.version ?? versions.length - idx}
+                          {idx === 0 && ", la vigente"}
+                        </strong>
+                        <span className="quiet">{formatDateTimeCL(v.created_at)}</span>
                       </div>
-                      <Badge tone={idx === 0 ? "accent" : "neutral"}>{v.version ? `v${v.version}` : idx === 0 ? "Actual" : "Histórica"}</Badge>
+                      <code title="Huella SHA-256 del archivo">{v.checksum.slice(0, 12)}</code>
                     </li>
                   ))}
                 </ul>
               )}
               {versions.length >= 2 && (
-                <div className="stack" style={{ marginTop: 12 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <strong style={{ fontSize: 13 }}>Comparar últimas dos versiones</strong>
-                    <button
-                      type="button"
-                      className="btn-secondary btn-sm"
-                      disabled={diffBusy}
-                      onClick={async () => {
-                        if (!orgId) return;
-                        setDiffBusy(true);
-                        try {
-                          const res = await api(`/api/v1/documents/${docId}/versions/diff?organization_id=${orgId}`);
-                          if (res.ok) setVersionDiff((await res.json()) as VersionDiffPayload);
-                        } finally {
-                          setDiffBusy(false);
-                        }
-                      }}
-                    >
-                      {diffBusy ? "Comparando..." : "Ver diferencias"}
-                    </button>
-                  </div>
-                  {versionDiff && (
-                    <div className="diff-view">
-                      <div style={{ display: "flex", gap: 8, marginBottom: 8, fontSize: 12 }}>
-                        <Badge tone="neutral">v{versionDiff.from_version} -&gt; v{versionDiff.to_version}</Badge>
-                        <Badge tone="ok">+{versionDiff.stats.added}</Badge>
-                        <Badge tone="danger">-{versionDiff.stats.removed}</Badge>
-                      </div>
-                      {versionDiff.lines.length === 0 ? (
-                        <p style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>
-                          Sin diferencias textuales entre v{versionDiff.from_version} y v{versionDiff.to_version}.
-                        </p>
-                      ) : (
-                        <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12 }}>
-                          {versionDiff.lines.map((line, i) => (
-                            <div key={i} className={`diff-line diff-line-${line.type}`}>
-                              {line.text}
-                            </div>
-                          ))}
-                        </pre>
-                      )}
-                    </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={diffBusy}
+                  onClick={async () => {
+                    if (!orgId) return;
+                    setDiffBusy(true);
+                    try {
+                      const res = await api(`/api/v1/documents/${docId}/versions/diff?organization_id=${orgId}`);
+                      if (res.ok) setVersionDiff((await res.json()) as VersionDiffPayload);
+                    } finally {
+                      setDiffBusy(false);
+                    }
+                  }}
+                >
+                  {diffBusy ? "Comparando" : "Ver diferencias"}
+                </button>
+              )}
+              {versionDiff && (
+                <div className="diff-view">
+                  <p className="quiet">
+                    {versionDiff.lines.length === 0
+                      ? "El texto es el mismo."
+                      : `De la versión ${versionDiff.from_version} a la ${versionDiff.to_version}: ${count(versionDiff.stats.added, "línea nueva", "líneas nuevas")}, ${count(versionDiff.stats.removed, "borrada", "borradas")}.`}
+                    {versionDiff.stats.truncated && " Se muestra solo una parte."}
+                  </p>
+                  {versionDiff.lines.length > 0 && (
+                    <pre>
+                      {versionDiff.lines.map((line, i) => (
+                        <div key={i} className={`diff-line diff-line-${line.type}`}>
+                          {line.text}
+                        </div>
+                      ))}
+                    </pre>
                   )}
                 </div>
               )}
@@ -970,27 +902,24 @@ function DocumentViewerInner() {
           )}
 
           {rightTab === "summary" && (
-            <div style={{ padding: 16 }} className="stack">
-              <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>
-                Resumen extractivo generado únicamente con las páginas reales de este documento.
-              </p>
+            <div className="stack tab-body">
               <div className="page-card">
-                <pre style={{ marginTop: 0 }}>{summaryText || "Generando resumen..."}</pre>
+                <pre>{summaryText || "Preparando el resumen"}</pre>
               </div>
               <button type="button" className="btn-secondary btn-sm" onClick={() => void runSummary()}>
-                Regenerar resumen
+                Hacer otro
               </button>
             </div>
           )}
 
           {rightTab === "metadata" && (
-            <div style={{ padding: 16 }} className="stack">
+            <div className="stack tab-body">
               <form onSubmit={saveMetadata}>
                 <label>
-                  Categoría
+                  Tipo de documento
                   <select value={metaCategory} onChange={(e) => setMetaCategory(e.target.value)}>
                     <option value="">Sin categoría</option>
-                    <option value="invoice">Factura / DTE</option>
+                    <option value="invoice">Factura</option>
                     <option value="contract">Contrato</option>
                     <option value="policy">Póliza</option>
                     <option value="financial_report">Informe financiero</option>
@@ -999,25 +928,26 @@ function DocumentViewerInner() {
                   </select>
                 </label>
                 <label>
-                  Etiquetas (separadas por coma)
+                  Etiquetas, separadas por coma
                   <input
                     type="text"
                     value={metaTags}
                     onChange={(e) => setMetaTags(e.target.value)}
-                    placeholder="ej. proveedor, sii, 2026"
+                    placeholder="proveedor, diciembre"
                   />
                 </label>
-                <button type="submit">Guardar metadatos</button>
+                <button type="submit">Guardar</button>
               </form>
 
-              <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 14 }}>
-                <label>
-                  Subir nueva versión del documento
-                  <input
-                    type="file"
-                    onChange={(e) => void uploadNewVersion(e.target.files?.[0])}
-                  />
-                </label>
+              <div className="new-version">
+                <FilePicker
+                  label="Subir nueva versión del documento"
+                  button="Elegir archivo"
+                  onPick={(files) => void uploadNewVersion(files?.[0])}
+                >
+                  <strong>Subir una versión nueva</strong>
+                  <span>La anterior queda guardada en Versiones.</span>
+                </FilePicker>
               </div>
             </div>
           )}
@@ -1029,7 +959,7 @@ function DocumentViewerInner() {
 
 export default function DocumentDetailPage() {
   return (
-    <Suspense fallback={<div style={{ padding: 32 }}>Cargando visor documental...</div>}>
+    <Suspense fallback={<p className="page-loading">Abriendo el documento</p>}>
       <DocumentViewerInner />
     </Suspense>
   );

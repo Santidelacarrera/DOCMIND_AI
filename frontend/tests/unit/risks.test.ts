@@ -9,6 +9,7 @@ import {
   riskErrorMessage,
   riskPath,
   saveCriteria,
+  splitAtMatch,
   type RiskFinding,
 } from "../../lib/risks.ts";
 
@@ -56,6 +57,24 @@ describe("groupBySeverity", () => {
   });
 });
 
+describe("splitAtMatch", () => {
+  it("cuts the clause around the words found, counting characters as the API does", () => {
+    const evidence = { start: 100, text: "📎 Multa de 5% por día de atraso." };
+    assert.deepEqual(splitAtMatch(evidence, { start: 102, end: 107, text: "Multa" }), {
+      before: "📎 ",
+      hit: "Multa",
+      after: " de 5% por día de atraso.",
+    });
+  });
+
+  it("marks nothing when the positions do not match the text", () => {
+    const evidence = { start: 0, text: "Garantía" };
+    const plain = { before: "Garantía", hit: "", after: "" };
+    assert.deepEqual(splitAtMatch(evidence, { start: 40, end: 45, text: "Multa" }), plain);
+    assert.deepEqual(splitAtMatch(evidence, { start: 0, end: 5, text: "Multa" }), plain);
+  });
+});
+
 describe("riskPath", () => {
   it("omits defaults and encodes the values", () => {
     assert.equal(
@@ -75,9 +94,9 @@ describe("riskPath", () => {
 
 describe("riskErrorMessage", () => {
   it("maps stable codes and falls back to a generic message", () => {
-    assert.match(riskErrorMessage("DOCUMENT_NOT_PROCESSED"), /procesado/);
-    assert.match(riskErrorMessage("RISK_CATEGORY_UNKNOWN"), /categorías/);
-    assert.equal(riskErrorMessage({ nested: true }), "No se pudo ejecutar el análisis de riesgos.");
+    assert.match(riskErrorMessage("DOCUMENT_NOT_PROCESSED"), /leyendo ese documento/);
+    assert.match(riskErrorMessage("RISK_CATEGORY_UNKNOWN"), /ya no está en la lista/);
+    assert.equal(riskErrorMessage({ nested: true }), "No se pudo revisar el contrato. Prueba de nuevo en un momento.");
   });
 });
 

@@ -16,34 +16,37 @@ test("owner can manage billing plans, sandbox checkout, and project-scoped webho
   await expect(page).toHaveURL(/\/dashboard$/);
 
   await page.goto("/billing");
-  await expect(page.getByRole("heading", { name: "Facturación, suscripción y llaves API" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Planes disponibles" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Plan y facturación" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Planes", exact: true })).toBeVisible();
 
   const starterCard = page.locator("article", { hasText: "Starter" });
-  await starterCard.getByRole("button", { name: "Activar en Sandbox" }).click();
-  await expect(page.getByRole("status")).toContainText("Plan actualizado a STARTER");
+  await starterCard.getByRole("button", { name: "Probar Starter" }).click();
+  await expect(page.getByRole("status")).toContainText("Plan de prueba: Starter");
 
-  await page.getByRole("button", { name: "Generar orden Sandbox" }).click();
-  await expect(page.getByRole("status")).toContainText("Sesión Sandbox creada");
-  await expect(page.getByRole("heading", { name: "Historial de transacciones" })).toBeVisible();
+  await page.getByText("Simular un pago").click();
+  await page.getByRole("button", { name: "Hacer un pago de prueba" }).click();
+  await expect(page.getByRole("status")).toContainText("Pago de prueba creado, no se cobró nada");
+  await expect(page.getByRole("heading", { name: "Pagos" })).toBeVisible();
 
   await page.goto("/documents");
-  await page.getByLabel("Crear nuevo proyecto o expediente").fill("Webhook Scope Alpha");
+  await page.getByLabel("Nombre del cliente, la causa o el mes").fill("Webhook Scope Alpha");
   await page.getByRole("button", { name: "Crear proyecto" }).click();
   await expect(page.getByRole("status")).toContainText('Proyecto "Webhook Scope Alpha" creado');
 
   await page.goto("/webhooks");
-  await expect(page.getByRole("heading", { name: "Webhooks firmados con HMAC" })).toBeVisible();
-  await page.getByLabel("URL de destino (HTTPS)").fill("https://1.1.1.1/docmind-e2e");
-  await page.getByLabel("Descripción (opcional)").fill("Project-scoped E2E hook");
+  await expect(page.getByRole("heading", { name: "Conexiones", exact: true })).toBeVisible();
+  await page.getByLabel("Dirección que recibe el aviso").fill("https://1.1.1.1/docmind-e2e");
+  await page.getByLabel("Para qué es (opcional)").fill("Project-scoped E2E hook");
+  await page.getByText("Solo de algunos proyectos").click();
   await expect(page.getByLabel("Webhook Scope Alpha")).toBeVisible();
   await page.getByLabel("Webhook Scope Alpha").check();
-  await page.getByRole("button", { name: "Crear webhook" }).click();
+  await page.getByRole("button", { name: "Crear conexión" }).click();
 
-  await expect(page.getByRole("status")).toContainText("Webhook creado. Guarda ahora el secreto de firma");
+  await expect(page.getByRole("status")).toContainText("Conexión creada. Copia ahora su clave de firma");
   await expect(page.getByText("https://1.1.1.1/docmind-e2e")).toBeVisible();
-  await expect(page.getByText("Proyectos: 1")).toBeVisible();
+  await expect(page.getByText("Solo de Webhook Scope Alpha")).toBeVisible();
 
-  await page.getByRole("button", { name: "Eliminar" }).first().click();
-  await expect(page.getByRole("status")).toHaveText("Webhook eliminado.");
+  await page.getByLabel("Opciones de Project-scoped E2E hook").click();
+  await page.getByRole("button", { name: "Eliminar la conexión con Project-scoped E2E hook" }).click();
+  await expect(page.getByRole("status")).toHaveText("Conexión eliminada.");
 });

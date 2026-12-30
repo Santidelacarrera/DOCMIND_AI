@@ -1,0 +1,114 @@
+/* Proyectos: el índice a la izquierda, el proyecto abierto a la derecha. */
+.projects-page {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 24px 48px;
+  align-items: start;
+}
+
+.projects-list {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.projects-list li {
+  padding: 0;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.projects-list .btn-ghost {
+  flex: 1;
+  justify-content: flex-start;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 0;
+  font-size: 16.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  text-align: left;
+  white-space: normal;
+}
+
+.projects-list .current .btn-ghost {
+  background: var(--pen-soft);
+  color: var(--pen-dark);
+  font-weight: 700;
+}
+
+.new-project .projects-new {
+  gap: 14px;
+}
+
+.projects-new .btn-secondary {
+  justify-self: start;
+}
+
+.projects-open {
+  gap: 30px;
+}
+
+.projects-open h2 {
+  font-size: 26px;
+  overflow-wrap: anywhere;
+}
+
+.projects-open h3 {
+  font-size: 19px;
+}
+
+.projects-open .section-head {
+  align-items: center;
+}
+
+.projects-grant {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  align-items: end;
+  margin-top: 14px;
+}
+
+.projects-summary {
+  padding: 18px 20px 20px;
+  background: var(--surface-subtle);
+}
+
+.projects-summary p:first-child {
+  margin-bottom: 10px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+  .projects-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .projects-grant {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .projects-grant .btn-secondary {
+    justify-self: start;
+  }
+}
+
+.projects-access li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+@media (max-width: 560px) {
+  .projects-access li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .projects-access .quiet {
+    grid-area: 2 / 1;
+  }
+
+  .projects-access .row-menu {
+    grid-area: 1 / 2 / 3;
+  }
+}

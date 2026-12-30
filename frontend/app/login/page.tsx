@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useState } from "react";
+import Brand from "../../components/Brand";
 import SupportContact from "../../components/SupportContact";
 import { AlertBanner } from "../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../lib/api";
@@ -48,11 +49,12 @@ function LoginForm() {
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: string };
         if (body.detail === "MFA_REQUIRED") {
-          setMfaRequired(true);
-          setError("Esta cuenta tiene verificación en dos pasos activa. Ingresa tu código TOTP.");
+          setMfaRequired(true); // not a mistake: the form asks for the code below
         } else if (body.detail === "INVALID_MFA_CODE") {
           setMfaRequired(true);
-          setError("El código MFA ingresado no es válido.");
+          setError("Ese código no sirve. Escribe el que muestra ahora tu app: cambia a cada rato.");
+        } else if (res.status === 429) {
+          setError("Van muchos intentos seguidos. Espera un minuto y prueba de nuevo.");
         } else {
           setError("Correo o contraseña incorrectos.");
         }
@@ -60,6 +62,8 @@ function LoginForm() {
       }
       setStoredOrgId("");
       router.push(nextPath(params.get("next")));
+    } catch {
+      setError("No hay conexión con el servidor. Revisa tu internet y prueba de nuevo.");
     } finally {
       setBusy(false);
     }
@@ -68,20 +72,8 @@ function LoginForm() {
   return (
     <div className="auth-shell">
       <div className="auth-card">
-        <div className="toolbar" style={{ justifyContent: "space-between" }}>
-          <Link href="/" className="brand-mark">
-            <span className="brand-seal">D</span>
-            <span>DocMind AI</span>
-          </Link>
-          <span className="badge">Acceso seguro</span>
-        </div>
-
-        <div>
-          <h1>Iniciar sesión</h1>
-          <p style={{ marginTop: 4, fontSize: 13 }}>
-            Ingresa con tu cuenta corporativa para acceder a tus documentos.
-          </p>
-        </div>
+        <Brand href="/" />
+        <h1>Iniciar sesión</h1>
 
         <form onSubmit={submit}>
           <label>
@@ -90,7 +82,6 @@ function LoginForm() {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="nombre@empresa.cl"
               autoComplete="email"
               required
             />
@@ -108,44 +99,47 @@ function LoginForm() {
           </label>
 
           {mfaRequired && (
-            <label>
-              Código de verificación MFA (6 dígitos)
-              <input
-                type="text"
-                inputMode="numeric"
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value)}
-                placeholder="123456"
-                autoComplete="one-time-code"
-                required
-              />
-            </label>
+            <>
+              <p role="status">Falta el código de 6 números de tu app de verificación.</p>
+              <label>
+                Código de la app
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                />
+              </label>
+            </>
           )}
 
           {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
           <button type="submit" disabled={busy}>
-            {busy ? "Verificando..." : "Entrar al panel"}
+            {busy ? "Entrando" : "Entrar al panel"}
           </button>
+
+          {oidcEnabled && ssoHref !== DEAD_LINK && (
+            <a href={ssoHref} className="btn btn-secondary">
+              Entrar con la cuenta de tu empresa
+            </a>
+          )}
         </form>
 
-        {oidcEnabled && ssoHref !== DEAD_LINK && (
-          <a
-            href={ssoHref}
-            className="btn btn-secondary"
-            style={{ width: "100%", textAlign: "center" }}
-          >
-            Continuar con SSO corporativo (OIDC)
-          </a>
-        )}
-
-        <div className="toolbar" style={{ justifyContent: "space-between", fontSize: 13 }}>
-          <Link href="/forgot-password" style={{ color: "var(--accent)", fontWeight: 500 }}>
-            ¿Olvidaste tu contraseña?
-          </Link>
-          <Link href="/register" style={{ color: "var(--accent)", fontWeight: 500 }}>
-            Crear cuenta
-          </Link>
+        <div>
+          <p>
+            <Link href="/forgot-password" className="back-link">
+              Olvidé mi contraseña
+            </Link>
+          </p>
+          <p>
+            <Link href="/register" className="back-link">
+              Crear cuenta
+            </Link>
+          </p>
         </div>
         <SupportContact />
       </div>
@@ -155,7 +149,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando...</p></div></div>}>
+    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Abriendo</p></div></div>}>
       <LoginForm />
     </Suspense>
   );

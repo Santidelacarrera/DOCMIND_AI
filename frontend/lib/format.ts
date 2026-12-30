@@ -33,7 +33,8 @@ export const USD_TO_CLP_REF = 950;
 
 export function formatCLP(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) return "—";
-  return CLP_FORMATTER.format(Math.round(amount));
+  const pesos = Math.round(amount);
+  return pesos < 0 ? `-${CLP_FORMATTER.format(-pesos)}` : CLP_FORMATTER.format(pesos);
 }
 
 export function formatUSD(amount: number | null | undefined): string {
@@ -121,11 +122,11 @@ export function validateRutCL(raw: string): boolean {
 const STATUS_LABELS: Record<string, string> = {
   UPLOADED: "Subido",
   QUEUED: "En cola",
-  PROCESSING: "Procesando",
-  OCR_PROCESSING: "OCR en curso",
-  EXTRACTING: "Extrayendo",
-  VALIDATING: "Validando",
-  COMPLETED: "Completado",
+  PROCESSING: "Leyendo",
+  OCR_PROCESSING: "Leyendo la imagen",
+  EXTRACTING: "Sacando los datos",
+  VALIDATING: "Comprobando",
+  COMPLETED: "Listo",
   FAILED: "Con error",
   CANCELLED: "Cancelado",
 };
@@ -135,8 +136,26 @@ export function translateStatus(status: string | null | undefined): string {
   return STATUS_LABELS[status.toUpperCase()] ?? status;
 }
 
+// Why a document could not be read, for the codes someone can do something about.
+const FAILURE_LABELS: Record<string, string> = {
+  PDF_ENCRYPTED: "Tiene contraseña. Quítasela y súbelo de nuevo.",
+  DOCUMENT_ENCRYPTED: "Tiene contraseña. Quítasela y súbelo de nuevo.",
+  DOCX_ENCRYPTED: "Tiene contraseña. Quítasela y súbelo de nuevo.",
+  PDF_PAGE_LIMIT_EXCEEDED: "Tiene demasiadas páginas. Divídelo y súbelo por partes.",
+  DOCUMENT_HAS_NO_TEXT: "No se encontró texto. Prueba con una foto más nítida.",
+  OCR_FAILED: "No se pudo leer la imagen. Prueba con una foto más nítida.",
+  DOCUMENT_INVALID: "El archivo está dañado o no es del tipo que dice.",
+  UNSUPPORTED_FILE_TYPE: "Este tipo de archivo no se puede leer.",
+  PROCESSING_TIMEOUT: "La lectura tardó demasiado. Prueba a leerlo de nuevo.",
+};
+
+/** The code stays in view for anything else, so it can be passed on to whoever gives support. */
+export function translateFailure(code: string): string {
+  return Object.hasOwn(FAILURE_LABELS, code) ? FAILURE_LABELS[code] : `No se pudo leer (${code}).`;
+}
+
 const CATEGORY_LABELS: Record<string, string> = {
-  invoice: "Factura / DTE",
+  invoice: "Factura",
   contract: "Contrato",
   policy: "Póliza",
   spreadsheet: "Planilla",
