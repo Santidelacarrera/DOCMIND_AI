@@ -110,6 +110,8 @@
 
 .dashboard-bar {
   flex-shrink: 0;
+  align-self: center;
+  width: min(100%, 24px);
   background: var(--ink-tertiary);
 }
 

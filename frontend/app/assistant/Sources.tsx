@@ -26,7 +26,7 @@ export function SourceLink({ source }: { source: Source }) {
       href={source.document_url || citationHref({ document_id: source.document_id, page })}
       className="assistant-source-link"
     >
-      {source.document || source.filename || "Documento"}, página {page}
+      {source.document || source.filename || "Documento"}, <span className="assistant-page">página {page}</span>
       {source.page_basis === "estimated" && " (aproximada)"}
     </Link>
   );

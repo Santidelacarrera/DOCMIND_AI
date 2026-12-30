@@ -18,7 +18,7 @@ export default function DoubtfulFields({ fields, issues }: { fields: string[]; i
             </Fragment>
           ))}
       {rest > 0 && ` y ${count(rest, "dato más", "datos más")}`}
-      {issues > 0 && <span className="quiet">, {count(issues, "observación", "observaciones")}</span>}
+      {issues > 0 && <span className="quiet"> ({count(issues, "observación", "observaciones")})</span>}
     </span>
   );
 }

@@ -4,14 +4,18 @@ const pregunta = (modo, nombre) => async (p) => {
   globalThis.__modo = modo;
   await p.getByLabel("Pregunta sobre tus documentos").fill("¿Con cuánto tiempo hay que avisar para no renovar?");
   if (modo) {
-    await p.getByText(nombre, { exact: true }).click();
+    await p.getByRole("radio", { name: nombre }).check();
     await p.getByLabel("Dónde buscar").selectOption("documents");
     for (const d of ["arriendo-local-irarrazaval.pdf", "poliza-incendio-bodega.pdf"]) await p.getByLabel(d).check();
   }
   await p.getByRole("button", { name: "Consultar documentos" }).click();
   await p.waitForTimeout(500);
 };
+const angosto = async (p) => { await p.setViewportSize({ width: 375, height: 812 }); await p.waitForTimeout(300); };
+const falla = async (p) => { globalThis.__falla = true; await p.reload({ waitUntil: "networkidle" }); await p.waitForTimeout(400); globalThis.__falla = false; };
 export const pages = [
+  ...["/dashboard", "/review", "/assistant", "/ask", "/conversations"].map((path) => ({ name: `angosto${path.replace("/", "-")}`, path, only: "cel", full: false, axe: false, do: angosto })),
+  { name: "inicio-lector", path: "/dashboard", do: falla },
   { name: "inicio", path: "/dashboard" },
   { name: "inicio-vacio", path: "/dashboard", do: vacio },
   { name: "revisar", path: "/review" },

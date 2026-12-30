@@ -656,7 +656,7 @@ export default function AssistantPage() {
         actions={
           <>
             {turns.length > 0 && (
-              <button type="button" className="btn-ghost" onClick={exportMarkdown}>
+              <button type="button" className="btn-ghost assistant-download" onClick={exportMarkdown}>
                 Descargar conversación
               </button>
             )}
@@ -698,8 +698,8 @@ export default function AssistantPage() {
           <div className="assistant-blank">
             <h2>Pregunta como se lo preguntarías a alguien de la oficina</h2>
             <p>
-              «¿Qué día vence el arriendo del local?» «¿Cuánto le compramos a ese proveedor en diciembre?» La respuesta
-              viene con el documento y la página, para que lo leas tú antes de confiar.
+              Por ejemplo, qué día vence el arriendo del local o cuánto le compraron a un proveedor en diciembre. La
+              respuesta viene con el documento y la página, para que lo leas tú antes de confiar.
             </p>
           </div>
         ) : (
@@ -860,7 +860,7 @@ export default function AssistantPage() {
             rows={2}
             value={promptText}
             onChange={(e) => setPromptText(e.target.value)}
-            placeholder="Pregunta por un monto, un plazo o una cláusula"
+            placeholder="Un monto, un plazo, una cláusula"
           />
           <p className="assistant-working" role="status">
             {working}

@@ -432,7 +432,7 @@ export default function DashboardPage() {
                         <span>{q.question}</span>
                         <span className="quiet">
                           {formatDateTimeCL(q.created_at)}
-                          {q.abstained && ". No estaba en los documentos"}
+                          {q.abstained && ", no estaba en los documentos"}
                         </span>
                       </li>
                     ))}

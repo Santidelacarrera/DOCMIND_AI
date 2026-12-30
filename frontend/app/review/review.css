@@ -1,4 +1,17 @@
 /* Por revisar: one row per document, with the doubtful fields under the highlighter. */
+.review-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.review-queue .section-head {
+  align-items: center;
+}
+
+.review-queue .review-rows {
+  margin-top: 14px;
+}
+
 .review-rows {
   list-style: none;
   margin: 0;
@@ -8,7 +21,7 @@
 
 .review-rows li {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) auto auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) 214px auto;
   gap: 4px 28px;
   align-items: center;
   padding: 14px 0;

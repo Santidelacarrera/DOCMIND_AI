@@ -73,16 +73,17 @@ export default function ReviewPage() {
     );
   }
 
+  const refresh = (
+    <button type="button" className="btn-ghost" onClick={() => void load()}>
+      Actualizar
+    </button>
+  );
+
   return (
     <AppShell current="review" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Por revisar"
         description="DocuMind no quedó seguro de estos datos. Ábrelos con la página al lado, corrige lo que esté mal y aprueba el documento."
-        actions={
-          <button type="button" className="btn-ghost" onClick={() => void load()}>
-            Actualizar
-          </button>
-        }
       />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
@@ -90,29 +91,35 @@ export default function ReviewPage() {
       {loading && items.length === 0 ? (
         <p>Buscando lo que falta por revisar</p>
       ) : items.length === 0 ? (
-        !error && (
+        error ? (
+          refresh
+        ) : (
           <EmptyState
             title="No queda nada por revisar"
             description="Cuando llegue un documento con un dato que no se leyó bien, va a aparecer aquí."
             action={
-              <Link href="/documents" className="btn btn-secondary">
-                Ver los documentos
-              </Link>
+              <div className="toolbar">
+                <Link href="/documents" className="btn btn-secondary">
+                  Ver los documentos
+                </Link>
+                {refresh}
+              </div>
             }
           />
         )
       ) : (
-        <section className="stack" aria-label="Documentos por revisar">
+        <section className="review-queue" aria-label="Documentos por revisar">
           <div className="section-head">
             <h2>
               {items.length >= QUEUE_LIMIT
                 ? `Los ${QUEUE_LIMIT} que llevan más tiempo esperando`
                 : count(items.length, "documento", "documentos")}
             </h2>
-            {items.length > 1 && items.length < QUEUE_LIMIT && (
-              <span className="quiet">Primero el que lleva más tiempo esperando</span>
-            )}
+            {refresh}
           </div>
+          {items.length > 1 && items.length < QUEUE_LIMIT && (
+            <p className="quiet">El primero es el que lleva más tiempo esperando.</p>
+          )}
           <ul className="review-rows">
             {items.map((item) => (
               <li key={item.document_id}>

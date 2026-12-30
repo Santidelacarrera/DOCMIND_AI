@@ -45,6 +45,18 @@ export function fixtures(path, q, method) {
   if (is(/assistant\/plans\/pl[01]$/)) return plan;
   if (is(/\/ask$/) && method === "POST") return { answer: turns[1].text, abstained: false, citations: [arriendo], conflicts: [] };
   if (is(/ask\/multidoc$/)) return answers[globalThis.__modo ?? "compare"];
+  const cola = [
+    { document_id: "d5", filename: "factura-0932-molino-san-jose.pdf", run_id: "r2", issue_count: 1, flagged_fields: ["rut_emisor"], created_at: "2026-12-27T13:04:00Z" },
+    { document_id: "d8", filename: "balance-8-columnas-2025.xlsx", run_id: "r3", issue_count: 0, flagged_fields: ["fecha", "iva", "monto_neto", "monto_total", "razon_social"], created_at: "2026-12-28T10:30:00Z" },
+    { document_id: "d1", filename: "factura-1846-maderas-del-sur.pdf", run_id: "r1", issue_count: 2, flagged_fields: ["fecha_vencimiento", "folio"], created_at: "2026-12-29T14:13:00Z" },
+  ];
+  if (globalThis.__falla) {
+    // Como lo ve quien no administra: sin consumo, nada por revisar, el plan en otra parte.
+    if (is(/review\/queue$/)) return [];
+    if (is(/\/usage$/)) return { consumption: {} };
+    if (is(/\/organizations$/)) return [{ id: "o1", name: "Estudio de ejemplo", role: "viewer" }];
+  }
+  if (is(/review\/queue$/) && !empty) return cola;
   if (empty) {
     if (is(/\/documents$/) || is(/review\/queue$/) || is(/ask\/history$/) || is(/\/projects$/)) return [];
     if (is(/dashboard\/summary$/)) return { documents: { total: 0, completed: 0, processing: 0, failed: 0, pending_review: 0, total_pages: 0, storage_bytes: 0 }, queries_30d: 0, ai_cost_mtd_usd: 0, series_14d: [] };
