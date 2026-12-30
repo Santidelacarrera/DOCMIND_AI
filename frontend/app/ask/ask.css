@@ -79,7 +79,7 @@
   overflow-wrap: anywhere;
 }
 
-.ask-columns p {
+.ask-columns article > p {
   color: var(--ink-primary);
   white-space: pre-wrap;
 }

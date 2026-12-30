@@ -54,6 +54,10 @@
   color: var(--ink-tertiary);
 }
 
+.review-empty .btn-ghost {
+  margin-top: 8px;
+}
+
 @media (max-width: 1080px) {
   .review-rows li {
     grid-template-columns: minmax(0, 1fr) auto;

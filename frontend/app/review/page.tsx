@@ -83,7 +83,11 @@ export default function ReviewPage() {
     <AppShell current="review" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Por revisar"
-        description="DocuMind no quedó seguro de estos datos. Ábrelos con la página al lado, corrige lo que esté mal y aprueba el documento."
+        description={
+          items.length > 0
+            ? "DocuMind no quedó seguro de estos datos. Abre cada documento, compáralos con la página, corrige lo que esté mal y apruébalo."
+            : undefined
+        }
       />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
@@ -98,7 +102,7 @@ export default function ReviewPage() {
             title="No queda nada por revisar"
             description="Cuando llegue un documento con un dato que no se leyó bien, va a aparecer aquí."
             action={
-              <div className="toolbar">
+              <div className="toolbar review-empty">
                 <Link href="/documents" className="btn btn-secondary">
                   Ver los documentos
                 </Link>
