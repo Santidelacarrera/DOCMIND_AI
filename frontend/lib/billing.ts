@@ -71,6 +71,40 @@ export function periodText(status: string, cancelAtPeriodEnd: boolean, date: str
   return `Período vigente hasta el ${date}.`;
 }
 
+/** Lo que la API responde (403) cuando el plan de la organización no incluye lo que se pidió. */
+export const PLAN_FEATURE_NOT_INCLUDED = "PLAN_FEATURE_NOT_INCLUDED";
+
+/** Aviso para ese código, con `what` en minúscula ("los webhooks"); null si el error es otro. */
+export function planFeatureMessage(detail: unknown, what: string): string | null {
+  return detail === PLAN_FEATURE_NOT_INCLUDED ? `Tu plan no incluye ${what}. Revisa los planes en Facturación.` : null;
+}
+
+export type PlanFeatures = {
+  /** Lo que traen todos los planes. */
+  shared: string[];
+  /** Lo que además trae cada uno, por código de plan. */
+  byPlan: Record<string, string[]>;
+};
+
+/**
+ * Funciones por mostrar de cada plan (`feature_labels` de la API). Si la instalación no las separa por plan
+ * (`enforced` falso), todas las organizaciones tienen todas: van juntas, sin sugerir una diferencia que no hay.
+ */
+export function planFeatures(plans: { code: string; feature_labels?: unknown }[], enforced: boolean): PlanFeatures {
+  const lists = plans.map((plan) => ({
+    code: plan.code,
+    labels: isRecord(plan.feature_labels)
+      ? Object.values(plan.feature_labels).filter((label): label is string => typeof label === "string")
+      : [],
+  }));
+  const all = [...new Set(lists.flatMap((plan) => plan.labels))];
+  const shared = enforced ? all.filter((label) => lists.every((plan) => plan.labels.includes(label))) : all;
+  return {
+    shared,
+    byPlan: Object.fromEntries(lists.map((plan) => [plan.code, plan.labels.filter((label) => !shared.includes(label))])),
+  };
+}
+
 /** Mensaje de error de la API en español. */
 export function billingErrorMessage(detail: unknown, fallback: string): string {
   const known: Record<string, string> = {

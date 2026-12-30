@@ -14,6 +14,8 @@ import {
   canCancel,
   checkoutRedirect,
   periodText,
+  planFeatureMessage,
+  planFeatures,
   providerLabel,
   selectedProvider,
 } from "../../lib/billing";
@@ -37,6 +39,7 @@ type PlanItem = {
   max_users: number | null;
   max_documents: number | null;
   max_pages_per_month: number | null;
+  feature_labels?: Record<string, string>;
 };
 
 type SubscriptionInfo = {
@@ -105,6 +108,7 @@ export default function BillingPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
   const [userEmail, setUserEmail] = useState("");
   const [plansList, setPlansList] = useState<PlanItem[]>([]);
+  const [featuresEnforced, setFeaturesEnforced] = useState(false);
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [transactions, setTransactions] = useState<TxRow[]>([]);
   // null hasta saber qué permite esta instalación: mientras tanto no se ofrece ni el sandbox ni el contacto.
@@ -142,8 +146,9 @@ export default function BillingPage() {
       api(`/api/v1/api-keys?organization_id=${orgId}`),
     ]);
     if (pRes.ok) {
-      const data = (await pRes.json()) as { plans?: PlanItem[] };
+      const data = (await pRes.json()) as { plans?: PlanItem[]; features_enforced?: boolean };
       setPlansList(data.plans ?? []);
+      setFeaturesEnforced(data.features_enforced === true);
     }
     if (subRes.ok) setSubscription((await subRes.json()) as SubscriptionInfo);
     if (txRes.ok) {
@@ -160,6 +165,7 @@ export default function BillingPage() {
 
   const planName = (code: string) => plansList.find((p) => p.code === code)?.display_name ?? code;
   const provider = options ? selectedProvider(options, chosenProvider) : "";
+  const features = planFeatures(plansList, featuresEnforced);
 
   async function startCheckout(e: FormEvent) {
     e.preventDefault();
@@ -255,7 +261,7 @@ export default function BillingPage() {
     );
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo crear la clave.");
+      setError(planFeatureMessage(body.detail, "las claves de API") ?? (body.detail || "No se pudo crear la clave."));
       return;
     }
     const created = (await res.json()) as { key?: string };
@@ -339,6 +345,15 @@ export default function BillingPage() {
             </div>
           </div>
 
+          {features.shared.length > 0 && (
+            <details className="billing-more">
+              <summary>
+                {featuresEnforced ? "Qué incluyen todos los planes" : "Todos los planes incluyen lo mismo; cambian los límites"}
+              </summary>
+              <p>{features.shared.join(", ")}.</p>
+            </details>
+          )}
+
           <div className="billing-plans">
             {plansList.map((plan) => {
               const usd =
@@ -378,6 +393,9 @@ export default function BillingPage() {
                       </button>
                     )}
                   </div>
+                  {features.byPlan[plan.code]?.length > 0 && (
+                    <p className="billing-extra">{features.byPlan[plan.code].join(", ")}</p>
+                  )}
                 </article>
               );
             })}

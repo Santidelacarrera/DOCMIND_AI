@@ -9,6 +9,8 @@ import {
   canCancel,
   checkoutRedirect,
   periodText,
+  planFeatureMessage,
+  planFeatures,
   providerLabel,
   selectedProvider,
 } from "../../lib/billing.ts";
@@ -103,5 +105,56 @@ describe("cancelar", () => {
     assert.equal(canCancel({ ...sub, plan: { code: "FREE" } }), false);
     assert.equal(canCancel({ ...sub, cancel_at_period_end: true }), false);
     assert.equal(canCancel({ ...sub, status: "canceled" }), false);
+  });
+});
+
+describe("planFeatures", () => {
+  const plans = [
+    { code: "FREE", feature_labels: { pdf: "PDF", exports: "Exportación" } },
+    { code: "STARTER", feature_labels: { pdf: "PDF", exports: "Exportación", api_keys: "API keys" } },
+    { code: "BUSINESS", feature_labels: { pdf: "PDF", exports: "Exportación", api_keys: "API keys", webhooks: "Webhooks" } },
+  ];
+
+  it("says once what every plan has and per plan only the rest", () => {
+    assert.deepEqual(planFeatures(plans, true), {
+      shared: ["PDF", "Exportación"],
+      byPlan: { FREE: [], STARTER: ["API keys"], BUSINESS: ["API keys", "Webhooks"] },
+    });
+  });
+
+  it("suggests no difference while the installation applies none", () => {
+    assert.deepEqual(planFeatures(plans, false), {
+      shared: ["PDF", "Exportación", "API keys", "Webhooks"],
+      byPlan: { FREE: [], STARTER: [], BUSINESS: [] },
+    });
+  });
+
+  it("shows nothing when the API does not send the names", () => {
+    assert.deepEqual(planFeatures([{ code: "FREE" }, { code: "PRO", feature_labels: "x" }], true), {
+      shared: [],
+      byPlan: { FREE: [], PRO: [] },
+    });
+    assert.deepEqual(planFeatures([], true), { shared: [], byPlan: {} });
+  });
+});
+
+describe("planFeatureMessage", () => {
+  it("names what the plan does not include and leaves other errors alone", () => {
+    assert.equal(
+      planFeatureMessage("PLAN_FEATURE_NOT_INCLUDED", "los webhooks"),
+      "Tu plan no incluye los webhooks. Revisa los planes en Facturación.",
+    );
+    assert.equal(planFeatureMessage("FORBIDDEN", "los webhooks"), null);
+    assert.equal(planFeatureMessage(undefined, "los webhooks"), null);
+  });
+
+  it("is explained in the screens that translate codes with their own table", async () => {
+    const code = "PLAN_FEATURE_NOT_INCLUDED";
+    const { errorMessage } = await import("../../lib/multidoc.ts");
+    const { planCodeMessage, planErrorMessage } = await import("../../lib/agentPlans.ts");
+    const { apiErrorMessage } = await import("../../lib/automations.ts");
+    for (const text of [errorMessage(code), planErrorMessage(403, code), planCodeMessage(code), apiErrorMessage(code, "")]) {
+      assert.match(text ?? "", /Revisa los planes|revisa los planes/);
+    }
   });
 });

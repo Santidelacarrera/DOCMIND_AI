@@ -1,10 +1,10 @@
 export const pages = [
-  { name: "facturacion", path: "/billing" },
-  { name: "facturacion-abierta", path: "/billing", do: async (p) => { await p.getByText("Simular un pago").click(); await p.getByText("Claves de API, para").click(); } },
-  { name: "registro", path: "/register" },
-  { name: "registro-invitacion", path: "/register?token=ejemplo" },
-  { name: "invitacion", path: "/invitations/accept?token=ejemplo" },
-  { name: "invitacion-codigo", path: "/invitations/accept" },
-  { name: "entrar", path: "/login" },
-  { name: "ajustes", path: "/settings" },
+  { name: "documento", path: "/documents/d1" },
+  { name: "documento-sin-datos", path: "/documents/d2" },
+  { name: "documento-porcentajes", path: "/documents/d1", do: async (p) => { await p.getByRole("button", { name: /Ver porcentajes/ }).click(); } },
+  { name: "documento-etiquetas", path: "/documents/d2", do: async (p) => { await p.getByRole("button", { name: "Etiquetas" }).click(); } },
+  { name: "facturacion", path: "/billing", do: async (p) => { await p.getByText("Qué incluyen todos los planes").click(); } },
+  { name: "listas", path: "/schemas" },
+  { name: "conversaciones", path: "/conversations" },
+  { name: "finanzas", path: "/finance" },
 ];

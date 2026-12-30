@@ -6,6 +6,7 @@ import AppShell from "../../components/AppShell";
 import RowMenu from "../../components/RowMenu";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { planFeatureMessage } from "../../lib/billing";
 import { count } from "../../lib/fieldLabels";
 import { formatDateCL, formatDateTimeCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
@@ -108,6 +109,7 @@ export default function WebhooksPage() {
       setError({
         at: "form",
         text:
+          planFeatureMessage(body.detail, "los webhooks") ??
           URL_ERRORS[String(body.detail)] ??
           (res.status === 403
             ? "Solo el dueño o un administrador puede crear conexiones."

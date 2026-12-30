@@ -57,6 +57,8 @@ test("a private conversation answers with a citation, keeps its turns and can be
   await page.getByLabel(/^Opciones de la conversación/).first().click();
   await page.getByRole("button", { name: /^Borrar la conversación/ }).click();
   await page.getByRole("button", { name: "Borrar", exact: true }).click();
+  // The question stays until the server has deleted it; the row was already hidden behind it.
+  await expect(page.getByText(/^¿Borrar la del/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /2 mensajes/ })).toHaveCount(0);
   const listed = await request.get(`${API}/api/v1/conversations?organization_id=${org}`, { headers: auth });
   expect(await listed.json()).toEqual([]);

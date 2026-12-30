@@ -135,6 +135,7 @@ export default function ConversationsPage() {
         setDeleteError("No se pudo borrar. Prueba de nuevo.");
         return;
       }
+      setConvs((all) => all.filter((c) => c.id !== id));
       setDeletingId("");
       if (selectedId === id) setSelectedId("");
       await loadList();
@@ -268,7 +269,7 @@ export default function ConversationsPage() {
                   <div key={t.seq} className="assistant-answer">
                     <div className="assistant-said">
                       <p className="assistant-text">{t.text}</p>
-                      {t.abstained && <p className="assistant-unsure">Prueba con otras palabras.</p>}
+                      {t.abstained && <p className="assistant-unsure">No hay respaldo suficiente. Prueba con otras palabras.</p>}
                     </div>
                     <Sources sources={t.citations ?? []} />
                   </div>

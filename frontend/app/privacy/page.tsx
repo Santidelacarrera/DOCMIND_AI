@@ -30,6 +30,7 @@ const AI_SERVICES: Record<string, string> = {
   gemini: "Google AI Studio (Gemini)",
   vertex: "Google Cloud (Vertex AI)",
   openai: "OpenAI",
+  rules: "Ninguno: se lee con reglas, sin IA",
   mock: "El de prueba, sin un servicio de IA contratado",
 };
 
