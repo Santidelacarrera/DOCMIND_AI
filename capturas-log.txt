@@ -1,0 +1,32 @@
+PALABRAS proyectos 46 
+PALABRAS proyectos-resumen 46 111
+PALABRAS proyectos-vacio 46 38
+PALABRAS proyectos-miembro 46 39
+PALABRAS personas 30 
+PALABRAS personas-menu 30 31
+CONSOLA personas-quitar Failed to load resource: the server responded with a status of 409 (Conflict)
+PALABRAS personas-quitar 30 117
+PALABRAS personas-miembro 30 22
+PALABRAS clasificacion 31 
+PALABRAS clasificacion-abierta 31 317
+PALABRAS clasificacion-vacio 31 16
+PALABRAS datos 29 
+PALABRAS datos-editar 29 38
+PALABRAS datos-detalles 29 196
+PALABRAS datos-nueva 29 37
+PALABRAS datos-error 29 81
+PALABRAS datos-json 29 90
+PALABRAS datos-vacio 29 19
+PALABRAS reglas 139 
+PALABRAS reglas-probar 139 159
+CONSOLA reglas-eliminar Failed to load resource: the server responded with a status of 403 (Forbidden)
+PALABRAS reglas-eliminar 139 159
+PALABRAS reglas-escribir 139 240
+PALABRAS reglas-vacio 139 80
+PALABRAS reglas-miembro 139 136
+PALABRAS registro 105 
+PALABRAS registro-codigos 105 138
+PALABRAS registro-lecturas 105 49
+PALABRAS registro-vacio 105 40
+CONSOLA personas-quitar Failed to load resource: the server responded with a status of 409 (Conflict)
+CONSOLA reglas-eliminar Failed to load resource: the server responded with a status of 403 (Forbidden)
