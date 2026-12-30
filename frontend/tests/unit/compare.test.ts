@@ -4,12 +4,16 @@ import { describe, it } from "node:test";
 
 import {
   type ClauseItem,
+  changeSentence,
+  clauseReasons,
+  compareErrorMessage,
   exportFilename,
   exportPath,
   pageLabel,
   severityTone,
   splitDiff,
   visibleClauses,
+  wordsApart,
 } from "../../lib/compare.ts";
 
 function item(status: ClauseItem["status"], severity: ClauseItem["severity"], label: string): ClauseItem {
@@ -54,13 +58,43 @@ describe("clause comparison helpers", () => {
     assert.deepEqual(after.map((o) => o.text), ["renta de", "$ 500.000"]);
   });
 
+  it("says what changed in words, and keeps the API's reason when no value changed", () => {
+    const amount = { kind: "monto", label: "monto", old: ["$ 450.000"], new: ["$ 500.000"] };
+    assert.equal(changeSentence(amount), "Cambia el monto: $ 450.000 en la base, $ 500.000 en el otro.");
+    assert.equal(
+      changeSentence({ kind: "fecha", label: "fecha", old: [], new: ["1 de marzo de 2026"] }),
+      "Aparece una fecha que la base no tiene: 1 de marzo de 2026.",
+    );
+    assert.equal(
+      changeSentence({ kind: "negacion", label: "negación", old: ["no"], new: [] }),
+      "Falta una negación que la base sí tiene: no.",
+    );
+    assert.deepEqual(clauseReasons({ value_changes: [], reasons: ["Solo cambia puntuación"] }), ["Solo cambia puntuación."]);
+    assert.deepEqual(clauseReasons({ value_changes: [amount], reasons: ["otro texto"] }), [changeSentence(amount)]);
+  });
+
+  it("finds the words one sentence has and the other does not", () => {
+    assert.deepEqual(wordsApart("Avisará con 60 días, por escrito.", "avisará con 30 días por escrito"), [
+      { text: "Avisará con", other: false },
+      { text: "60", other: true },
+      { text: "días, por escrito.", other: false },
+    ]);
+    assert.deepEqual(wordsApart("", "algo"), []);
+  });
+
+  it("explains API errors and never shows a raw validation object", () => {
+    assert.match(compareErrorMessage("COMPARE_NEEDS_TWO_DOCUMENTS", "x"), /dos documentos/);
+    assert.equal(compareErrorMessage("OTHER", "No se pudo comparar."), "No se pudo comparar. (OTHER)");
+    assert.equal(compareErrorMessage([{ msg: "bad" }], "No se pudo comparar."), "No se pudo comparar.");
+  });
+
   it("labels pages, tones and export targets", () => {
-    assert.equal(pageLabel(null), "—");
+    assert.equal(pageLabel(null), "");
     const side = { index: 0, heading: null, page: 2, page_end: 2, text: "x", text_truncated: false };
-    assert.equal(pageLabel(side), "pág. 2");
-    assert.equal(pageLabel({ ...side, page_end: 3 }), "págs. 2-3");
-    assert.equal(severityTone("alta"), "danger");
-    assert.equal(severityTone("media"), "warn");
+    assert.equal(pageLabel(side), "Página 2");
+    assert.equal(pageLabel({ ...side, page_end: 3 }), "Páginas 2 a 3");
+    assert.equal(severityTone("alta"), "warn");
+    assert.equal(severityTone("media"), "neutral");
     assert.equal(severityTone(null), "neutral");
     assert.equal(exportPath("org 1", "pdf"), "/api/v1/documents/compare?organization_id=org%201&format=pdf");
     assert.equal(exportFilename("docx"), "comparacion-documind.docx");

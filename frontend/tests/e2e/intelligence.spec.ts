@@ -73,17 +73,17 @@ test("user can compare processed documents and generate a project summary on /in
 
   await page.goto("/intelligence");
   await expect(
-    page.getByRole("heading", { name: "Comparación y detección de contradicciones" }),
+    page.getByRole("heading", { name: "Comparar", exact: true }),
   ).toBeVisible();
 
   await expect(page.getByLabel("contract-a.txt")).toBeVisible();
   await expect(page.getByLabel("contract-b.txt")).toBeVisible();
   await page.getByLabel("contract-a.txt").check();
   await page.getByLabel("contract-b.txt").check();
-  await page.getByLabel("Foco o cláusula a contrastar (opcional)").fill("rent");
-  await page.getByRole("button", { name: "Comparar seleccionados" }).click();
+  await page.getByLabel("Tema que te interesa (opcional)").fill("rent");
+  await page.getByRole("button", { name: "Comparar", exact: true }).click();
 
-  await expect(page.getByRole("heading", { name: /Resultado de comparación \(2 documentos\)/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2 documentos comparados" })).toBeVisible();
 
   // Clause diff with severity, and a real DOCX/PDF export of the same comparison.
   await expect(page.getByRole("heading", { name: "Diferencias por cláusula" })).toBeVisible();
@@ -94,8 +94,9 @@ test("user can compare processed documents and generate a project summary on /in
   ]);
   expect(download.suggestedFilename()).toBe("comparacion-documind.pdf");
 
+  await page.getByText("Resumir un proyecto completo").click();
   await page.getByRole("button", { name: "Resumir proyecto" }).click();
-  const projectSummary = page.locator("pre", { hasText: /Basado en 2 documento\(s\)/ });
+  const projectSummary = page.locator("pre", { hasText: /Según 2 documentos/ });
   await expect(projectSummary).toBeVisible();
   await expect(projectSummary).toContainText("Monthly rent is USD 1500");
 });

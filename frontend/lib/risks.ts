@@ -57,6 +57,22 @@ export function isSeverity(value: unknown): value is RiskSeverity {
   return value === "alta" || value === "media" || value === "baja";
 }
 
+/**
+ * The quoted clause cut around the words that raised the finding, to highlight them on the page. The
+ * API counts positions in characters, not UTF-16 units; if they do not match the text, nothing is marked.
+ */
+export function splitAtMatch(
+  evidence: Pick<RiskEvidence, "start" | "text">,
+  match: RiskFinding["match"],
+): { before: string; hit: string; after: string } {
+  const chars = Array.from(evidence.text);
+  const from = match.start - evidence.start;
+  const to = match.end - evidence.start;
+  const hit = from >= 0 && to > from ? chars.slice(from, to).join("") : "";
+  if (!hit || hit !== match.text) return { before: evidence.text, hit: "", after: "" };
+  return { before: chars.slice(0, from).join(""), hit, after: chars.slice(to).join("") };
+}
+
 /** Findings grouped by severity, highest first; each group keeps the server's order. */
 export function groupBySeverity(findings: RiskFinding[]): Record<RiskSeverity, RiskFinding[]> {
   const groups: Record<RiskSeverity, RiskFinding[]> = { alta: [], media: [], baja: [] };
@@ -88,18 +104,18 @@ export function riskPath(
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
-  DOCUMENT_NOT_PROCESSED: "El documento todavía no se ha procesado. Espera a que termine e inténtalo de nuevo.",
-  DOCUMENT_HAS_NO_TEXT: "El documento no tiene texto legible para analizar.",
+  DOCUMENT_NOT_PROCESSED: "Todavía estamos leyendo ese documento. Espera a que termine y prueba de nuevo.",
+  DOCUMENT_HAS_NO_TEXT: "Ese documento no tiene texto que se pueda leer.",
   DOCUMENT_NOT_FOUND: "El documento no existe o no tienes acceso a él.",
-  RISK_CATEGORY_UNKNOWN: "Una de las categorías elegidas no existe.",
+  RISK_CATEGORY_UNKNOWN: "Una de las cláusulas elegidas ya no está en la lista. Recarga la página.",
   RISK_SEVERITY_UNKNOWN: "La severidad mínima elegida no existe.",
-  RATE_LIMITED: "Demasiadas solicitudes seguidas. Espera un minuto e inténtalo de nuevo.",
-  FORBIDDEN: "No tienes permiso para analizar documentos en esta organización.",
+  RATE_LIMITED: "Hiciste muchas búsquedas seguidas. Espera un minuto y prueba de nuevo.",
+  FORBIDDEN: "No tienes permiso para revisar documentos de esta organización.",
 };
 
 export function riskErrorMessage(code: unknown): string {
   if (typeof code === "string" && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
-  return "No se pudo ejecutar el análisis de riesgos.";
+  return "No se pudo revisar el contrato. Prueba de nuevo en un momento.";
 }
 
 const STORAGE_PREFIX = "docmind_risk_criteria:";
