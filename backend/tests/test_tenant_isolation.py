@@ -22,7 +22,7 @@ from tests.conftest import make_pdf
 
 # Endpoints that are not tenant-scoped by design.
 PUBLIC_OR_USER_LEVEL = {
-    "/health", "/ready", "/metrics", "/api/v1/plans", "/api/v1/billing/webhooks/{provider}",
+    "/health", "/ready", "/metrics", "/api/v1/public/config", "/api/v1/plans", "/api/v1/billing/webhooks/{provider}",
     "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/me",
     "/api/v1/auth/sessions/revoke-all", "/api/v1/auth/password-reset/request",
     "/api/v1/auth/password-reset/confirm", "/api/v1/auth/change-password",

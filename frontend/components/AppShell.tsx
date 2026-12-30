@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { OrgSummary } from "../lib/workspace";
 import CommandPalette from "./CommandPalette";
 import Nav from "./Nav";
+import SupportContact from "./SupportContact";
 
 export default function AppShell({
   current,
@@ -30,7 +31,10 @@ export default function AppShell({
         userEmail={userEmail}
       />
       <CommandPalette orgId={orgId} />
-      <main className="app-main">{children}</main>
+      <main className="app-main">
+        {children}
+        <SupportContact />
+      </main>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 # Same interpreter as CI (actions/setup-python 3.12) and requires-python: the image runs what is tested.
 FROM python:3.12-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr poppler-utils && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa poppler-utils && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --shell /usr/sbin/nologin appuser
 COPY --chown=appuser:appuser . .
 # qdrant: the vector index behind POST /api/v1/ask (inert unless QDRANT_URL is set).
@@ -13,5 +13,8 @@ COPY --chown=appuser:appuser . .
 RUN pip install --no-cache-dir --require-hashes -r requirements-lock.txt \
     && pip install --no-cache-dir --no-deps --no-build-isolation .
 ENV EMBEDDING_CACHE_DIR=/opt/models
+# Documents are mostly in Spanish. The tesseract-ocr package brings only English; every language
+# listed here needs its tesseract-ocr-<code> package above. An environment variable overrides it.
+ENV OCR_LANGUAGES=spa+eng
 RUN mkdir -p /opt/models && chown appuser:appuser /opt/models
 USER appuser

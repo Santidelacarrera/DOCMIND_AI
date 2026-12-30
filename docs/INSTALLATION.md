@@ -13,7 +13,9 @@ cp .env.example .env
 docker compose up --build --wait
 ```
 
-Levanta `db` (PostgreSQL 17), `redis`, `qdrant`, `api` (aplica las migraciones `0001..0015` al arrancar), `worker`, `scheduler` (Celery beat) y `web`.
+Levanta `db` (PostgreSQL 17), `redis`, `qdrant`, `api` (al arrancar aplica todas las migraciones pendientes de `backend/alembic/versions`; 26 al 2026-12-30), `worker`, `scheduler` (Celery beat) y `web`.
+
+La imagen del backend lee escaneados en español e inglés (`OCR_LANGUAGES=spa+eng`). Si vienes de una versión anterior, cambia `OCR_LANGUAGES=eng` por `spa+eng` en tu `.env` y vuelve a construir con `docker compose build`.
 
 Comprobación de extremo a extremo (dos organizaciones, subida, procesamiento, extracción, exportación, aislamiento, consulta con cita en DocMind Assistant y eliminación):
 
@@ -28,7 +30,7 @@ Opcional, observabilidad: `docker compose --profile observability up -d` (Promet
 
 ## Opción B — Solo backend, sin Docker
 
-Requisitos: Python 3.12. Opcional: `tesseract-ocr` y `poppler-utils` (PDF escaneados), `redis-server` (pruebas de cola).
+Requisitos: Python 3.12. Opcional: `tesseract-ocr`, `tesseract-ocr-spa` y `poppler-utils` (PDF escaneados; para leer en español, `OCR_LANGUAGES=spa+eng`, porque sin la variable se usa solo inglés), `redis-server` (pruebas de cola).
 
 ```bash
 cd backend
@@ -60,4 +62,4 @@ El modelo por defecto es `sentence-transformers/paraphrase-multilingual-MiniLM-L
 
 ## Producción
 
-No uses `docker-compose.yml` tal cual: ver [DEPLOYMENT.md](DEPLOYMENT.md), [STAGING.md](STAGING.md) y [PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md).
+Con `docker-compose.prod.yml` las migraciones las aplica el servicio `migrate`, no `api`, y el antivirus lo pone el servicio `clamav`. No uses `docker-compose.yml` tal cual: ver [DEPLOYMENT.md](DEPLOYMENT.md), [STAGING.md](STAGING.md) y [PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md).

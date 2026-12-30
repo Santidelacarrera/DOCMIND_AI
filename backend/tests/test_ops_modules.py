@@ -101,7 +101,24 @@ def test_invitation_email_mentions_inviter_role_link_and_expiry(monkeypatch: pyt
     subject, body = notifications.invitation_email("Acme", "jefa@example.test", "EDITOR", "https://app.test/i/abc")
     assert "Acme" in subject
     assert "jefa@example.test" in body and "editor" in body
-    assert "https://app.test/i/abc" in body and "48 hours" in body
+    assert "https://app.test/i/abc" in body and "48 horas" in body
+
+
+def test_emails_are_in_spanish_and_name_support_only_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_settings(monkeypatch, notifications, support_email=None, password_reset_expiry_minutes=20)
+    subject, body = notifications.invitation_email("Acme", "jefa@example.test", "OWNER", "https://app.test/i/abc")
+    assert subject == "Te invitaron a Acme en DocMind AI"
+    assert "te invitó" in body and "rol de propietario" in body and "Escríbenos" not in body
+    subject, body = notifications.password_reset_email("https://app.test/reset")
+    assert subject == "Restablece tu contraseña en DocMind AI"
+    assert "https://app.test/reset" in body and "20 minutos" in body and "Escríbenos" not in body
+
+    _use_settings(monkeypatch, notifications, support_email="soporte@example.com")
+    for _subject, body in (
+        notifications.invitation_email("Acme", "jefa@example.test", "MEMBER", "https://app.test/i/abc"),
+        notifications.password_reset_email("https://app.test/reset"),
+    ):
+        assert "Escríbenos a soporte@example.com." in body
 
 
 # --- telemetry -------------------------------------------------------------------------------

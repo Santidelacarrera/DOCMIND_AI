@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useState } from "react";
+import SupportContact from "../../components/SupportContact";
 import { AlertBanner } from "../../components/ui";
 import { api, apiHref, DEAD_LINK } from "../../lib/api";
+import { nextPath } from "../../lib/publicConfig";
 import { setStoredOrgId } from "../../lib/workspace";
 
 function LoginForm() {
@@ -57,12 +59,7 @@ function LoginForm() {
         return;
       }
       setStoredOrgId("");
-      const next = params.get("next");
-      if (next && next.startsWith("/") && !next.startsWith("//")) {
-        router.push(next);
-      } else {
-        router.push("/dashboard");
-      }
+      router.push(nextPath(params.get("next")));
     } finally {
       setBusy(false);
     }
@@ -150,6 +147,7 @@ function LoginForm() {
             Crear cuenta
           </Link>
         </div>
+        <SupportContact />
       </div>
     </div>
   );

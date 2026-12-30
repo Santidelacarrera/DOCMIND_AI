@@ -11,16 +11,28 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | `METRICS_TOKEN` | Bearer opcional para proteger `/metrics` junto al filtro de red | Token aleatorio si `/metrics` es alcanzable |
 | `COOKIE_SECURE`, `CORS_ORIGINS` | Cookies solo HTTPS, orígenes permitidos | `true`, solo `https://` |
 | `NEXT_PUBLIC_API_URL` (web) | Origen de la API que usa la web y que entra en su política de seguridad de contenido. Se fija al compilar la imagen `web` (argumento de build), así que hay que reconstruirla al cambiarlo, y conviene definir el mismo valor en el servicio web. Tiene que ser un origen sin ruta y https, salvo hacia la misma máquina: `localhost`, `127.0.0.1` o `[::1]`. Si no lo es, el build falla con el motivo | `https://api.ejemplo.cl` |
-| `ANTIVIRUS_PROVIDER` | `disabled` / `clamav` | `clamav` (obligatorio en staging/producción) |
+| `ANTIVIRUS_PROVIDER` | `disabled` / `clamav` | `clamav` (obligatorio en staging/producción; `docker-compose.prod.yml` lo fija) |
+| `CLAMAV_HOST`, `CLAMAV_PORT` | Dirección de clamd. Si no responde, las subidas se rechazan (503 `ANTIVIRUS_UNAVAILABLE`) | `clamav` y `3310` con el servicio de `docker-compose.prod.yml` |
 | `DATABASE_URL`, `REDIS_URL` | Conexiones | Servicios gestionados, con TLS y contraseña; usuario de base de datos sin superusuario ni `BYPASSRLS` |
 | `RLS_ENFORCED` | RLS fase 3 (ADR-004): `DATABASE_URL` es `docmind_app` y `/ready` responde 503 `RLS_ROLE_UNSAFE` si ese rol es superusuario, tiene `BYPASSRLS` o es dueño de tablas | `true` tras el periodo de prueba en staging |
 | `DATABASE_SYSTEM_URL` | Conexión `docmind_system` solo para las tareas de mantenimiento entre organizaciones. Obligatoria con `RLS_ENFORCED=true`; vacía, se usa `DATABASE_URL` | Credenciales propias, distintas de las de la app |
+| `MIGRATION_DATABASE_URL` | Conexión del dueño de las tablas, solo para Alembic. Vacía, Alembic usa `DATABASE_URL` | Necesaria con RLS activa. Solo en el servicio o paso que migra (`migrate`), nunca en `api`, `worker` ni `scheduler` |
+
+## Registro, términos y soporte
+
+| Variable | Qué hace | Producción |
+|---|---|---|
+| `REGISTRATION_MODE` | `open` (por defecto): cualquiera se registra y crea su organización. `invitation`: solo se registra quien tiene una invitación vigente para ese mismo correo (`403 REGISTRATION_BY_INVITATION_ONLY`), nadie crea organizaciones desde la app (`403 ORGANIZATION_CREATION_DISABLED`) y el SSO solo deja entrar a cuentas que ya existen. Las organizaciones de clientes se crean con `backend/scripts/invite_customer.py` ([PILOT.md](PILOT.md)) | `invitation` en un piloto cerrado |
+| `TERMS_VERSION` | Versión de los términos que debe aceptar quien se registra (hasta 64 caracteres, por ejemplo una fecha). Vacía, el registro no pide nada. La aceptación queda en la auditoría (`terms.accept`) con la versión y la fecha. Cambiarla no vuelve a pedir la aceptación a las cuentas que ya existen | La versión que aprobó el abogado |
+| `TERMS_URL`, `PRIVACY_URL` | Páginas donde están publicados los términos y la política de privacidad. Obligatorias con `TERMS_VERSION`. La app no incluye ningún texto legal | Solo `https://` |
+| `SUPPORT_EMAIL` | Contacto de soporte que muestran la web (inicio de sesión, registro y pie de cada página) y los correos de invitación y contraseña. Vacío, no aparece | Un buzón que alguien lea |
 
 ## Documentos y procesamiento
 
 | Variable | Qué hace |
 |---|---|
-| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES`, `OCR_LANGUAGES` | Límites de subida, OCR e idiomas Tesseract (`eng`, `spa+eng`) |
+| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES` | Límites de subida y de páginas con OCR |
+| `OCR_LANGUAGES` | Idiomas de Tesseract separados por `+`. `spa+eng` en la imagen del backend y en `.env.example`; sin la variable y fuera de la imagen, `eng`. Cada idioma debe estar instalado (`tesseract --list-langs`): si falta uno, el documento escaneado falla con `OCR_LANGUAGE_MISSING`, sin reintentos, y el log del worker dice cuál |
 | `LLM_PROVIDER` | `mock` (desarrollo: valores fijos que no salen del documento), `rules` (desarrollo y demos: reglas que leen el documento, sin red, sin clave y sin IA; rechazado en staging/producción), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
 | `VERTEX_PROJECT`, `VERTEX_LOCATION`, `VERTEX_MODEL` | Proyecto de Google Cloud, región (`southamerica-east1` deja los datos en São Paulo; `global` usa el endpoint global) y modelo (vacío = `GEMINI_MODEL`). Credenciales: Application Default Credentials de una cuenta de servicio, nunca una clave en `.env` |
 | `GEMINI_INPUT_PRICE_PER_1M`, `GEMINI_OUTPUT_PRICE_PER_1M` | Precios vigentes, también para `vertex`: alimentan `estimated_cost` y la métrica `docmind_llm_estimated_cost_total` |
@@ -34,7 +46,7 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 
 | Variable | Qué hace |
 |---|---|
-| `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` | Índice vectorial. Vacío desactiva `/ask` (503) |
+| `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` | Índice vectorial. Vacío desactiva `/ask` (503). En staging/producción `QDRANT_URL` debe ser `https://` y llevar clave: el `qdrant` de Compose va por http, así que se usa uno gestionado o detrás de TLS |
 | `EMBEDDING_PROVIDER` | `hashing` (desarrollo, léxico, rechazado en staging/producción), `local` (fastembed), `openai` (externo, requiere `EMBEDDING_ALLOW_EXTERNAL` y `EMBEDDING_ALLOWED_HOSTS`) |
 | `EMBEDDING_MODEL` | Por defecto el multilingüe MiniLM. Cambiarlo sobre un índice existente se rechaza (`EMBEDDING_MODEL_MISMATCH`) |
 | `ASK_MIN_EVIDENCE_COVERAGE` | Cobertura léxica mínima de la pregunta para responder (0,5, ADR-002) |

@@ -113,7 +113,12 @@ export default function SettingsPage() {
       method: "POST",
     });
     if (!res.ok) {
-      setError("No se pudo crear la organización.");
+      const body = (await res.json().catch(() => ({}))) as { detail?: string };
+      setError(
+        body.detail === "ORGANIZATION_CREATION_DISABLED"
+          ? "Aquí las organizaciones nuevas las crea quien administra DocMind AI. Escribe a soporte para pedir una."
+          : "No se pudo crear la organización.",
+      );
       return;
     }
     const created = (await res.json()) as { id: string; name: string };

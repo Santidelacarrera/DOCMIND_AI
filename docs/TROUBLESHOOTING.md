@@ -11,6 +11,7 @@
 | `/ask` siempre responde "No encontré información" | Documento aún no indexado, sin acceso al proyecto, o la evidencia no alcanza el umbral | Esperar al indexado; comprobar permisos del proyecto; ver ADR-002/003 |
 | `EmbedderUnavailable` al arrancar el worker | `EMBEDDING_PROVIDER=local` sin `fastembed` o sin el modelo | `pip install '.[embeddings]'` y `EMBEDDING_LOCAL_FILES_ONLY=false` la primera vez, o usar `hashing` en desarrollo |
 | `OCR_FAILED` | Falta Tesseract o Poppler | Instalar `tesseract-ocr poppler-utils` (la imagen Docker ya los trae) |
+| `OCR_LANGUAGE_MISSING` | Un idioma de `OCR_LANGUAGES` no está instalado en Tesseract | El log del worker (`ocr language not installed`) dice cuál. Instalar `tesseract-ocr-<idioma>` (español: `tesseract-ocr-spa`), o reconstruir la imagen si es anterior a que trajera español, y reprocesar |
 | Muchos campos en revisión en escaneados | Palabras leídas con baja confianza OCR | Esperado: ver `OCR_WORD_REVIEW_THRESHOLD`; mejorar la resolución del escaneo |
 | El visor PDF sale en blanco | El origen web no está en `CORS_ORIGINS` (también controla `frame-ancestors`) | Añadir el origen exacto |
 | El navegador llama a otra API | `NEXT_PUBLIC_API_URL` se fija al compilar | Reconstruir la imagen `web` |

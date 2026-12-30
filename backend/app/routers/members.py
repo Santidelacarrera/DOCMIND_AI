@@ -1,10 +1,7 @@
 """Organization profile (its own RUT), members and invitations."""
 
-import hashlib
 import logging
 import uuid
-from datetime import timedelta
-from secrets import token_urlsafe
 
 from fastapi import (
     APIRouter,
@@ -18,7 +15,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import api_support, plans, rls
+from app import api_support, invitations, plans
 from app import rut as rut_module
 from app.api_support import audit
 from app.core import settings
@@ -31,8 +28,6 @@ from app.models import (
     OrganizationMember,
     Role,
     User,
-    as_aware_utc,
-    utcnow,
 )
 from app.notifications import email_provider, invitation_email
 from app.rate_limit import enforce
@@ -299,22 +294,10 @@ def create_invitation(
     if pending:
         raise HTTPException(409, "INVITATION_ALREADY_PENDING")
     plans.check_user_seat_quota(db, org_id)
-    token = token_urlsafe(32)
-    invitation = Invitation(
-        organization_id=org_id,
-        email=email,
-        role=payload.role,
-        token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        invited_by=user.id,
-        expires_at=utcnow() + timedelta(hours=settings().invitation_expiry_hours),
-    )
-    db.add(invitation)
-    db.flush()
     organization = db.get(Organization, org_id)
     assert organization is not None
-    accept_url = f"{settings().frontend_base_url}/invitations/accept?token={token}"
+    invitation, accept_url = invitations.issue(db, org_id, email, payload.role, user)
     subject, body = invitation_email(organization.name, user.email, payload.role.value, accept_url)
-    audit(db, "invitation.create", "invitation", str(invitation.id), user, org_id)
     db.commit()
     try:
         email_provider.send(email, subject, body)
@@ -370,35 +353,9 @@ def accept_invitation(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    """The invitee must already be logged in (register or log in first) with the
-    exact email address the invitation was sent to."""
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
-    org = rls.organization_of(db, "docmind_invitation_org", token_hash)
-    if org:
-        rls.set_context(db, org)
-    invitation = db.scalar(select(Invitation).where(Invitation.token_hash == token_hash))
-    if not invitation or invitation.status != InvitationStatus.pending:
-        raise HTTPException(404, "INVITATION_NOT_FOUND")
-    if as_aware_utc(invitation.expires_at) < utcnow():
-        raise HTTPException(410, "INVITATION_EXPIRED")
-    if invitation.email != user.email:
-        raise HTTPException(403, "INVITATION_EMAIL_MISMATCH")
-    existing = db.scalar(
-        select(OrganizationMember).where(
-            OrganizationMember.organization_id == invitation.organization_id,
-            OrganizationMember.user_id == user.id,
-        )
-    )
-    if not existing:
-        db.add(
-            OrganizationMember(
-                organization_id=invitation.organization_id, user_id=user.id, role=invitation.role
-            )
-        )
-    invitation.status = InvitationStatus.accepted
-    invitation.accepted_at = utcnow()
-    audit(
-        db, "invitation.accept", "invitation", str(invitation.id), user, invitation.organization_id
-    )
+    """For someone with an account, logged in with the exact email address the invitation was
+    sent to. A new person registers with the token instead (``POST /auth/register``)."""
+    invitation = invitations.find_pending(db, token, user.email)
+    invitations.accept(db, invitation, user)
     db.commit()
     return {"organization_id": str(invitation.organization_id), "role": invitation.role.value}

@@ -1,4 +1,4 @@
-"""Outbound email for workspace invitations.
+"""Outbound email: workspace invitations and password resets.
 
 Selection mirrors ``app.storage``: a provider is picked once from configuration
 and the module-level singleton is used everywhere. ``ConsoleEmailProvider`` is the
@@ -56,23 +56,38 @@ def build_email_provider() -> EmailProvider:
 email_provider: EmailProvider = build_email_provider()
 
 
+_ROLE_NAMES = {"OWNER": "propietario", "ADMIN": "administrador", "MEMBER": "miembro", "VIEWER": "lector"}
+
+
+def _closing() -> str:
+    support = settings().support_email
+    help_line = f"¿Tienes dudas? Escríbenos a {support}.\n\n" if support else ""
+    return f"{help_line}Saludos,\nEl equipo de DocMind AI\n"
+
+
 def invitation_email(organization_name: str, inviter_email: str, role: str, accept_url: str) -> tuple[str, str]:
-    subject = f"You're invited to join {organization_name} on DocMind AI"
+    subject = f"Te invitaron a {organization_name} en DocMind AI"
     body = (
-        f"{inviter_email} invited you to join \"{organization_name}\" on DocMind AI as {role.lower()}.\n\n"
-        f"Accept the invitation: {accept_url}\n\n"
-        f"This link expires in {settings().invitation_expiry_hours} hours. "
-        "If you weren't expecting this, you can ignore this email."
+        "Hola:\n\n"
+        f"{inviter_email} te invitó a unirte a «{organization_name}» en DocMind AI "
+        f"con el rol de {_ROLE_NAMES.get(role.upper(), role.lower())}.\n\n"
+        f"Acepta la invitación aquí: {accept_url}\n\n"
+        "Si aún no tienes una cuenta, podrás crearla desde ese enlace con este mismo correo. "
+        f"El enlace vence en {settings().invitation_expiry_hours} horas.\n\n"
+        "Si no esperabas esta invitación, puedes ignorar este mensaje.\n\n"
+        f"{_closing()}"
     )
     return subject, body
 
 
 def password_reset_email(reset_url: str) -> tuple[str, str]:
-    subject = "Restablece tu contrasena en DocMind AI"
+    subject = "Restablece tu contraseña en DocMind AI"
     body = (
-        "Recibimos una solicitud para restablecer la contrasena de tu cuenta en DocMind AI.\n\n"
-        f"Enlace de recuperacion: {reset_url}\n\n"
-        f"Este enlace expira en {settings().password_reset_expiry_minutes} minutos y solo puede usarse una vez. "
-        "Si no solicitaste este cambio, puedes ignorar este mensaje."
+        "Hola:\n\n"
+        "Recibimos una solicitud para restablecer la contraseña de tu cuenta en DocMind AI.\n\n"
+        f"Crea una contraseña nueva aquí: {reset_url}\n\n"
+        f"El enlace vence en {settings().password_reset_expiry_minutes} minutos y solo se puede usar una vez.\n\n"
+        "Si no pediste este cambio, puedes ignorar este mensaje: tu contraseña sigue siendo la misma.\n\n"
+        f"{_closing()}"
     )
     return subject, body

@@ -2,15 +2,74 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #
 # Network layout
-#   edge     reachable from the host / ingress; api and web publish here and the api and
-#            worker use it for outbound traffic (object storage, LLM provider, ClamAV).
+#   edge     reachable from the host / ingress; api and web publish here, the api, worker and
+#            scheduler use it for outbound traffic (object storage, LLM provider), and clamav for its
+#            signatures.
 #   backend  internal-only; the bundled db, redis and qdrant live here and have no egress.
 # With managed PostgreSQL/Redis/Qdrant the bundled db/redis/qdrant services are simply unused.
+# The bundled qdrant speaks plain http and staging/production only accept https:// plus an API key
+# (backend/app/core.py): point QDRANT_URL at a managed Qdrant or one behind TLS, or leave it empty
+# (indexing and /ask are then off).
+
+# For the services that take traffic or run jobs. Staging/production refuse to start without an
+# antivirus. MIGRATION_DATABASE_URL is the table owner's connection, which bypasses every RLS
+# policy: blanked here because env_file would hand them the whole .env.
+x-app-environment: &app-environment
+  ANTIVIRUS_PROVIDER: clamav
+  CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+  MIGRATION_DATABASE_URL: ""
+
 services:
+  migrate:
+    # Runs `alembic upgrade head` once per `up` and exits; api, worker and scheduler wait for it.
+    # With RLS_ENFORCED set MIGRATION_DATABASE_URL (the table owner); otherwise it uses DATABASE_URL.
+    build: ./backend
+    env_file: .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      ANTIVIRUS_PROVIDER: clamav
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+    command: alembic upgrade head
+    restart: "no"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db: {condition: service_healthy}
+    deploy:
+      resources:
+        limits: {cpus: "0.5", memory: 512M}
+    # edge: a managed PostgreSQL is outside.
+    networks: [edge, backend]
+  clamav:
+    # clamd plus freshclam, which downloads the signatures on the first start (a few minutes) and
+    # refreshes them daily. Until clamd answers, uploads are refused (fail closed); the rest works.
+    image: clamav/clamav:1.4.7
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    volumes: [clamav_data:/var/lib/clamav]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10m
+    deploy:
+      resources:
+        # ClamAV asks for 3-4 GiB: it holds two copies of the signatures while it reloads them.
+        limits: {cpus: "1.0", memory: 4G}
+    networks: [edge]
   api:
+    environment: *app-environment
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      clamav: {condition: service_started}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
     # Local ONNX models (embeddings, optional reranker), provisioned once with scripts/fetch_models.py.
-    volumes: [models:/opt/models:ro]
+    # !override (Compose 2.24.4 or later): volume lists are added together otherwise, and the base one
+    # mounts ./backend over the image.
+    volumes: !override [models:/opt/models:ro, documents:/data/documents]
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
@@ -26,8 +85,11 @@ services:
         limits: {cpus: "1.0", memory: 1G}
     networks: [edge, backend]
   worker:
+    environment: *app-environment
+    depends_on:
+      migrate: {condition: service_completed_successfully}
     command: celery -A app.worker.celery_app worker --loglevel=INFO --concurrency=2
-    volumes: [documents:/data/documents, models:/opt/models:ro]
+    volumes: !override [documents:/data/documents, models:/opt/models:ro]
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -36,7 +98,10 @@ services:
         limits: {cpus: "1.0", memory: 1G}
     networks: [edge, backend]
   scheduler:
-    volumes: []
+    environment: *app-environment
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    volumes: !override [documents:/data/documents]
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
@@ -45,7 +110,8 @@ services:
     deploy:
       resources:
         limits: {cpus: "0.25", memory: 256M}
-    networks: [backend]
+    # edge: a managed Redis or PostgreSQL is outside.
+    networks: [edge, backend]
   web:
     restart: unless-stopped
     read_only: true
@@ -113,4 +179,5 @@ networks:
 
 volumes:
   backups: {}
+  clamav_data: {}
   models: {}
