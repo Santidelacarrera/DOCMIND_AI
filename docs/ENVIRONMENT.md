@@ -21,7 +21,7 @@ La referencia completa, con valores por defecto seguros para desarrollo, es [`.e
 | Variable | Qué hace |
 |---|---|
 | `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES`, `OCR_LANGUAGES` | Límites de subida, OCR e idiomas Tesseract (`eng`, `spa+eng`) |
-| `LLM_PROVIDER` | `mock` (desarrollo), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
+| `LLM_PROVIDER` | `mock` (desarrollo: valores fijos que no salen del documento), `rules` (desarrollo y demos: reglas que leen el documento, sin red, sin clave y sin IA; rechazado en staging/producción), `openai`, `gemini` (capa gratuita: solo datos sintéticos), `vertex` (Gemini en Vertex AI, de pago, para documentos reales) |
 | `VERTEX_PROJECT`, `VERTEX_LOCATION`, `VERTEX_MODEL` | Proyecto de Google Cloud, región (`southamerica-east1` deja los datos en São Paulo; `global` usa el endpoint global) y modelo (vacío = `GEMINI_MODEL`). Credenciales: Application Default Credentials de una cuenta de servicio, nunca una clave en `.env` |
 | `GEMINI_INPUT_PRICE_PER_1M`, `GEMINI_OUTPUT_PRICE_PER_1M` | Precios vigentes, también para `vertex`: alimentan `estimated_cost` y la métrica `docmind_llm_estimated_cost_total` |
 | `CONFIDENCE_REVIEW_THRESHOLD` | Campos con confianza menor van a revisión |
