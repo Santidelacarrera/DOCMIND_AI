@@ -663,6 +663,20 @@
     font-size: 14px;
   }
 
+  /* The whole sheet fits: net and VAT stay for a wider screen. */
+  .grid-sheet table {
+    min-width: 0;
+    font-size: 13px;
+  }
+
+  .grid-sheet :is(th, td) {
+    padding: 9px 6px;
+  }
+
+  .grid-sheet :is(th, td):is(:nth-child(4), :nth-child(5)) {
+    display: none;
+  }
+
   .contract {
     padding: 30px 24px 20px;
     font-size: 14px;
