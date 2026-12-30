@@ -1,0 +1,38 @@
+{
+  "_instructions": "Copy to backend/eval_private/extraction/manifest.json (git-ignored) and remove this key. The documents and values below are fictitious. Guide: docs/evaluation/REAL_DOCUMENT_EVALUATION.md, section 7",
+  "version": 1,
+  "schemas": {
+    "factura": {
+      "type": "object",
+      "properties": {
+        "numero_documento": {"type": "string"},
+        "fecha": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+        "entidad": {"type": ["string", "null"]},
+        "rut": {"type": ["string", "null"], "pattern": "^\\d{7,8}-[\\dK]$", "format": "cl-rut"},
+        "monto": {"type": ["number", "null"], "minimum": 0}
+      },
+      "required": ["numero_documento", "monto"]
+    }
+  },
+  "documents": [
+    {
+      "id": "factura_001", "file": "pdfs/factura_001.pdf", "kind": "digital", "doc_type": "factura",
+      "tags": [], "note": "FICTICIO. Sin texto de página: la tasa de error del OCR queda en blanco.", "pages": [],
+      "truth": {
+        "numero_documento": "1024", "fecha": "2026-03-14", "entidad": "Comercial Ejemplo SpA",
+        "rut": "76123456-0", "monto": 119000
+      },
+      "expect_reject": []
+    },
+    {
+      "id": "factura_002", "file": "pdfs/factura_002.pdf", "kind": "scanned", "doc_type": "factura",
+      "tags": [], "note": "FICTICIO. Con el texto de su única página transcrito; el RUT no aparece en el documento.",
+      "pages": [["Servicios Ejemplo Ltda.", "FACTURA ELECTRONICA", "N° 88", "Fecha: 02-04-2026", "Total: $ 45.000"]],
+      "truth": {
+        "numero_documento": "88", "fecha": "2026-04-02", "entidad": "Servicios Ejemplo Ltda.",
+        "rut": null, "monto": 45000
+      },
+      "expect_reject": []
+    }
+  ]
+}
