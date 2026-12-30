@@ -3,6 +3,14 @@ import Brand from "../components/Brand";
 import InvoiceDemo from "../components/landing/InvoiceDemo";
 import "./landing.css";
 
+// Made up: the RUTs are repeated digits. The last row is the invoice at the top of the page.
+const SHEET_ROWS = [
+  ["55.555.555-5", "20.418", "02-12-2026", "84.034", "15.966", "100.000"],
+  ["88.888.888-8", "731", "09-12-2026", "312.000", "59.280", "371.280"],
+  ["66.666.666-6", "5.207", "15-12-2026", "1.250.000", "237.500", "1.487.500"],
+  ["77.777.777-7", "1.846", "18-12-2026", "497.540", "94.533", "592.073"],
+];
+
 export default function HomePage() {
   return (
     <div className="landing">
@@ -85,7 +93,7 @@ export default function HomePage() {
       </section>
 
       <section className="copy-white" aria-labelledby="recorrido">
-        <div className="sheet">
+        <div className="sheet journey">
           <h2 id="recorrido">Del correo a la planilla</h2>
           <ol className="route">
             <li>
@@ -104,9 +112,33 @@ export default function HomePage() {
             </li>
             <li>
               <h3>Te lo llevas</h3>
-              <p>A Excel o CSV, con un RUT, un folio y un total por fila, listo para cargarlo donde ya trabajas.</p>
+              <p>A Excel o CSV, una fila por documento, para cargarlo donde ya trabajas.</p>
             </li>
           </ol>
+          <figure className="grid-sheet">
+            <table>
+              <thead>
+                <tr>
+                  <th>RUT emisor</th>
+                  <th>Folio</th>
+                  <th>Fecha</th>
+                  <th>Neto</th>
+                  <th>IVA</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {SHEET_ROWS.map((row, i) => (
+                  <tr key={row[1]} className={i === SHEET_ROWS.length - 1 ? "latest" : undefined}>
+                    {row.map((cell) => (
+                      <td key={cell}>{cell}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <figcaption>Planilla de ejemplo, con datos inventados.</figcaption>
+          </figure>
         </div>
       </section>
 

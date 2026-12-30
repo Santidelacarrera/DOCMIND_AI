@@ -19,6 +19,11 @@ import { formatBytesCL, formatDateTimeCL, translateCategory } from "../../../lib
 import { count, fieldLabel } from "../../../lib/fieldLabels";
 import { useWorkspace } from "../../../lib/workspace";
 
+// Excel first: it is what people take away. JSON is for whoever connects another system.
+const DOWNLOAD_FORMATS = [...EXTRACTION_EXPORT_FORMATS].sort(
+  (a, b) => Number(b.format === "xlsx") - Number(a.format === "xlsx") || Number(a.format === "json") - Number(b.format === "json"),
+);
+
 type DocDetail = {
   id: string;
   filename: string;
@@ -446,7 +451,7 @@ function DocumentViewerInner() {
                 )}
                 <ExportButton
                   label="Exportar extracción"
-                  formats={EXTRACTION_EXPORT_FORMATS}
+                  formats={DOWNLOAD_FORMATS}
                   pathFor={(format) => extractionExportPath(docId, orgId, format)}
                   fallbackName={(format) => `extraccion.${format}`}
                 />
@@ -535,7 +540,7 @@ function DocumentViewerInner() {
           )}
 
           {viewMode === "text" && (
-            <div className="page-preview">
+            <div className="page-preview" tabIndex={0} role="region" aria-label="Texto del documento">
               {pages.length === 0 ? (
                 <EmptyState
                   title="Todavía no hay texto"
@@ -618,7 +623,11 @@ function DocumentViewerInner() {
                     )}
                   </div>
                   {extraction.review.status !== "approved" && (
-                    <button type="button" onClick={() => void approveReview()}>
+                    <button
+                      type="button"
+                      className={doubtful.length > 0 ? "btn-secondary" : undefined}
+                      onClick={() => void approveReview()}
+                    >
                       Aprobar revisión
                     </button>
                   )}
@@ -669,7 +678,7 @@ function DocumentViewerInner() {
                         {(changed || !field.manually_verified) && (
                           <button
                             type="button"
-                            className={changed ? undefined : "btn-secondary"}
+                            className={changed ? undefined : waiting ? "btn-secondary" : "btn-ghost"}
                             onClick={() => void saveField(field)}
                           >
                             {changed ? "Guardar" : "Está bien"}

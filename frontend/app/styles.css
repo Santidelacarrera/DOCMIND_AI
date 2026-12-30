@@ -88,6 +88,17 @@ body {
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.5;
+  /* Alegreya Sans has narrow spaces and old-style figures: a little air, and figures that line up. */
+  word-spacing: 0.05em;
+  font-variant-numeric: lining-nums;
+  text-rendering: geometricPrecision;
+}
+
+button,
+input,
+select,
+textarea {
+  word-spacing: inherit;
 }
 
 ::selection {
@@ -538,6 +549,10 @@ p.error {
   border-top: 1px solid var(--border-default);
 }
 
+.nav-group-label {
+  font-weight: 700;
+}
+
 .nav-link {
   display: flex;
   align-items: center;
@@ -639,8 +654,9 @@ p.error {
     border-radius: 0 0 6px 6px;
     background: transparent;
     color: var(--ink-secondary);
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 500;
+    word-spacing: 0;
     text-align: center;
     white-space: normal;
     line-height: 1.1;
@@ -1080,6 +1096,12 @@ mark {
   min-width: 0;
   font-size: 17px;
   font-weight: 600;
+}
+
+/* Nothing to do with this one: the value reads as text until someone goes to edit it. */
+.field:not(.low-confidence) .field-edit input:not(:hover, :focus) {
+  border-color: transparent;
+  padding-inline: 0;
 }
 
 .field-source {
