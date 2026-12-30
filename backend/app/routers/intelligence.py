@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import api_support, intelligence
+from app import api_support, intelligence, plans
 from app.api_support import audit
 from app.core import settings
 from app.db import get_db
@@ -75,6 +75,7 @@ def document_entities(
     """Deterministic, source-cited entities extracted from the document's processed pages."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="documents:read")
+    plans.require_feature(db, org_id, "entity_extraction")
     doc = require_document(db, org_id, user, document_id)
     pages = _document_pages(db, doc.id)
     return {
@@ -102,6 +103,7 @@ def summarize_document(
     enforce(request, "summarize", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="documents:read")
+    plans.require_feature(db, org_id, "summarization")
     doc = require_document(db, org_id, user, document_id)
     pages = _document_pages(db, doc.id)
     result = intelligence.summarize_documents(
@@ -124,6 +126,7 @@ def summarize_project(
     enforce(request, "summarize", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="documents:read")
+    plans.require_feature(db, org_id, "summarization")
     require_project(db, org_id, user, project_id)
     docs = db.scalars(
         select(Document)
@@ -177,6 +180,7 @@ def compare_documents_endpoint(
     enforce(request, "compare", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="documents:read")
+    plans.require_feature(db, org_id, "document_comparison")
     unique_ids = list(dict.fromkeys(payload.document_ids))
     if len(unique_ids) < 2:
         raise HTTPException(422, "COMPARE_NEEDS_TWO_DOCUMENTS")

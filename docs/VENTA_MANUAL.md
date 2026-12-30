@@ -40,6 +40,8 @@ python scripts/set_plan.py --organization-id <ORG_ID> --plan ENTERPRISE --cycle 
   --reference OC-4500 --amount 6000000 --custom-limits '{"max_users": 250, "max_documents": 100000}'
 ```
 
+`features` reemplaza la lista de funciones del plan (códigos en [COMMERCIAL_MODEL.md](COMMERCIAL_MODEL.md)); lo que va en todos los planes se mantiene siempre. El script rechaza un código que no existe.
+
 El cambio queda en la auditoría de la organización como `billing.plan.set_by_operator`, y la venta en su historial de transacciones. El cliente lo ve en Facturación.
 
 ## 4. Renovar
@@ -59,3 +61,21 @@ Con el pago recibido, repite el paso 3 con la referencia nueva. Si el plan es el
 - **La haces tú, de inmediato:** `python scripts/set_plan.py --organization-id <ORG_ID> --plan FREE --yes`.
 
 La baja no borra documentos. Con más documentos que los que permite Free, la organización los sigue viendo, pero no puede subir otros. Para un reembolso, devuelve el dinero por transferencia y emite la nota de crédito en tu sistema de facturación: DocuMind no registra ni ejecuta ese movimiento.
+
+## 6. Vender por funciones
+
+Cada plan anuncia funciones además de límites ([COMMERCIAL_MODEL.md](COMMERCIAL_MODEL.md)). Al instalar, `PLAN_FEATURES_ENFORCED=false` y todas las organizaciones usan todo. Para que cada una tenga solo lo de su plan, define `PLAN_FEATURES_ENFORCED=true` en la API y en el worker, y reinicia ambos.
+
+Antes de encenderlo, revisa el plan de las organizaciones que ya usan el servicio: las que estén en Free pierden API keys, webhooks, entidades, comparación, resúmenes y campos a medida en ese momento.
+
+Cuando el plan de una organización no incluye una función (porque nunca la tuvo, bajó de plan o quedó sin servicio):
+
+| Qué | Qué pasa |
+|---|---|
+| Documentos, datos extraídos, historial | Se conservan. Se pueden ver y exportar siempre |
+| Comparar, resumir, ver entidades | La API responde `403 PLAN_FEATURE_NOT_INCLUDED` y la pantalla lo explica. El asistente responde el resto de la pregunta y avisa |
+| API keys ya emitidas | Dejan de funcionar, salvo para exportar. No se revocan: vuelven a servir si el plan vuelve a incluirlas. Se pueden revocar |
+| Webhooks ya creados | Se conservan y no envían nada. Al recuperar el plan envían los eventos nuevos, no los que pasaron entremedio. Se pueden eliminar |
+| Automatizaciones con webhook | Se omite ese paso; las demás acciones de la regla se ejecutan |
+| Campos a medida ya creados | Se siguen aplicando a los documentos, para que no cambie lo que se extrae. No se pueden crear ni editar otros |
+| Respuestas redactadas con IA | La respuesta cita frases literales del documento |

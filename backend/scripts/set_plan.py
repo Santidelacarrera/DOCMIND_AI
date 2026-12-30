@@ -94,6 +94,8 @@ def parse_custom_limits(raw: str) -> dict[str, Any] | None:
         number = isinstance(value, int) and not isinstance(value, bool)
         if key == "features":
             ok = isinstance(value, list) and all(isinstance(x, str) for x in value)
+            if ok and (missing := sorted(set(value) - plans.FEATURES.keys())):  # a typo would sell nothing
+                raise OperatorError(f"Funciones desconocidas: {', '.join(missing)}.", valid_features=list(plans.FEATURES))
         elif key in ("display_name", "description"):
             ok = isinstance(value, str)
         elif key.endswith("_price_usd"):

@@ -9,7 +9,7 @@ from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, func, or_, select
 
-from app import alerts, automations, rls, schema_keywords
+from app import alerts, automations, plans, rls, schema_keywords
 from app import calibration as calibration_mod
 from app.core import settings
 from app.db import SessionLocal, SystemSessionLocal
@@ -646,10 +646,14 @@ def _dispatch_webhooks(
     only_webhook: str | None = None,
 ) -> int:
     """``only_webhook``: deliver to that one webhook (an automation named it), whatever events it
-    subscribed to; it is still filtered by organization, active flag and project scope."""
+    subscribed to; it is still filtered by organization, active flag and project scope. Nothing is sent while
+    the organization's plan does not include webhooks: they stay registered and deliver again when it does,
+    without replaying what happened meanwhile."""
     delivered = 0
     with SessionLocal.begin() as db:
         rls.set_context(db, organization_id)
+        if not plans.has_feature(db, uuid.UUID(organization_id), "webhooks"):
+            return 0
         doc_project_id: str | None = str(payload["project_id"]) if payload.get("project_id") else None
         if doc_project_id is None and payload.get("document_id"):
             try:
