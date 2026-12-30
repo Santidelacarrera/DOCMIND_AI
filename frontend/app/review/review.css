@@ -51,6 +51,7 @@
 }
 
 .review-since {
+  justify-self: end;
   color: var(--ink-tertiary);
 }
 

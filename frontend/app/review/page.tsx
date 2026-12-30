@@ -73,7 +73,7 @@ export default function ReviewPage() {
   }
 
   const refresh = (
-    <button type="button" className="btn-ghost" onClick={() => void load()}>
+    <button type="button" className={items.length > 0 ? "btn-ghost" : "btn btn-secondary"} onClick={() => void load()}>
       Actualizar
     </button>
   );
