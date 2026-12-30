@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import PaperIcon from "../../components/PaperIcon";
+import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count } from "../../lib/fieldLabels";
 import {
   formatBytesCL,
   formatCLP,
+  formatDateCL,
   formatDateTimeCL,
   formatNumberCL,
   formatUSD,
@@ -16,6 +19,9 @@ import {
   USD_TO_CLP_REF,
 } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import DoubtfulFields from "../review/DoubtfulFields";
+import "../review/review.css";
+import "./dashboard.css";
 
 type Meter = { used: number; limit: number | null; percent: number | null; status: string };
 
@@ -30,6 +36,7 @@ type DocRow = {
   id: string;
   filename: string;
   status: string | null;
+  failure_code?: string | null;
   category: string | null;
   pages: number;
   size_bytes: number;
@@ -66,26 +73,63 @@ type DashboardSummary = {
   series_14d: Array<{ date: string; documents: number; queries: number }>;
 };
 
-function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral" {
-  const s = (status || "").toUpperCase();
-  if (s === "COMPLETED") return "ok";
-  if (s === "FAILED" || s === "CANCELLED") return "danger";
-  if (s === "PROCESSING" || s === "OCR_PROCESSING" || s === "EXTRACTING" || s === "VALIDATING" || s === "QUEUED") {
-    return "warn";
-  }
-  return "neutral";
+const READING = ["UPLOADED", "QUEUED", "PROCESSING", "OCR_PROCESSING", "EXTRACTING", "VALIDATING"];
+const TODO_SHOWN = 5;
+const RECENT_SHOWN = 6;
+
+const isStatus = (doc: DocRow, ...wanted: string[]) => wanted.includes((doc.status || "").toUpperCase());
+
+const RESOURCES: Record<string, string> = {
+  pages_per_month: "Páginas leídas este mes",
+  documents: "Documentos guardados",
+  storage_bytes: "Espacio usado",
+  queries_per_month: "Preguntas de este mes",
+  ai_tokens_per_month: "Uso de IA este mes",
+  users: "Personas e invitaciones",
+  subscription_status: "Pago del plan",
+};
+// The rest of the counters stay in Plan y facturación; one that is running out shows up here too.
+const DAILY_RESOURCES = ["pages_per_month", "documents", "storage_bytes", "queries_per_month", "users"];
+
+function amount(resource: string, value: number): string {
+  return resource === "storage_bytes" ? formatBytesCL(value) : formatNumberCL(value);
 }
 
-function resourceLabel(resource: string): string {
-  const map: Record<string, string> = {
-    pages_per_month: "Páginas procesadas este mes",
-    documents: "Documentos activos",
-    storage_bytes: "Almacenamiento utilizado",
-    queries_per_month: "Consultas del mes",
-    ai_tokens_per_month: "Tokens de IA del mes",
-    users: "Usuarios y invitaciones",
-  };
-  return map[resource] ?? resource;
+/** One bar per day with its number on top: what the chart says can be read without the chart. */
+function DayBars({
+  title,
+  days,
+  valueOf,
+  byHand = false,
+}: {
+  title: string;
+  days: DashboardSummary["series_14d"];
+  valueOf: (day: DashboardSummary["series_14d"][number]) => number;
+  /** Something people did, not something that arrived: drawn in pen. */
+  byHand?: boolean;
+}) {
+  const top = Math.max(1, ...days.map(valueOf));
+  return (
+    <div className="dashboard-days">
+      <h3>{title}</h3>
+      <ol className={byHand ? "by-hand" : undefined}>
+        {days.map((day) => (
+          <li key={day.date}>
+            <span className="sr-only">
+              {formatDateCL(day.date)}: {valueOf(day)}
+            </span>
+            <span aria-hidden="true" className="tabular">
+              {valueOf(day)}
+            </span>
+            <span aria-hidden="true" className="dashboard-bar" style={{ height: Math.round((valueOf(day) / top) * 52) }} />
+            <span aria-hidden="true" className="dashboard-day">
+              {Number(day.date.slice(8))}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 export default function DashboardPage() {
@@ -94,7 +138,8 @@ export default function DashboardPage() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [docs, setDocs] = useState<DocRow[]>([]);
-  const [reviewQueue, setReviewQueue] = useState<ReviewRow[]>([]);
+  // null: the queue could not be read, which is not the same as an empty one.
+  const [reviewQueue, setReviewQueue] = useState<ReviewRow[] | null>(null);
   const [queries, setQueries] = useState<QueryRow[]>([]);
   const [projectsCount, setProjectsCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -131,11 +176,11 @@ export default function DashboardPage() {
         ]);
         if (!active) return;
         if (!docsRes.ok) {
-          setError("No se pudieron cargar los datos de la organización.");
+          setError("No se pudo cargar lo que hay en tu organización. Recarga la página en un momento.");
           return;
         }
         setDocs((await docsRes.json()) as DocRow[]);
-        if (revRes.ok) setReviewQueue((await revRes.json()) as ReviewRow[]);
+        setReviewQueue(revRes.ok ? ((await revRes.json()) as ReviewRow[]) : null);
         if (projRes.ok) setProjectsCount(((await projRes.json()) as unknown[]).length);
         if (histRes.ok) setQueries((await histRes.json()) as QueryRow[]);
         if (usageRes.ok) setUsage((await usageRes.json()) as UsageSummary);
@@ -157,7 +202,7 @@ export default function DashboardPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
-          <p>Inicia sesión para ver la actividad documental de tu organización.</p>
+          <p>Entra a tu cuenta para ver qué llegó y qué falta revisar.</p>
           <Link href="/login" className="btn">
             Ir a iniciar sesión
           </Link>
@@ -166,35 +211,37 @@ export default function DashboardPage() {
     );
   }
 
-  const processed = docs.filter((d) => (d.status || "").toUpperCase() === "COMPLETED").length;
-  const pending = docs.filter((d) =>
-    ["UPLOADED", "QUEUED", "PROCESSING", "OCR_PROCESSING", "EXTRACTING", "VALIDATING"].includes(
-      (d.status || "").toUpperCase(),
-    ),
-  ).length;
-  const failed = docs.filter((d) => (d.status || "").toUpperCase() === "FAILED").length;
-  const totalBytes = docs.reduce((acc, d) => acc + (d.size_bytes || 0), 0);
-  const totalPages = docs.reduce((acc, d) => acc + (d.pages || 0), 0);
-
-  const meters = usage?.consumption
-    ? Object.entries(usage.consumption).filter(([k]) =>
-        ["documents", "pages_per_month", "storage_bytes", "queries_per_month", "users"].includes(k),
-      )
-    : [];
+  const isAdmin = ["owner", "admin"].includes((role || "").toLowerCase());
+  const todo = reviewQueue ?? [];
+  const failed = docs.filter((d) => isStatus(d, "FAILED"));
+  const failedTotal = Math.max(failed.length, summary?.documents.failed ?? 0);
+  const reading = summary?.documents.processing ?? docs.filter((d) => isStatus(d, ...READING)).length;
+  const totals = {
+    documents: summary?.documents.total ?? docs.length,
+    pages: summary?.documents.total_pages ?? docs.reduce((acc, d) => acc + (d.pages || 0), 0),
+    bytes:
+      summary?.documents.storage_bytes ??
+      usage?.consumption?.storage_bytes?.used ??
+      docs.reduce((acc, d) => acc + (d.size_bytes || 0), 0),
+  };
+  const firstDay = !loading && !error && docs.length === 0;
+  // What stops the work goes on top; what is only getting close stays next to its number.
+  const stops = (usage?.alerts ?? []).filter((a) => a.status === "exceeded" || a.resource === "subscription_status");
+  const meters = Object.entries(usage?.consumption ?? {}).filter(
+    ([key, meter]) => DAILY_RESOURCES.includes(key) || meter.status === "warning" || meter.status === "exceeded",
+  );
 
   return (
     <AppShell current="dashboard" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow={usage?.limits?.name ? `Plan ${usage.limits.name}` : "Operación documental"}
-        title="Panel de control"
-        description="Actividad en tiempo real, estado de procesamiento, revisiones pendientes y consumo de tu organización."
+        title="Inicio"
         actions={
           <>
-            <Link href="/documents" className="btn btn-secondary">
-              Subir documentos
+            <Link href="/assistant" className="btn btn-secondary">
+              Preguntar
             </Link>
-            <Link href="/assistant" className="btn">
-              Abrir DocMind Assistant
+            <Link href="/documents" className="btn">
+              Subir documentos
             </Link>
           </>
         }
@@ -202,324 +249,251 @@ export default function DashboardPage() {
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
-      {!loading && docs.length === 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <AlertBanner tone="ok">
-            Aún no hay documentos en esta organización. Completa la{" "}
-            <Link href="/onboarding" style={{ textDecoration: "underline", fontWeight: 600 }}>
-              puesta en marcha guiada
-            </Link>{" "}
-            para crear tu proyecto, activar un esquema y subir el primer archivo.
-          </AlertBanner>
-        </div>
+      {stops.length > 0 && (
+        <AlertBanner tone="danger">
+          {stops.some((a) => a.resource !== "subscription_status") &&
+            `Llegaste al tope del plan en: ${stops
+              .filter((a) => a.resource !== "subscription_status")
+              .map((a) => (RESOURCES[a.resource] ?? a.resource).toLowerCase())
+              .join(", ")}. `}
+          {stops.some((a) => a.resource === "subscription_status") && "Hay un problema con el pago del plan. "}
+          <Link href="/billing">Ver el plan</Link>
+        </AlertBanner>
       )}
 
-      {usage?.alerts && usage.alerts.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <AlertBanner tone="warn">
-            Alerta de consumo: {usage.alerts.map((a) => resourceLabel(a.resource)).join(", ")}.
-            Revisa tu plan en{" "}
-            <Link href="/billing" style={{ textDecoration: "underline", fontWeight: 600 }}>
-              Facturación
-            </Link>
-            .
-          </AlertBanner>
-        </div>
-      )}
-
-      <div className="stack">
-        <section className="stats-grid" aria-label="Indicadores de organización">
-          <div className="stat-card">
-            <small>Documentos almacenados</small>
-            <strong>{formatNumberCL(docs.length)}</strong>
-            <span className="stat-meta">{formatNumberCL(totalPages)} páginas totales</span>
-          </div>
-          <div className="stat-card">
-            <small>Procesados</small>
-            <strong>{formatNumberCL(processed)}</strong>
-            <span className="stat-meta">{formatNumberCL(pending)} en curso o cola</span>
-          </div>
-          <div className="stat-card">
-            <small>Requieren revisión</small>
-            <strong>{formatNumberCL(reviewQueue.length)}</strong>
-            <span className="stat-meta">Bandeja de validación humana</span>
-          </div>
-          <div className="stat-card">
-            <small>Con error</small>
-            <strong>{formatNumberCL(failed)}</strong>
-            <span className="stat-meta">Reintentables desde biblioteca</span>
-          </div>
-          <div className="stat-card">
-            <small>Almacenamiento activo</small>
-            <strong>{formatBytesCL(summary?.documents.storage_bytes ?? usage?.consumption?.storage_bytes?.used ?? totalBytes)}</strong>
-            <span className="stat-meta">
-              {formatNumberCL(summary?.queries_30d ?? queries.length)} consultas últimos 30 días
-            </span>
-          </div>
-          {summary && (
-            <div className="stat-card">
-              <small>Consumo IA acumulado (mes)</small>
-              <strong>{formatUSD(summary.ai_cost_mtd_usd)}</strong>
-              <span className="stat-meta">
-                Ref. {formatCLP(summary.ai_cost_mtd_usd * USD_TO_CLP_REF)}
-              </span>
-            </div>
-          )}
+      {loading ? (
+        <p>Viendo qué llegó y qué falta revisar</p>
+      ) : firstDay ? (
+        <section className="dashboard-first" aria-labelledby="first-day">
+          <h2 id="first-day">Empieza con una factura</h2>
+          <p>Con una sola ya ves cómo funciona. Son tres pasos y puedes parar en cualquiera.</p>
+          <ol>
+            <li>
+              <h3>Crea un proyecto</h3>
+              <p>
+                {projectsCount > 0
+                  ? `Ya tienes ${count(projectsCount, "proyecto", "proyectos")}. Puedes usar ese mismo o crear otro.`
+                  : "Es la carpeta donde vas a guardar: un cliente, una causa o un mes."}
+              </p>
+              <Link href="/projects" className={projectsCount > 0 ? "btn btn-secondary btn-sm" : "btn btn-sm"}>
+                {projectsCount > 0 ? "Ver proyectos" : "Crear proyecto"}
+              </Link>
+            </li>
+            <li>
+              <h3>Sube el documento</h3>
+              <p>PDF, Word, Excel, PowerPoint, una foto o el XML del SII. DocuMind saca los datos.</p>
+              <Link href="/documents" className={projectsCount > 0 ? "btn btn-sm" : "btn btn-secondary btn-sm"}>
+                Subir documentos
+              </Link>
+            </li>
+            <li>
+              <h3>Pregúntale algo</h3>
+              <p>La respuesta viene con el documento y la página de donde salió.</p>
+              <Link href="/assistant" className="btn btn-secondary btn-sm">
+                Preguntar
+              </Link>
+            </li>
+          </ol>
+          <p>
+            ¿Prefieres que te guiemos? Sigue los <Link href="/onboarding">primeros pasos</Link>: ahí creas el proyecto,
+            eliges qué datos sacar y subes el primer archivo.
+          </p>
         </section>
-
-        {summary && summary.series_14d.length > 0 && (
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Tendencia de actividad real (14 días)</h2>
-              <div className="toolbar" style={{ fontSize: 12 }}>
-                <Badge tone="accent">Documentos</Badge>
-                <Badge tone="ok">Consultas IA</Badge>
+      ) : (
+        <div className="dashboard-desk">
+          <div className="dashboard-work">
+            <section className="dashboard-todo" aria-labelledby="todo">
+              <div className="section-head">
+                <h2 id="todo">
+                  {reviewQueue === null
+                    ? "No se pudo cargar lo que falta por revisar"
+                    : todo.length === 0
+                      ? "No tienes nada por revisar"
+                      : `${todo.length >= 100 ? "Al menos " : ""}${count(todo.length, "documento espera", "documentos esperan")} que lo${todo.length === 1 ? "" : "s"} revises`}
+                </h2>
+                {todo.length > 0 && (
+                  <Link href="/review" className="btn btn-secondary btn-sm">
+                    {todo.length > TODO_SHOWN ? "Ver todos" : "Revisar"}
+                  </Link>
+                )}
               </div>
-            </div>
-            {(() => {
-              const maxVal = Math.max(
-                1,
-                ...summary.series_14d.map((p) => Math.max(p.documents, p.queries)),
-              );
-              return (
-                <svg
-                  viewBox="0 0 560 120"
-                  role="img"
-                  aria-label="Gráfico de actividad real últimos 14 días"
-                  style={{ width: "100%", height: 120, display: "block" }}
-                >
-                  {summary.series_14d.map((point, idx) => {
-                    const x = idx * 40 + 8;
-                    const docH = Math.round((point.documents / maxVal) * 76);
-                    const qH = Math.round((point.queries / maxVal) * 76);
-                    return (
-                      <g key={point.date}>
-                        <rect x={x} y={90 - docH} width={11} height={docH} rx={2} fill="#1E40AF" />
-                        <rect x={x + 13} y={90 - qH} width={11} height={qH} rx={2} fill="#047857" />
-                        <text
-                          x={x + 12}
-                          y={108}
-                          textAnchor="middle"
-                          fontSize="9"
-                          fill="#64748B"
-                        >
-                          {point.date.slice(8)}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              );
-            })()}
-          </section>
-        )}
-
-        {!loading && docs.length === 0 && (
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Puesta en marcha de tu organización</h2>
-              <Badge tone="accent">Onboarding</Badge>
-            </div>
-            <p>Completa estos tres pasos para indexar y consultar los primeros expedientes:</p>
-            <div className="grid-3">
-              <div className="card stack">
-                <strong>1. Crear proyecto</strong>
-                <p style={{ fontSize: 13 }}>
-                  {projectsCount > 0
-                    ? `Ya tienes ${projectsCount} proyecto(s) activo(s).`
-                    : "Organiza documentos por cliente, contrato o área contable."}
+              {reviewQueue === null ? (
+                <p>
+                  Míralo directamente en <Link href="/review">Por revisar</Link> o recarga la página en un momento.
                 </p>
-                <Link href="/projects" className="btn btn-secondary btn-sm">
-                  Gestionar proyectos
-                </Link>
-              </div>
-              <div className="card stack">
-                <strong>2. Cargar archivos</strong>
-                <p style={{ fontSize: 13 }}>
-                  Sube PDF, Word, Excel, PowerPoint o imágenes con extracción automática y OCR.
-                </p>
-                <Link href="/documents" className="btn btn-sm">
-                  Cargar primer documento
-                </Link>
-              </div>
-              <div className="card stack">
-                <strong>3. Consultar al asistente</strong>
-                <p style={{ fontSize: 13 }}>
-                  Haz preguntas en lenguaje natural con citas por página y detección de contradicciones.
-                </p>
-                <Link href="/assistant" className="btn btn-secondary btn-sm">
-                  Ir a DocMind Assistant
-                </Link>
-              </div>
-            </div>
-          </section>
-        )}
-
-        <div className="grid-2">
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Documentos recientes</h2>
-              <Link href="/documents" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
-                Ver biblioteca completa
-              </Link>
-            </div>
-            {loading ? (
-              <p>Cargando documentos...</p>
-            ) : docs.length === 0 ? (
-              <EmptyState
-                title="Sin documentos cargados"
-                description="Sube el primer documento en la biblioteca para iniciar el procesamiento."
-              />
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Documento</th>
-                      <th>Categoría</th>
-                      <th>Estado</th>
-                      <th>Páginas</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {docs.slice(0, 6).map((d) => (
-                      <tr key={d.id}>
-                        <td>
-                          <Link
-                            href={`/documents/${d.id}`}
-                            style={{ color: "var(--accent)", fontWeight: 500 }}
-                          >
-                            {d.filename}
-                          </Link>
-                        </td>
-                        <td>{translateCategory(d.category)}</td>
-                        <td>
-                          <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
-                        </td>
-                        <td className="tabular">{formatNumberCL(d.pages)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Pendientes de revisión humana</h2>
-              <Link href="/review" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
-                Abrir bandeja
-              </Link>
-            </div>
-            {reviewQueue.length === 0 ? (
-              <EmptyState
-                title="Sin revisiones pendientes"
-                description="No hay campos ambiguos ni inconsistencias esperando validación en este momento."
-              />
-            ) : (
-              <ul className="clean-list">
-                {reviewQueue.slice(0, 5).map((item) => (
-                  <li key={item.document_id}>
-                    <div>
-                      <Link
-                        href={`/documents/${item.document_id}`}
-                        style={{ color: "var(--accent)", fontWeight: 500 }}
-                      >
+              ) : todo.length === 0 ? (
+                <p>Si un dato no se lee bien, el documento aparece aquí para que tú decidas.</p>
+              ) : (
+                <ul className="dashboard-rows">
+                  {todo.slice(0, TODO_SHOWN).map((item) => (
+                    <li key={item.document_id}>
+                      <Link href={`/documents/${item.document_id}`} className="dashboard-name">
                         {item.filename}
                       </Link>
-                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                        Campos observados: {item.flagged_fields.join(", ") || "revisión general"}
-                      </div>
-                    </div>
-                    <Badge tone="warn">{formatNumberCL(item.issue_count)} alertas</Badge>
+                      <DoubtfulFields fields={item.flagged_fields} issues={item.issue_count} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {failedTotal > 0 && (
+              <section className="dashboard-failed" aria-labelledby="failed">
+                <h2 id="failed">{count(failedTotal, "documento no se pudo leer", "documentos no se pudieron leer")}</h2>
+                {failed.length > 0 && (
+                  <ul className="dashboard-rows">
+                    {failed.slice(0, TODO_SHOWN).map((d) => (
+                      <li key={d.id}>
+                        <Link href={`/documents/${d.id}`} className="dashboard-name">
+                          {d.filename}
+                        </Link>
+                        <span className="quiet">
+                          Subido el {formatDateTimeCL(d.created_at)}
+                          {d.failure_code ? ` (${d.failure_code})` : ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p>
+                  En <Link href="/documents">Documentos</Link> puedes pedir que se lea de nuevo o subir otra copia.
+                </p>
+              </section>
+            )}
+
+            <section aria-labelledby="recent">
+              <div className="section-head">
+                <h2 id="recent">Lo último que llegó</h2>
+                <Link href="/documents" className="back-link">
+                  Ver todos
+                </Link>
+              </div>
+              {reading > 0 && (
+                <p>
+                  {reading === 1
+                    ? "Hay un documento leyéndose. Cuando termine, vas a ver sus datos."
+                    : `Hay ${count(reading, "documento", "documentos")} leyéndose. Cuando terminen, vas a ver sus datos.`}
+                </p>
+              )}
+              <ul className="dashboard-rows dashboard-recent">
+                {docs.slice(0, RECENT_SHOWN).map((d) => (
+                  <li key={d.id}>
+                    <PaperIcon category={d.category} />
+                    <span className="dashboard-doc">
+                      <Link href={`/documents/${d.id}`} className="dashboard-name">
+                        {d.filename}
+                      </Link>
+                      <span className="quiet">
+                        {translateCategory(d.category)}
+                        {d.pages > 0 && `, ${count(d.pages, "página", "páginas")}`}
+                      </span>
+                    </span>
+                    <span className="dashboard-date">{formatDateTimeCL(d.created_at)}</span>
+                    <span className="dashboard-status">
+                      {isStatus(d, "FAILED", "CANCELLED") ? (
+                        <Badge tone="danger">{translateStatus(d.status)}</Badge>
+                      ) : (
+                        translateStatus(d.status)
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
-            )}
-          </section>
-        </div>
+            </section>
 
-        <div className="grid-2">
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Consumo mensual del plan</h2>
-              {["owner", "admin"].includes((role || "").toLowerCase()) && (
-                <Link href="/billing" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
-                  Administrar plan
+            {summary && summary.series_14d.length > 0 && (
+              <section className="dashboard-activity" aria-labelledby="activity">
+                <div className="section-head">
+                  <h2 id="activity">Las últimas dos semanas</h2>
+                  <span className="quiet">
+                    Del {formatDateCL(summary.series_14d[0].date)} al{" "}
+                    {formatDateCL(summary.series_14d[summary.series_14d.length - 1].date)}
+                  </span>
+                </div>
+                <DayBars title="Documentos que llegaron" days={summary.series_14d} valueOf={(d) => d.documents} />
+                <DayBars title="Preguntas" days={summary.series_14d} valueOf={(d) => d.queries} byHand />
+              </section>
+            )}
+          </div>
+
+          <aside className="dashboard-margin" aria-label="Preguntas y plan">
+            <section aria-labelledby="questions">
+              <h2 id="questions">Últimas preguntas</h2>
+              {queries.length === 0 ? (
+                <p>
+                  Todavía nadie pregunta nada. Prueba con un monto, un plazo o una cláusula en{" "}
+                  <Link href="/assistant">Preguntar</Link>.
+                </p>
+              ) : (
+                <>
+                  <ul className="dashboard-questions">
+                    {queries.slice(0, 5).map((q) => (
+                      <li key={q.id}>
+                        <span>{q.question}</span>
+                        <span className="quiet">
+                          {formatDateTimeCL(q.created_at)}
+                          {q.abstained && ". No estaba en los documentos"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <Link href="/assistant" className="back-link">
+                    Hacer otra pregunta
+                  </Link>
+                </>
+              )}
+            </section>
+
+            <section aria-labelledby="plan">
+              <h2 id="plan">{usage?.limits?.name ? `Plan ${usage.limits.name}` : "Tu plan"}</h2>
+              {meters.length === 0 ? (
+                <p>
+                  Guardas {count(totals.documents, "documento", "documentos")}, con{" "}
+                  {count(totals.pages, "página", "páginas")} y {formatBytesCL(totals.bytes)}. Cuánto queda del plan lo
+                  ven los administradores en <Link href="/billing">Plan y facturación</Link>.
+                </p>
+              ) : (
+                <>
+                  <dl className="dashboard-plan">
+                    {meters.map(([key, meter]) => {
+                      const value =
+                        meter.limit === null
+                          ? `${amount(key, meter.used)}, sin límite`
+                          : `${amount(key, meter.used)} de ${amount(key, meter.limit)}`;
+                      return (
+                        <div key={key}>
+                          <dt>{RESOURCES[key] ?? key}</dt>
+                          <dd className={meter.status === "exceeded" ? "tabular over" : "tabular"}>
+                            {meter.status === "warning" ? <mark>{value}</mark> : value}
+                          </dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                  {meters.some(([, meter]) => meter.status === "warning") && (
+                    <p>Lo marcado está cerca del tope del plan.</p>
+                  )}
+                  <p className="quiet">
+                    En total, {count(totals.pages, "página guardada", "páginas guardadas")} y{" "}
+                    {count(summary?.queries_30d ?? queries.length, "pregunta", "preguntas")} en 30 días.
+                  </p>
+                </>
+              )}
+              {summary && (
+                <p className="quiet">
+                  La IA lleva gastado {formatUSD(summary.ai_cost_mtd_usd)} este mes, unos{" "}
+                  {formatCLP(summary.ai_cost_mtd_usd * USD_TO_CLP_REF)} con el dólar a {formatCLP(USD_TO_CLP_REF)}.
+                </p>
+              )}
+              {isAdmin && (
+                <Link href="/billing" className="back-link">
+                  Administrar el plan
                 </Link>
               )}
-            </div>
-            {meters.length === 0 ? (
-              <p style={{ fontSize: 13 }}>
-                Los medidores de cuota completos están disponibles para administradores en{" "}
-                <Link href="/billing" style={{ color: "var(--accent)" }}>
-                  Facturación
-                </Link>
-                .
-              </p>
-            ) : (
-              <div className="stack">
-                {meters.map(([key, meter]) => {
-                  const pct = Math.min(100, meter.percent ?? 0);
-                  const usedText =
-                    key === "storage_bytes" ? formatBytesCL(meter.used) : formatNumberCL(meter.used);
-                  const limitText =
-                    meter.limit === null
-                      ? "Ilimitado"
-                      : key === "storage_bytes"
-                        ? formatBytesCL(meter.limit)
-                        : formatNumberCL(meter.limit);
-                  const cls =
-                    meter.status === "exceeded" ? "danger" : meter.status === "warning" ? "warn" : "";
-                  return (
-                    <div className="meter" key={key}>
-                      <div className="meter-head">
-                        <span>{resourceLabel(key)}</span>
-                        <span className="tabular">
-                          {usedText} / {limitText}
-                        </span>
-                      </div>
-                      <div className="progress">
-                        <span className={cls} style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>Últimas consultas realizadas</h2>
-              <Link href="/assistant" style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}>
-                Nueva consulta
-              </Link>
-            </div>
-            {queries.length === 0 ? (
-              <EmptyState
-                title="Aún no hay consultas"
-                description="Formula una pregunta en DocMind Assistant sobre los documentos autorizados."
-              />
-            ) : (
-              <ul className="clean-list">
-                {queries.slice(0, 5).map((q) => (
-                  <li key={q.id}>
-                    <div>
-                      <div style={{ fontWeight: 500 }}>{q.question}</div>
-                      <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                        {formatDateTimeCL(q.created_at)}
-                      </div>
-                    </div>
-                    {q.abstained && <Badge tone="warn">Sin respaldo</Badge>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+            </section>
+          </aside>
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }

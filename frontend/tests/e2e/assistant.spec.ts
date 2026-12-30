@@ -16,7 +16,7 @@ const SAMPLE_DTE_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </Documento>
 </DTE>`;
 
-test("DocMind Assistant cites SII DTE XML with version badge, abstains safely and exports Markdown", async ({
+test("the assistant cites SII DTE XML with its version, abstains safely and exports the conversation", async ({
   page,
   request,
 }) => {
@@ -71,19 +71,19 @@ test("DocMind Assistant cites SII DTE XML with version badge, abstains safely an
   await expect(page).toHaveURL(/\/dashboard$/);
 
   await page.goto("/assistant");
-  await expect(page.getByRole("heading", { name: "DocMind Assistant" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Preguntar", exact: true })).toBeVisible();
 
-  const input = page.getByPlaceholder(/Pregunta sobre facturas/i);
+  const input = page.getByLabel("Tu pregunta");
   await input.fill("Cual es el folio y monto total de la factura?");
-  await page.getByRole("button", { name: "Enviar consulta" }).click();
+  await page.getByRole("button", { name: "Preguntar", exact: true }).click();
 
-  const cite = page.locator(".citation-quote").first();
+  const cite = page.locator(".assistant-slip").first();
   await expect(cite).toContainText("factura_sii_4821.xml", { timeout: 20_000 });
-  await expect(cite).toContainText("v1");
+  await expect(cite).toContainText("versión 1");
 
   await input.fill("Que numero de vuelo espacial aparece en la poliza marciana?");
-  await page.getByRole("button", { name: "Enviar consulta" }).click();
+  await page.getByRole("button", { name: "Preguntar", exact: true }).click();
   await expect(page.getByText(/No encuentro información suficiente/i)).toBeVisible({ timeout: 20_000 });
 
-  await expect(page.getByRole("button", { name: "Exportar Markdown" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Descargar conversación" })).toBeVisible();
 });

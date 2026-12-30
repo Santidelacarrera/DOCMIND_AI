@@ -5,106 +5,117 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count, toShown } from "../../lib/fieldLabels";
 import { translateCategory } from "../../lib/format";
 import {
   MAX_SCOPE_DOCUMENTS,
   MODE_OPTIONS,
   askErrorMessage,
   SCOPE_OPTIONS,
-  citationHref,
-  citationLabel,
   contradictionKindLabel,
   errorMessage,
   queryTarget,
-  resultHeading,
   toggleDocument,
   validateRequest,
   type AskResponse,
-  type Citation,
   type MultiDocMode,
   type MultiDocResponse,
   type ScopeKind,
   type ScopeState,
 } from "../../lib/multidoc";
 import { useWorkspace } from "../../lib/workspace";
+import Sources, { SourceLink, SourceSlip, type Source } from "../assistant/Sources";
+import "../assistant/assistant.css";
+import "./ask.css";
 
 type Project = { id: string; name: string };
 type DocItem = { id: string; filename: string; project_id: string; category: string | null; tags: string[] };
 
-function CitationQuote({ citation, index }: { citation: Citation; index?: number }) {
+// What each kind of question gives back, in the order of MODE_OPTIONS.
+const MODES: Record<MultiDocMode, { label: string; hint: string; heading: string }> = {
+  answer: { label: "Una respuesta", hint: "Lo que dicen los documentos, todos juntos.", heading: "Respuesta" },
+  compare: { label: "Comparar", hint: "Qué responde cada documento, lado a lado.", heading: "Documento por documento" },
+  contradictions: {
+    label: "Ver si se contradicen",
+    hint: "Fechas, cifras o afirmaciones que no calzan entre sí.",
+    heading: "Dónde se contradicen",
+  },
+  obligations: {
+    label: "Sacar las obligaciones",
+    hint: "Quién tiene que hacer qué, y hasta cuándo.",
+    heading: "Obligaciones",
+  },
+};
+
+const SCOPES: Record<ScopeKind, string> = {
+  organization: "Todos los proyectos",
+  project: "Un proyecto",
+  documents: "Los documentos que elija",
+  tag: "Los que tienen una etiqueta",
+  category: "Un tipo de documento",
+};
+
+/** The result heading, with a mark when the documents were not enough to answer. */
+function ResultHead({ heading, abstained }: { heading: string; abstained: boolean }) {
   return (
-    <blockquote className="citation-quote">
-      <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-        <Link href={citationHref(citation)} style={{ color: "var(--accent)", fontWeight: 600 }}>
-          {citationLabel(citation)}
-        </Link>
-        {index !== undefined && <span>fragmento {index + 1}</span>}
-      </div>
-      <div>{citation.excerpt}</div>
-    </blockquote>
+    <div className="section-head">
+      <h2>{heading}</h2>
+      {abstained && <Badge tone="warn">Sin respaldo suficiente</Badge>}
+    </div>
   );
 }
 
-function AnswerView({ result }: { result: MultiDocResponse }) {
-  if (!result.result) return null;
+/** An answer beside the slips it came from. */
+function AnswerView({ answer, citations }: { answer: string; citations: Source[] }) {
   return (
-    <div className="stack">
-      <p style={{ whiteSpace: "pre-wrap", color: "var(--ink-primary)" }}>{result.result.answer}</p>
-      {result.result.citations.map((c, idx) => (
-        <CitationQuote key={`${c.document_id}-${idx}`} citation={c} index={idx} />
-      ))}
+    <div className="assistant-answer">
+      <div className="assistant-said">
+        <p className="assistant-text">{answer}</p>
+      </div>
+      {citations.length > 0 && (
+        <div>
+          <h3 className="ask-sources-title">De dónde salió</h3>
+          <Sources sources={citations} />
+        </div>
+      )}
     </div>
   );
 }
 
 function CompareView({ result }: { result: MultiDocResponse }) {
-  const columns = result.columns ?? [];
   return (
-    <div style={{ overflowX: "auto" }}>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: `repeat(${Math.max(columns.length, 1)}, minmax(240px, 1fr))`,
-          gap: 16,
-        }}
-      >
-        {columns.map((col) => (
-          <article key={col.document_id} className="panel stack" style={{ margin: 0 }}>
-            <div className="section-head">
-              <h3 style={{ fontSize: 13.5 }}>{col.document}</h3>
-              <Badge tone={col.abstained ? "warn" : "ok"}>{col.abstained ? "Sin evidencia" : "Con respaldo"}</Badge>
-            </div>
-            <p style={{ whiteSpace: "pre-wrap" }}>{col.answer}</p>
-            {col.citations.map((c, idx) => (
-              <CitationQuote key={`${col.document_id}-${idx}`} citation={c} />
-            ))}
-          </article>
-        ))}
-      </div>
+    <div className="ask-columns" tabIndex={0} role="region" aria-label="Respuesta de cada documento">
+      {(result.columns ?? []).map((col) => (
+        <article key={col.document_id}>
+          <h3>{col.document}</h3>
+          {col.abstained && <Badge tone="warn">Este no lo dice</Badge>}
+          <p>{col.answer}</p>
+          {col.citations.map((c, idx) => (
+            <SourceSlip key={`${col.document_id}-${idx}`} source={c} />
+          ))}
+        </article>
+      ))}
     </div>
   );
 }
 
 function ContradictionsView({ result }: { result: MultiDocResponse }) {
   return (
-    <div className="stack">
+    <ol className="ask-clashes">
       {(result.contradictions ?? []).map((pair, idx) => (
-        <article key={idx} className="panel stack" style={{ margin: 0 }}>
-          <div className="section-head">
-            <h3 style={{ fontSize: 13.5 }}>Contradicción {idx + 1}</h3>
-            <Badge tone="warn">{contradictionKindLabel(pair.kind)} · revisar</Badge>
-          </div>
-          <div className="grid-2">
+        <li key={idx}>
+          <h3>
+            <mark>{contradictionKindLabel(pair.kind)}</mark>
+          </h3>
+          <p>Compara los dos papeles antes de decidir cuál vale.</p>
+          <div className="ask-sides">
             {pair.sides.map((side, sideIdx) => (
-              <div key={sideIdx} className="stack" style={{ gap: 6 }}>
-                <strong style={{ fontSize: 12.5 }}>{side.citation.document}</strong>
-                <CitationQuote citation={side.citation} />
-              </div>
+              <SourceSlip key={sideIdx} source={side.citation} />
             ))}
           </div>
-        </article>
+        </li>
       ))}
-    </div>
+    </ol>
   );
 }
 
@@ -112,91 +123,50 @@ function ObligationsView({ result }: { result: MultiDocResponse }) {
   return (
     <div className="stack">
       {(result.obligations ?? []).map((doc) => (
-        <div key={doc.document_id} className="stack" style={{ gap: 8 }}>
+        <section key={doc.document_id} className="ask-duties" aria-label={doc.document}>
           <div className="section-head">
-            <h3 style={{ fontSize: 13.5 }}>{doc.document}</h3>
-            <Badge tone={doc.abstained ? "warn" : "ok"}>
-              {doc.abstained ? "Sin obligaciones con evidencia" : `${doc.items.length} obligación(es)`}
-            </Badge>
+            <h3>{doc.document}</h3>
+            <span className="quiet">
+              {doc.abstained ? "No aparece ninguna con respaldo" : count(doc.items.length, "obligación", "obligaciones")}
+            </span>
           </div>
           {doc.items.length > 0 && (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Obligación</th>
-                    <th>Plazo</th>
-                    <th>Responsable</th>
-                    <th>Fuente</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {doc.items.map((item, idx) => (
-                    <tr key={idx}>
-                      <td>{item.text}</td>
-                      <td>{item.deadline ?? "No indicado"}</td>
-                      <td>{item.responsible ?? "No indicado"}</td>
-                      <td>
-                        <Link href={citationHref(item.citation)} style={{ color: "var(--accent)" }}>
-                          {citationLabel(item.citation)}
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul>
+              {doc.items.map((item, idx) => (
+                <li key={idx}>
+                  <p>{item.text}</p>
+                  <dl>
+                    <div>
+                      <dt>Plazo</dt>
+                      <dd>{item.deadline ? <span className="printed">{toShown(item.deadline)}</span> : "No lo dice"}</dd>
+                    </div>
+                    <div>
+                      <dt>Responsable</dt>
+                      <dd>{item.responsible ?? "No lo dice"}</dd>
+                    </div>
+                    <div>
+                      <dt>Dónde está</dt>
+                      <dd>
+                        <SourceLink source={item.citation} />
+                      </dd>
+                    </div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </section>
       ))}
     </div>
-  );
-}
-
-/** La vista de /ask de siempre: respuesta, "Fuentes citadas" y cada fragmento con su enlace. */
-function AskResultView({ result }: { result: AskResponse }) {
-  return (
-    <section className="panel stack" aria-live="polite">
-      <div className="section-head">
-        <h2>Respuesta fundamentada</h2>
-        <Badge tone={result.abstained ? "warn" : "ok"}>
-          {result.abstained ? "Evidencia insuficiente" : "Con respaldo documental"}
-        </Badge>
-      </div>
-      <p style={{ whiteSpace: "pre-wrap", color: "var(--ink-primary)" }}>{result.answer}</p>
-
-      {result.citations.length > 0 && (
-        <div className="stack">
-          <h3 style={{ fontSize: 13.5 }}>Fuentes citadas</h3>
-          {result.citations.map((c, idx) => {
-            const docName = c.document || c.filename || "Documento";
-            const pageNum = c.page ?? c.page_number ?? 1;
-            const quoteText = c.excerpt || c.snippet || "";
-            return (
-              <blockquote key={`${c.document_id}-${idx}`} className="citation-quote">
-                <div className="toolbar" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                  <Link
-                    href={`/documents/${c.document_id}?page=${pageNum}`}
-                    style={{ color: "var(--accent)", fontWeight: 600 }}
-                  >
-                    {docName}, p.{pageNum}
-                  </Link>
-                  <span>fragmento {idx + 1}</span>
-                </div>
-                <div>{quoteText}</div>
-              </blockquote>
-            );
-          })}
-        </div>
-      )}
-    </section>
   );
 }
 
 type Outcome = { endpoint: "ask"; data: AskResponse } | { endpoint: "multidoc"; data: MultiDocResponse };
 
 function ResultView({ result }: { result: MultiDocResponse }) {
-  if (result.mode === "answer") return <AnswerView result={result} />;
+  if (result.mode === "answer") {
+    return result.result ? <AnswerView answer={result.result.answer} citations={result.result.citations} /> : null;
+  }
   if (result.mode === "compare") return <CompareView result={result} />;
   if (result.mode === "contradictions") return <ContradictionsView result={result} />;
   return <ObligationsView result={result} />;
@@ -237,7 +207,7 @@ export default function AskPage() {
     ]).then(async ([p, d]) => {
       setProjects(p.ok ? ((await p.json()) as Project[]) : []);
       setDocs(d.ok ? ((await d.json()) as DocItem[]) : []);
-      if (!p.ok || !d.ok) setError("No se pudieron cargar los proyectos o documentos para elegir el alcance.");
+      if (!p.ok || !d.ok) setError("No se pudieron cargar tus proyectos o documentos. Recarga la página para elegir dónde buscar.");
     });
   }, [orgId]);
 
@@ -279,7 +249,7 @@ export default function AskPage() {
             : { endpoint: "multidoc", data: data as MultiDocResponse },
         );
       } catch {
-        setError("No se pudo conectar con el servidor.");
+        setError("No hubo conexión con el servidor. Prueba de nuevo.");
       } finally {
         setBusy(false);
       }
@@ -292,6 +262,7 @@ export default function AskPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
+          <p>Entra a tu cuenta para preguntarles a tus documentos.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -300,20 +271,19 @@ export default function AskPage() {
     );
   }
 
-  const modeHint = MODE_OPTIONS.find((m) => m.value === mode)?.hint;
   // A comparison that abstains still shows its columns: each says which document had no evidence.
   const result = outcome?.endpoint === "multidoc" ? outcome.data : null;
   const showFindings = result !== null && (!result.abstained || result.mode === "compare");
+  const needsScope = mode !== "answer" && scope.kind === "organization";
 
   return (
     <AppShell current="assistant" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
-        eyebrow="Consulta directa"
-        title="Búsqueda y respuesta con citas"
-        description="Pregunta sobre uno o varios documentos: respuesta, comparación, contradicciones u obligaciones. Cada afirmación lleva su cita."
+        title="Consulta rápida"
+        description="Una pregunta suelta, que no queda en una conversación. Para seguir preguntando sobre lo mismo, usa Preguntar."
         actions={
-          <Link href="/assistant" className="btn">
-            Ir a DocMind Assistant
+          <Link href="/assistant" className="btn btn-secondary">
+            Ir a Preguntar
           </Link>
         }
       />
@@ -325,47 +295,53 @@ export default function AskPage() {
       )}
 
       <div className="stack">
-        <section className="panel">
-          <form onSubmit={submit} className="stack">
-            <label>
-              Pregunta sobre tus documentos
-              <textarea
-                rows={3}
-                value={question}
-                maxLength={500}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ej. ¿Cuál es el plazo de pago y vigencia establecidos en el contrato?"
-                required
-              />
-            </label>
+        <form onSubmit={submit} className="ask-form">
+          <label className="ask-question">
+            Pregunta sobre tus documentos
+            <textarea
+              rows={2}
+              value={question}
+              maxLength={500}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="¿Con cuánto tiempo hay que avisar para no renovar?"
+              required
+            />
+          </label>
 
-            <div className="grid-2">
-              <label>
-                Modo
-                <select value={mode} onChange={(e) => setMode(e.target.value as MultiDocMode)}>
-                  {MODE_OPTIONS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-                {modeHint && <small>{modeHint}</small>}
+          <fieldset className="ask-modes">
+            <legend>Qué necesitas</legend>
+            {MODE_OPTIONS.map((m) => (
+              <label key={m.value} className="inline-check">
+                <input
+                  type="radio"
+                  name="ask-mode"
+                  value={m.value}
+                  checked={mode === m.value}
+                  onChange={() => setMode(m.value)}
+                />
+                <span>
+                  <strong>{MODES[m.value].label}</strong>
+                  <span className="quiet">{MODES[m.value].hint}</span>
+                </span>
               </label>
-              <label>
-                Alcance
-                <select value={scope.kind} onChange={(e) => setScopeKind(e.target.value as ScopeKind)}>
-                  {SCOPE_OPTIONS.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            ))}
+          </fieldset>
+
+          <div className="ask-scope">
+            <label>
+              Dónde buscar
+              <select value={scope.kind} onChange={(e) => setScopeKind(e.target.value as ScopeKind)}>
+                {SCOPE_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {SCOPES[s.value]}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             {(scope.kind === "project" || scope.kind === "documents") && (
               <label>
-                Proyecto{scope.kind === "documents" ? " (opcional, filtra la lista)" : ""}
+                {scope.kind === "project" ? "Proyecto" : "Ver solo los de un proyecto"}
                 <select
                   value={scope.projectId}
                   onChange={(e) => setScope((s) => ({ ...s, projectId: e.target.value, documentIds: [] }))}
@@ -378,28 +354,6 @@ export default function AskPage() {
                   ))}
                 </select>
               </label>
-            )}
-
-            {scope.kind === "documents" && (
-              <fieldset className="stack" style={{ gap: 6 }}>
-                <legend>
-                  Documentos ({scope.documentIds.length}/{MAX_SCOPE_DOCUMENTS})
-                </legend>
-                {pickable.length === 0 && <small>No hay documentos para elegir.</small>}
-                <div style={{ maxHeight: 220, overflowY: "auto" }} className="stack">
-                  {pickable.map((d) => (
-                    <label key={d.id} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                      <input
-                        type="checkbox"
-                        checked={scope.documentIds.includes(d.id)}
-                        disabled={!scope.documentIds.includes(d.id) && scope.documentIds.length >= MAX_SCOPE_DOCUMENTS}
-                        onChange={() => setScope((s) => ({ ...s, documentIds: toggleDocument(s.documentIds, d.id) }))}
-                      />
-                      {d.filename}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
             )}
 
             {scope.kind === "tag" && (
@@ -421,9 +375,9 @@ export default function AskPage() {
 
             {scope.kind === "category" && (
               <label>
-                Categoría
+                Tipo de documento
                 <select value={scope.category} onChange={(e) => setScope((s) => ({ ...s, category: e.target.value }))}>
-                  <option value="">Elige una categoría</option>
+                  <option value="">Elige un tipo</option>
                   {categories.map((c) => (
                     <option key={c} value={c}>
                       {translateCategory(c)}
@@ -432,32 +386,63 @@ export default function AskPage() {
                 </select>
               </label>
             )}
+          </div>
 
-            <div className="toolbar">
-              <button type="submit" disabled={busy || !orgId || Boolean(blocker)}>
-                {busy ? "Consultando..." : "Consultar documentos"}
-              </button>
-              {blocker && question.trim().length >= 3 && <small>{blocker}</small>}
-            </div>
-          </form>
-        </section>
+          {scope.kind === "documents" && (
+            <fieldset>
+              <legend>
+                Documentos elegidos: {scope.documentIds.length} de {MAX_SCOPE_DOCUMENTS} como máximo
+              </legend>
+              {pickable.length === 0 ? (
+                <p>No hay documentos para elegir.</p>
+              ) : (
+                <div className="ask-picks">
+                  {pickable.map((d) => (
+                    <label key={d.id} className="inline-check">
+                      <input
+                        type="checkbox"
+                        checked={scope.documentIds.includes(d.id)}
+                        disabled={!scope.documentIds.includes(d.id) && scope.documentIds.length >= MAX_SCOPE_DOCUMENTS}
+                        onChange={() => setScope((s) => ({ ...s, documentIds: toggleDocument(s.documentIds, d.id) }))}
+                      />
+                      <span>{d.filename}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+          )}
 
-        {outcome?.endpoint === "ask" && <AskResultView result={outcome.data} />}
+          <div className="toolbar">
+            <button type="submit" disabled={busy || !orgId || Boolean(blocker)}>
+              {busy ? "Buscando en los documentos" : "Consultar documentos"}
+            </button>
+            {blocker && question.trim().length >= 3 && (
+              <span>
+                {needsScope ? "Para esto elige primero dónde buscar: un proyecto, una etiqueta, un tipo o documentos." : blocker}
+              </span>
+            )}
+          </div>
+        </form>
+
+        {outcome?.endpoint === "ask" && (
+          <section className="panel stack" aria-live="polite">
+            <ResultHead heading={MODES.answer.heading} abstained={outcome.data.abstained} />
+            <AnswerView answer={outcome.data.answer} citations={outcome.data.citations} />
+          </section>
+        )}
 
         {result && (
           <section className="panel stack" aria-live="polite">
-            <div className="section-head">
-              <h2>{resultHeading(result.mode)}</h2>
-              <Badge tone={result.abstained ? "warn" : "ok"}>
-                {result.abstained ? "Evidencia insuficiente" : "Con respaldo documental"}
-              </Badge>
-            </div>
+            <ResultHead heading={MODES[result.mode].heading} abstained={result.abstained} />
             {result.abstained && result.message && <p>{result.message}</p>}
             {showFindings && <ResultView result={result} />}
             {Boolean(result.dropped_claims) && (
-              <small>
-                Se descartaron {result.dropped_claims} afirmación(es) que no se pudieron verificar en los documentos.
-              </small>
+              <p className="quiet">
+                {result.dropped_claims === 1
+                  ? "Se dejó fuera una afirmación que no se pudo comprobar en los documentos."
+                  : `Se dejaron fuera ${result.dropped_claims} afirmaciones que no se pudieron comprobar en los documentos.`}
+              </p>
             )}
           </section>
         )}
