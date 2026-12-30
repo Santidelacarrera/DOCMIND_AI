@@ -5,7 +5,7 @@ const org = (id) => async (p) => {
 const cors = { "access-control-allow-origin": "http://localhost:3000", "access-control-allow-credentials": "true" };
 const responde = (p, glob, status, body) =>
   p.route(glob, (r) => (r.request().method() === "OPTIONS" ? r.fallback() : r.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) })));
-export const pages = [
+const todas = [
   { name: "ajustes", path: "/settings" },
   { name: "ajustes-codigo", path: "/settings", do: async (p) => { await p.getByRole("button", { name: "Activar la verificación" }).click(); await p.getByText("La app me pide una dirección").click(); await p.getByText("Cambiar contraseña").click(); } },
   { name: "ajustes-vacio", path: "/settings", do: async (p) => { await org("o2")(p); await p.getByRole("button", { name: "Cerrar todas mis sesiones" }).click(); } },
@@ -31,3 +31,16 @@ export const pages = [
   { name: "privacidad-borrar", path: "/privacy", full: false, do: async (p) => { await org("o1")(p); await p.getByRole("button", { name: "Borrar mi historial" }).click(); } },
   { name: "privacidad-publica", path: "/privacy", do: async (p) => { await responde(p, "**/api/v1/organizations", 401, { detail: "NOT_AUTHENTICATED" }); await p.reload({ waitUntil: "networkidle" }); } },
 ];
+// Palabras visibles de la hoja (sin el menú), para comparar antes y después.
+const cuenta = (p) => p.evaluate(() => {
+  const root = document.querySelector("main") ?? document.querySelector(".auth-card");
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n = 0;
+  while (w.nextNode()) {
+    const el = w.currentNode.parentElement;
+    if (el.closest(".sr-only, option:not(:checked)") || !(el.closest("select") ?? el).checkVisibility()) continue;
+    n += (w.currentNode.data.match(/[\p{L}\p{N}]\S*/gu) ?? []).length;
+  }
+  return n;
+});
+export const pages = todas.map((pg) => ({ ...pg, do: async (p, size) => { await pg.do?.(p, size); await p.waitForTimeout(400); console.log("PALABRAS", pg.name, size, await cuenta(p)); } }));

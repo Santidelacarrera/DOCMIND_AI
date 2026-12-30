@@ -17,7 +17,7 @@ const POLICY = {
   retention: { deleted_documents_days: 30, live_documents_days: 0, conversations_days: 90, agent_plans_days: 30, automation_runs_days: 90 },
   third_party_ai_transfer_warning: true, third_party_ai_transfer_note: "LLM_PROVIDER=gemini (Google AI Studio) is suitable for synthetic/staging data",
 };
-const mem = (id, text, created_at) => ({ id, project_id: null, category: "preference", text, summary: text, confidence: 0.9, created_at, updated_at: created_at });
+const mem = (id, text, created_at) => ({ id, project_id: null, category: "preference", text, confidence: 0.9, created_at, updated_at: created_at });
 export function fixtures(path, q, method) {
   const is = (re) => re.test(path);
   const org = q.get("organization_id");

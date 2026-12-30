@@ -184,7 +184,11 @@ export default function SettingsPage() {
       tell(
         "sesiones",
         <>
-          Cerramos todas tus sesiones, también esta. Para seguir trabajando, <Link href="/login" className="back-link">inicia sesión</Link>.
+          Cerramos todas tus sesiones, también esta. Para seguir trabajando,{" "}
+          <Link href="/login" className="back-link">
+            inicia sesión
+          </Link>
+          .
         </>,
       );
     } else {

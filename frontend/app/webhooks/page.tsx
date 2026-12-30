@@ -26,7 +26,7 @@ type Project = { id: string; name: string };
 
 const EVENTS: Array<{ id: string; label: string; short: string }> = [
   { id: "document.completed", label: "Se terminó de leer un documento", short: "se termina de leer un documento" },
-  { id: "document.failed", label: "Un documento no se pudo leer", short: "uno no se puede leer" },
+  { id: "document.failed", label: "Un documento no se pudo leer", short: "un documento no se puede leer" },
 ];
 
 const URL_ERRORS: Record<string, string> = {
@@ -214,7 +214,8 @@ export default function WebhooksPage() {
                           Avisa cuando{" "}
                           {EVENTS.filter((ev) => h.events.includes(ev.id))
                             .map((ev) => ev.short)
-                            .join(" y cuando ")}
+                            .join(" y cuando ")
+                            .replace("cuando un documento no", "cuando uno no")}
                         </span>
                         <span className="quiet">{scope(h.project_ids)}</span>
                       </div>
