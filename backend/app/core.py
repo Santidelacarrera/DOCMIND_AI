@@ -1,8 +1,9 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -191,6 +192,11 @@ class Settings(BaseSettings):
         # ``ASK_MIN_SEMANTIC_SIMILARITY=`` in an env file means "use the calibrated value".
         return None if isinstance(value, str) and not value.strip() else value
 
+    @field_validator("terms_version", "terms_url", "privacy_url", "support_email", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return (value.strip() or None) if isinstance(value, str) else value
+
     # ---- Retention ---------------------------------------------------------------
     # Soft-deleted documents (and every derived record) are hard-deleted after this
     # many days. 0 = purge on the next retention run.
@@ -236,6 +242,18 @@ class Settings(BaseSettings):
     password_reset_expiry_minutes: int = Field(default=30, ge=5, le=1440)
     frontend_base_url: str = "http://localhost:3000"
 
+    # ---- Registration, terms and support -------------------------------------
+    # invitation: only someone holding a valid invitation may register, and nobody creates
+    # organizations from the app (an operator does, scripts/invite_customer.py).
+    registration_mode: Literal["open", "invitation"] = "open"
+    # Terms a new person must accept, by version, and where the approved texts are published. The app
+    # holds no legal text of its own. Empty version = registration asks for nothing.
+    terms_version: str | None = Field(default=None, max_length=64)
+    terms_url: str | None = None
+    privacy_url: str | None = None
+    # Shown in the web app and in the emails. Empty = no support contact.
+    support_email: EmailStr | None = None
+
     # ---- Enterprise Agent & Multimodal Feature Flags ------------------------
     feature_agent_enabled: bool = True
     feature_voice_enabled: bool = True
@@ -273,6 +291,13 @@ class Settings(BaseSettings):
         production = self.is_production
         if self.rls_enforced and not self.database_system_url:
             raise ValueError("RLS_ENFORCED=true needs DATABASE_SYSTEM_URL (docmind_system) for maintenance tasks")
+        links = {"TERMS_URL": self.terms_url, "PRIVACY_URL": self.privacy_url}
+        if self.terms_version and not all(links.values()):
+            raise ValueError("TERMS_VERSION needs TERMS_URL and PRIVACY_URL")
+        schemes = {"https"} if production else {"http", "https"}
+        for name, url in links.items():
+            if url and (urlsplit(url).scheme not in schemes or not urlsplit(url).hostname):
+                raise ValueError(f"{name} must be an absolute URL (https:// in staging/production)")
         if production:
             required = {
                 "DATABASE_URL": self.database_url,

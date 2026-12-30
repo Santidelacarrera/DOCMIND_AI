@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import Brand from "../../../components/Brand";
+import SupportContact from "../../../components/SupportContact";
 import { AlertBanner } from "../../../components/ui";
 import { api } from "../../../lib/api";
+import { acceptErrorMessage, loginForInvitationPath, registerWithInvitationPath } from "../../../lib/publicConfig";
 import { setStoredOrgId } from "../../../lib/workspace";
 
 function AcceptInvitationInner() {
@@ -15,6 +17,7 @@ function AcceptInvitationInner() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const invitationToken = token.trim();
 
   async function accept(e: FormEvent) {
     e.preventDefault();
@@ -22,16 +25,17 @@ function AcceptInvitationInner() {
     setMessage(null);
     setBusy(true);
     try {
-      const res = await api(`/api/v1/invitations/accept?token=${encodeURIComponent(token.trim())}`, {
+      const res = await api("/api/v1/invitations/accept", {
         method: "POST",
+        body: JSON.stringify({ token: invitationToken }),
       });
       if (res.status === 401) {
-        setError("Debes iniciar sesión con el correo invitado antes de aceptar la invitación.");
+        setError("Primero crea tu cuenta o inicia sesión con el correo donde recibiste la invitación.");
         return;
       }
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        setError(body.detail || "No se pudo aceptar la invitación.");
+        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+        setError(acceptErrorMessage(body.detail));
         return;
       }
       const data = (await res.json()) as { organization_id?: string };
@@ -54,9 +58,21 @@ function AcceptInvitationInner() {
         <div>
           <h1>Aceptar invitación</h1>
           <p style={{ marginTop: 4, fontSize: 13 }}>
-            Únete a una organización existente ingresando el token de invitación mientras tienes sesión activa.
+            Si aún no tienes cuenta, créala con el correo donde recibiste la invitación y entrarás directo a la
+            organización. Si ya tienes una, inicia sesión y acéptala aquí.
           </p>
         </div>
+
+        {invitationToken && (
+          <div className="toolbar">
+            <Link href={registerWithInvitationPath(invitationToken)} className="btn">
+              Crear mi cuenta
+            </Link>
+            <Link href={loginForInvitationPath(invitationToken)} className="btn btn-secondary">
+              Ya tengo cuenta
+            </Link>
+          </div>
+        )}
 
         <form onSubmit={accept}>
           <label>
@@ -69,7 +85,7 @@ function AcceptInvitationInner() {
               required
             />
           </label>
-          <button type="submit" disabled={busy || !token.trim()}>
+          <button type="submit" disabled={busy || !invitationToken}>
             {busy ? "Validando..." : "Unirme a la organización"}
           </button>
         </form>
@@ -85,6 +101,7 @@ function AcceptInvitationInner() {
             Ir al panel
           </Link>
         </div>
+        <SupportContact />
       </div>
     </div>
   );
