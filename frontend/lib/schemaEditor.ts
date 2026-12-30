@@ -41,19 +41,19 @@ export const KIND_LABELS: Record<FieldKind, string> = {
   date: "Fecha",
   rut: "RUT",
   boolean: "Sí / No",
-  choice: "Lista de opciones",
-  list: "Lista de objetos",
-  custom: "Avanzado (JSON)",
+  choice: "Una de varias opciones",
+  list: "Tabla con varias filas",
+  custom: "Definido en JSON",
 };
 
 export const NORMALIZER_LABELS: Record<Normalizer, string> = {
-  "": "Sin normalizar",
-  trim: "Quitar espacios sobrantes",
-  upper: "MAYÚSCULAS",
-  lower: "minúsculas",
-  rut: "RUT canónico (12345678-5)",
-  amount: "Monto como número",
-  date: "Fecha ISO (AAAA-MM-DD)",
+  "": "Como viene en el documento",
+  trim: "Sin espacios de más",
+  upper: "Todo en mayúsculas",
+  lower: "Todo en minúsculas",
+  rut: "RUT sin puntos y con guion",
+  amount: "Como número, sin signo ni puntos",
+  date: "Como fecha completa: año, mes y día",
 };
 
 // Normalizaciones que el servidor acepta (app/schema_keywords.py) según el tipo del campo.
@@ -419,15 +419,15 @@ export function hasNestedRepeat(pattern: string): boolean {
 }
 
 function patternError(pattern: string): string | null {
-  if (pattern.length > MAX_PATTERN_LENGTH) return `El patrón supera ${MAX_PATTERN_LENGTH} caracteres.`;
-  if (/\\[pP]\{/.test(pattern)) return "El servidor valida con Python, que no acepta \\p{...}. Usa una clase como [A-Za-zÁÉÍÓÚÑáéíóúñ].";
+  if (pattern.length > MAX_PATTERN_LENGTH) return `La expresión regular supera los ${MAX_PATTERN_LENGTH} caracteres.`;
+  if (/\\[pP]\{/.test(pattern)) return "Aquí no se acepta \\p{...}. Usa una clase como [A-Za-zÁÉÍÓÚÑáéíóúñ].";
   try {
     new RegExp(pattern);
   } catch {
-    return "El patrón no es una expresión regular válida.";
+    return "La expresión regular tiene un error.";
   }
   if (hasNestedRepeat(pattern)) {
-    return "El patrón repite algo que ya se repite, como (a+)+: puede tardar demasiado y el servidor lo rechaza.";
+    return "La expresión regular repite algo que ya se repite, como (a+)+: tardaría demasiado y no se acepta.";
   }
   return null;
 }
@@ -439,9 +439,9 @@ function validateList(fields: EditorField[], prefix: string, topLevel: boolean, 
     const path = prefix ? `${prefix}.${field.name || "?"}` : field.name;
     const add = (message: string) => errors.push({ field: root || null, path, message });
     if (!NAME_RE.test(field.name)) {
-      add("El nombre debe empezar con letra o _, y tener solo letras sin tilde, números y _ (máx. 64).");
+      add("El nombre interno empieza con letra y lleva solo letras sin tilde, números y _ (hasta 64), por ejemplo monto_total.");
     } else if (seen.has(field.name)) {
-      add("Ya hay otro campo con este nombre.");
+      add("Ya hay otro dato con este nombre interno.");
     }
     seen.add(field.name);
     if (field.kind === "custom") continue;
@@ -451,15 +451,15 @@ function validateList(fields: EditorField[], prefix: string, topLevel: boolean, 
     }
     const min = field.minimum.trim() ? numberOrUndefined(field.minimum) : null;
     const max = field.maximum.trim() ? numberOrUndefined(field.maximum) : null;
-    if (min === undefined || max === undefined) add("Mínimo y máximo deben ser números.");
+    if (min === undefined || max === undefined) add("El mínimo y el máximo deben ser números.");
     else if (min !== null && max !== null && min > max) add("El mínimo no puede ser mayor que el máximo.");
     for (const [value, label] of [
       [field.maxLength, "El largo máximo"],
-      [field.maxItems, "El máximo de elementos"],
+      [field.maxItems, "El máximo de filas"],
     ] as const) {
       if (value.trim()) {
         const n = intOrUndefined(value);
-        if (n === undefined || n < 0) add(`${label} debe ser un entero mayor o igual a 0.`);
+        if (n === undefined || n < 0) add(`${label} debe ser un número entero, de 0 en adelante.`);
       }
     }
     if (field.minConfidence.trim()) {
@@ -467,7 +467,7 @@ function validateList(fields: EditorField[], prefix: string, topLevel: boolean, 
       if (c === undefined || c < 0 || c > 1) add("La confianza mínima va de 0 a 1 (por ejemplo 0,85).");
     }
     if (field.normalize && !NORMALIZERS_BY_KIND[field.kind].includes(field.normalize)) {
-      add("Esa normalización no sirve para este tipo de campo.");
+      add("Esa forma de guardar no sirve para este tipo de dato.");
     }
     if (field.kind === "choice") {
       const options = field.options.map((o) => o.trim()).filter(Boolean);
@@ -475,8 +475,8 @@ function validateList(fields: EditorField[], prefix: string, topLevel: boolean, 
       if (new Set(options).size !== options.length) add("Hay opciones repetidas.");
     }
     if (field.kind === "list") {
-      if (field.items.length === 0) add("Una lista de objetos necesita al menos un subcampo.");
-      if (field.items.some((item) => item.kind === "list")) add("Una lista no puede contener otra lista.");
+      if (field.items.length === 0) add("Una tabla necesita al menos una columna.");
+      if (field.items.some((item) => item.kind === "list")) add("Una tabla no puede llevar otra tabla adentro.");
       validateList(field.items, path, false, errors);
     }
   }
@@ -486,13 +486,13 @@ function validateList(fields: EditorField[], prefix: string, topLevel: boolean, 
 export function validateModel(model: EditorModel): FieldError[] {
   const errors: FieldError[] = [];
   if (model.fields.length === 0) {
-    errors.push({ field: null, path: "", message: "Agrega al menos un campo." });
+    errors.push({ field: null, path: "", message: "Agrega al menos un dato." });
     return errors;
   }
   validateList(model.fields, "", true, errors);
   const size = new TextEncoder().encode(JSON.stringify(modelToSchema(model))).length;
   if (size > MAX_SCHEMA_BYTES) {
-    errors.push({ field: null, path: "", message: `El esquema pesa ${size} bytes; el máximo es ${MAX_SCHEMA_BYTES}.` });
+    errors.push({ field: null, path: "", message: `La lista es demasiado grande: pesa ${size} bytes y el máximo es ${MAX_SCHEMA_BYTES}.` });
   }
   return errors;
 }
@@ -504,22 +504,22 @@ export type ServerProblem = { field: string | null; problem: string };
 /** Explica en español el motivo que da el servidor (app/routers/schemas.py, app/validation.py). */
 export function explainProblem(problem: string): string {
   const known: Array<[RegExp, string]> = [
-    [/nested unbounded repeats|longer than \d+ characters/, "El patrón es muy largo o repite algo que ya se repite, como (a+)+."],
+    [/nested unbounded repeats|longer than \d+ characters/, "La expresión regular es muy larga o repite algo que ya se repite, como (a+)+."],
     [/x-min-confidence/, "La confianza mínima debe ser un número de 0 a 1."],
-    [/x-normalize must be/, "Esa normalización no existe."],
-    [/only allowed on a top-level field/, "La confianza mínima y la normalización solo van en campos de primer nivel."],
+    [/x-normalize must be/, "Esa forma de guardar no existe."],
+    [/only allowed on a top-level field/, "La confianza mínima y la forma de guardar no van en las columnas de una tabla."],
     [/reference outside the schema/, "Usa una referencia ($ref) que no apunta dentro del esquema."],
     [/reference loop/, "Tiene una referencia circular."],
     [/\$id, \$anchor or \$dynamicAnchor/, "Usa $id, $anchor o $dynamicAnchor, que no se permiten."],
-    [/nested deeper than|too deeply nested/, "Está anidado demasiado profundo."],
-    [/unfolds into more than/, "Sus referencias se despliegan en demasiados subesquemas."],
-    [/larger than \d+ bytes/, "El esquema supera los 64 KiB."],
-    [/not an object schema/, "La raíz del esquema debe ser un objeto."],
-    [/pattern check failed|format check failed/, "El patrón no compila en Python."],
+    [/nested deeper than|too deeply nested/, "Tiene demasiados niveles, uno dentro de otro."],
+    [/unfolds into more than/, "Sus referencias ($ref) abren demasiadas partes."],
+    [/larger than \d+ bytes/, "La lista supera los 64 KB."],
+    [/not an object schema/, "El JSON debe partir con un objeto (type: object)."],
+    [/pattern check failed|format check failed/, "La expresión regular tiene un error."],
     [/not valid JSON Schema/, "No es un JSON Schema válido."],
   ];
   for (const [re, message] of known) if (re.test(problem)) return message;
-  return `El servidor lo rechazó: ${problem}`;
+  return `No se aceptó: ${problem}`;
 }
 
 /** Errores del servidor repartidos por campo; los que no nombran campo van en `general`. */

@@ -3,13 +3,36 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
-import { formatDateTimeCL, translateRole } from "../../lib/format";
+import { count } from "../../lib/fieldLabels";
+import { formatDateCL, translateRole } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import "./members.css";
 
-type Member = { user_id: string; email: string; role: string; created_at: string };
-type Invitation = { id: string; email: string; role: string; status: string; created_at: string };
+type Member = { user_id: string; email: string; role: string; created_at?: string };
+type Invitation = { id: string; email: string; role: string; status: string; created_at: string; expires_at?: string };
+
+const INVITATION_STATUS: Record<string, string> = {
+  PENDING: "Esperando respuesta",
+  ACCEPTED: "Aceptada",
+  REVOKED: "Anulada",
+};
+
+// Codes of /members and /invitations, in words.
+const ERRORS: Record<string, string> = {
+  ALREADY_MEMBER: "Esa persona ya está en la oficina.",
+  INVITATION_ALREADY_PENDING: "Ya le mandaste una invitación y todavía no responde.",
+  LAST_OWNER: "Tiene que quedar al menos un propietario. Nombra a otro antes de hacer este cambio.",
+  OWNER_REQUIRED: "Solo un propietario puede nombrar, cambiar o quitar a otro propietario.",
+  MEMBER_NOT_FOUND: "Esa persona ya no está en la oficina.",
+  QUOTA_EXCEEDED: "Tu plan no permite más personas. Puedes cambiarlo en Plan y facturación.",
+};
+
+function errorText(detail: unknown, fallback: string): string {
+  if (typeof detail !== "string" || !detail) return fallback;
+  return ERRORS[detail] ?? `${fallback} (${detail})`;
+}
 
 export default function MembersPage() {
   const { orgs, orgId, ready, authenticated, selectOrg } = useWorkspace();
@@ -18,6 +41,7 @@ export default function MembersPage() {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("MEMBER");
+  const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,6 +60,7 @@ export default function MembersPage() {
       api(`/api/v1/members?organization_id=${orgId}`),
       api(`/api/v1/invitations?organization_id=${orgId}`),
     ]);
+    setLoaded(true);
     if (mRes.ok) setMembers((await mRes.json()) as Member[]);
     if (iRes.ok) setInvitations((await iRes.json()) as Invitation[]);
   }, [orgId]);
@@ -54,15 +79,15 @@ export default function MembersPage() {
       body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
     });
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo emitir la invitación.");
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      setError(errorText(body.detail, "No se pudo mandar la invitación."));
       return;
     }
     const created = (await res.json()) as { token?: string; email?: string };
     setInviteEmail("");
     setNotice(
       created.token
-        ? `Invitación emitida para ${created.email}. Token sandbox: ${created.token}`
+        ? `Invitación creada para ${created.email}. Código de prueba: ${created.token}`
         : `Invitación enviada a ${created.email}.`,
     );
     await load();
@@ -76,11 +101,11 @@ export default function MembersPage() {
       { method: "PATCH" },
     );
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo cambiar el rol.");
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      setError(errorText(body.detail, "No se pudo cambiar el rol."));
       return;
     }
-    setNotice("Rol actualizado.");
+    setNotice("Rol cambiado.");
     await load();
   }
 
@@ -89,11 +114,11 @@ export default function MembersPage() {
     setError(null);
     const res = await api(`/api/v1/members/${userId}?organization_id=${orgId}`, { method: "DELETE" });
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo quitar al miembro.");
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      setError(errorText(body.detail, "No se pudo quitar a esa persona."));
       return;
     }
-    setNotice("Miembro desvinculado de la organización.");
+    setNotice("Listo: esa persona ya no puede entrar a esta oficina.");
     await load();
   }
 
@@ -101,7 +126,7 @@ export default function MembersPage() {
     if (!orgId) return;
     const res = await api(`/api/v1/invitations/${id}?organization_id=${orgId}`, { method: "DELETE" });
     if (res.ok) {
-      setNotice("Invitación revocada.");
+      setNotice("Invitación anulada.");
       await load();
     }
   }
@@ -121,122 +146,138 @@ export default function MembersPage() {
 
   return (
     <AppShell current="members" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Control de acceso RBAC"
-        title="Miembros e invitaciones"
-        description="Administra usuarios autorizados, asigna roles de mínimo privilegio y emite invitaciones con vencimiento."
-      />
+      <PageHeader title="Personas" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
-      )}
+      {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
 
-      <div className="grid-2">
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Miembros activos</h2>
-            <Badge>{members.length}</Badge>
-          </div>
-          {members.length === 0 ? (
-            <EmptyState
-              title="Sin miembros visibles"
-              description="Solo los miembros con permisos de administración pueden gestionar usuarios."
-            />
-          ) : (
-            <ul className="clean-list">
-              {members.map((m) => (
-                <li key={m.user_id}>
-                  <div>
-                    <strong>{m.email}</strong>
-                    <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                      Rol: {translateRole(m.role)} · Desde {formatDateTimeCL(m.created_at)}
-                    </div>
-                  </div>
-                  <div className="toolbar">
-                    <select
-                      aria-label={`Rol de ${m.email}`}
-                      value={m.role}
-                      onChange={(e) => void updateRole(m.user_id, e.target.value)}
-                      style={{ width: 140 }}
-                    >
-                      <option value="OWNER">Propietario</option>
-                      <option value="ADMIN">Administrador</option>
-                      <option value="MEMBER">Miembro</option>
-                      <option value="VIEWER">Lector</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      style={{ color: "var(--danger)" }}
-                      onClick={() => void removeMember(m.user_id)}
-                    >
-                      Quitar
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="panel stack">
-          <h2>Invitar nuevo usuario</h2>
+      <div className="stack">
+        <section className="card members-invite" aria-labelledby="members-invite-title">
+          <h2 id="members-invite-title">Invita a alguien de la oficina</h2>
           <form onSubmit={sendInvite}>
             <label>
-              Correo electrónico corporativo
+              Su correo
               <input
                 type="email"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="colega@empresa.cl"
+                placeholder="colega@oficina.cl"
                 required
               />
             </label>
             <label>
-              Rol inicial
+              Entra como
               <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
-                <option value="VIEWER">Lector (solo lectura)</option>
-                <option value="MEMBER">Miembro (cargar, revisar y consultar)</option>
-                <option value="ADMIN">Administrador (gestión de usuarios y API)</option>
+                <option value="VIEWER">Lector</option>
+                <option value="MEMBER">Miembro</option>
+                <option value="ADMIN">Administrador</option>
               </select>
             </label>
             <button type="submit">Enviar invitación</button>
           </form>
+          <details>
+            <summary>Qué puede hacer cada rol</summary>
+            <dl className="members-roles">
+              <dt>Lector</dt>
+              <dd>Lee y consulta, nada más.</dd>
+              <dt>Miembro</dt>
+              <dd>Además sube documentos, revisa y corrige.</dd>
+              <dt>Administrador</dt>
+              <dd>Además invita y quita personas, y maneja las claves de API.</dd>
+              <dt>Propietario</dt>
+              <dd>Todo lo anterior, y es el único que puede nombrar o quitar a otro propietario.</dd>
+            </dl>
+            <p>
+              Un lector o un miembro ve solo los proyectos que le abras en <Link href="/projects">Proyectos</Link>.
+            </p>
+          </details>
+        </section>
 
-          <div className="section-head" style={{ marginTop: 8 }}>
-            <h2>Invitaciones emitidas</h2>
-            <Badge>{invitations.length}</Badge>
+        <section className="stack" aria-labelledby="members-list-title">
+          <div className="section-head">
+            <h2 id="members-list-title">
+              {!loaded
+                ? "Buscando a las personas"
+                : members.length === 0
+                  ? "Quién entra a esta oficina"
+                  : `${count(members.length, "persona entra", "personas entran")} a esta oficina`}
+            </h2>
           </div>
-          {invitations.length === 0 ? (
-            <p style={{ fontSize: 13, color: "var(--ink-tertiary)" }}>Sin invitaciones recientes.</p>
-          ) : (
-            <ul className="clean-list">
-              {invitations.map((inv) => (
-                <li key={inv.id}>
+          {loaded && members.length === 0 && (
+            <EmptyState
+              title="No puedes ver esta lista"
+              description="Solo un propietario o un administrador ve quién entra y con qué rol. Pídele a uno que te ayude."
+            />
+          )}
+          {members.length > 0 && (
+            <ul className="clean-list members-list">
+              {members.map((m) => (
+                <li key={m.user_id}>
                   <div>
-                    <strong>{inv.email}</strong>
-                    <div style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                      {translateRole(inv.role)} · {inv.status}
-                    </div>
+                    <strong>{m.email}</strong>
+                    {m.email === userEmail && " (tú)"}
+                    {m.created_at && <div className="quiet">Desde el {formatDateCL(m.created_at)}</div>}
                   </div>
-                  {inv.status === "pending" && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      style={{ color: "var(--danger)" }}
-                      onClick={() => void revokeInvitation(inv.id)}
-                    >
-                      Revocar
-                    </button>
-                  )}
+                  <select
+                    aria-label={`Rol de ${m.email}`}
+                    value={m.role}
+                    onChange={(e) => void updateRole(m.user_id, e.target.value)}
+                  >
+                    <option value="OWNER">Propietario</option>
+                    <option value="ADMIN">Administrador</option>
+                    <option value="MEMBER">Miembro</option>
+                    <option value="VIEWER">Lector</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm danger"
+                    aria-label={`Quitar a ${m.email}`}
+                    onClick={() => void removeMember(m.user_id)}
+                  >
+                    Quitar
+                  </button>
                 </li>
               ))}
             </ul>
           )}
         </section>
+
+        {invitations.length > 0 && (
+          <section className="stack" aria-labelledby="members-invitations-title">
+            <div className="section-head">
+              <h2 id="members-invitations-title">Invitaciones</h2>
+            </div>
+            <ul className="clean-list">
+              {invitations.map((inv) => {
+                const status = inv.status.toUpperCase();
+                return (
+                  <li key={inv.id}>
+                    <div>
+                      <strong>{inv.email}</strong>
+                      <div className="quiet">
+                        {translateRole(inv.role)}, invitación del {formatDateCL(inv.created_at)}
+                        {status === "PENDING" && inv.expires_at && `, vence el ${formatDateCL(inv.expires_at)}`}
+                      </div>
+                    </div>
+                    <div className="toolbar">
+                      <span>{INVITATION_STATUS[status] ?? inv.status}</span>
+                      {inv.status === "pending" && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm danger"
+                          aria-label={`Anular la invitación a ${inv.email}`}
+                          onClick={() => void revokeInvitation(inv.id)}
+                        >
+                          Anular
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
       </div>
     </AppShell>
   );

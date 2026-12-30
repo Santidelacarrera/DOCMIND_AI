@@ -1,0 +1,255 @@
+/* A long page: what just happened stays in sight. */
+.schemas-messages {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 0;
+  background: var(--paper);
+}
+
+.schemas-messages:empty {
+  display: none;
+}
+
+.schemas-list {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.schemas-list li {
+  align-items: flex-start;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.schemas-list li:first-child {
+  padding-top: 11px;
+}
+
+.schemas-list li > :first-child {
+  flex: 1 1 380px;
+}
+
+.schemas-list strong {
+  font-size: 16.5px;
+}
+
+#schemas-editor-title:focus {
+  outline: none;
+}
+
+.schemas-templates {
+  margin-top: -8px;
+}
+
+.schemas-form {
+  gap: 24px;
+}
+
+.schemas-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.schemas-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 18px;
+}
+
+.schemas-save label {
+  flex: 0 1 340px;
+}
+
+.schemas-json {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  word-spacing: 0;
+}
+
+.schemas-problems {
+  padding: 8px 14px 10px;
+}
+
+.schemas-problems p {
+  color: inherit;
+}
+
+.schemas-advanced summary {
+  width: fit-content;
+  color: var(--pen);
+  font-weight: 700;
+}
+
+.schemas-advanced p {
+  margin: 12px 0;
+}
+
+.schemas-advanced pre {
+  max-height: 340px;
+  margin: 14px 0 0;
+  padding: 16px;
+  overflow: auto;
+  background: var(--surface-subtle);
+}
+
+.schemas-test select {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.schemas-verdict {
+  font-size: 17px;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.schemas-preview {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.schemas-preview li {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1.3fr);
+  align-items: start;
+  border-top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.schemas-preview li:first-child {
+  padding-top: 11px;
+}
+
+/* ---- Editor de la lista --------------------------------------------------- */
+.schemas-field {
+  gap: 14px;
+  padding: 16px 0 18px;
+  border-top: 1px solid var(--border-default);
+}
+
+.schemas-fields > .schemas-field:first-child {
+  border-top: 1.5px solid var(--ink-primary);
+}
+
+.schemas-field.wrong,
+.schemas-fields > .schemas-field.wrong:first-child {
+  border-top: 2px solid var(--danger);
+}
+
+.schemas-field-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr) auto auto;
+  gap: 12px 16px;
+  align-items: end;
+}
+
+.schemas-field-main .inline-check {
+  min-height: 42px;
+}
+
+.schemas-field-main .toolbar {
+  flex-wrap: nowrap;
+  min-height: 42px;
+}
+
+.schemas-field .btn-ghost:disabled {
+  background: transparent;
+}
+
+.schemas-columns > p {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.schemas-field-more > summary {
+  width: fit-content;
+  color: var(--pen);
+}
+
+.schemas-field-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px 18px;
+  align-items: end;
+  margin-top: 12px;
+}
+
+.schemas-field-options .full {
+  grid-column: 1 / -1;
+}
+
+.schemas-choice {
+  display: grid;
+  gap: 8px;
+  max-width: 520px;
+}
+
+.schemas-choice .toolbar {
+  flex-wrap: nowrap;
+}
+
+.schemas-choice input {
+  flex: 1;
+  min-width: 0;
+}
+
+.schemas-choice > button,
+.schemas-add {
+  justify-self: start;
+}
+
+.schemas-columns {
+  margin-left: 28px;
+}
+
+.schemas-field pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1000px) {
+  .schemas-field-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .schemas-field-main .toolbar {
+    grid-column: 1 / -1;
+    margin-left: -6px;
+  }
+
+  .schemas-preview li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+@media (max-width: 560px) {
+  .schemas-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* El dato ocupa el ancho; lo demás va de a dos. */
+  .schemas-field-main label:first-child:not(:nth-last-child(3)) {
+    grid-column: 1 / -1;
+  }
+
+  .schemas-field-main .toolbar {
+    grid-column: auto;
+    justify-self: end;
+    margin: 0 -6px 0 0;
+    gap: 0;
+  }
+
+  .schemas-save label {
+    flex-basis: 100%;
+  }
+
+  .schemas-columns {
+    margin-left: 12px;
+  }
+}
