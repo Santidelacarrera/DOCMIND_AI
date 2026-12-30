@@ -4,17 +4,22 @@ import Link from "next/link";
 import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/AppShell";
 import ExportButton from "../../components/ExportButton";
+import FilePicker from "../../components/FilePicker";
+import PaperIcon from "../../components/PaperIcon";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
   formatBytesCL,
   formatDateTimeCL,
-  formatNumberCL,
   translateCategory,
   translateStatus,
 } from "../../lib/format";
+import { count } from "../../lib/fieldLabels";
 import { useWorkspace } from "../../lib/workspace";
 import { documentFilterParams, documentsExportPath, LIST_EXPORT_FORMATS, type DocumentFilters } from "../../lib/exporting";
+
+// Excel first: it is what people take away.
+const LIST_FORMATS = [...LIST_EXPORT_FORMATS].sort((a, b) => Number(b.format === "xlsx") - Number(a.format === "xlsx"));
 
 type Project = { id: string; name: string; description: string | null };
 
@@ -48,12 +53,19 @@ type QueueUpload = {
   detail?: string;
 };
 
+const UPLOAD_STATE: Record<QueueUpload["state"], { label: string; tone: "ok" | "warn" | "danger" | "neutral" }> = {
+  pending: { label: "Listo para subir", tone: "neutral" },
+  uploading: { label: "Subiendo", tone: "neutral" },
+  done: { label: "Subido", tone: "ok" },
+  duplicate: { label: "Ya estaba", tone: "warn" },
+  error: { label: "No se subió", tone: "danger" },
+};
+
 function statusTone(status: string | null): "ok" | "warn" | "danger" | "neutral" {
   const s = (status || "").toUpperCase();
   if (s === "COMPLETED") return "ok";
   if (s === "FAILED" || s === "CANCELLED") return "danger";
-  if (["QUEUED", "PROCESSING", "OCR_PROCESSING", "EXTRACTING", "VALIDATING"].includes(s)) return "warn";
-  return "neutral";
+  return "neutral"; // still being read: nothing to look at yet
 }
 
 // Messages for the 422 codes of the extracted-value filters.
@@ -88,6 +100,7 @@ export default function DocumentsPage() {
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
 
+  const [loaded, setLoaded] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [queueStatus, setQueueStatus] = useState<QueueUpload[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -101,6 +114,14 @@ export default function DocumentsPage() {
         const me = (await res.json()) as { email?: string };
         if (me.email) setUserEmail(me.email);
       }
+    });
+  }, []);
+
+  // The quick search opens a project as /documents?project_id=...
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      const wanted = new URLSearchParams(window.location.search).get("project_id");
+      if (wanted) setFilterProject(wanted);
     });
   }, []);
 
@@ -143,6 +164,7 @@ export default function DocumentsPage() {
       api(`/api/v1/schemas?organization_id=${orgId}`),
     ]);
 
+    setLoaded(true);
     if (projRes.ok) {
       const list = (await projRes.json()) as Project[];
       setProjects(list);
@@ -207,7 +229,7 @@ export default function DocumentsPage() {
     ]);
   }
 
-  function handleDrop(e: DragEvent<HTMLDivElement>) {
+  function handleDrop(e: DragEvent<HTMLElement>) {
     e.preventDefault();
     setDragActive(false);
     appendFiles(e.dataTransfer.files);
@@ -252,10 +274,10 @@ export default function DocumentsPage() {
           const data = (await res.json().catch(() => ({}))) as { duplicate?: boolean; document_id?: string };
           if (data.duplicate) {
             dupCount += 1;
-            statuses[i] = { ...statuses[i], state: "duplicate", detail: "Ya existe en el proyecto" };
+            statuses[i] = { ...statuses[i], state: "duplicate", detail: "ya existe en el proyecto" };
           } else {
             okCount += 1;
-            statuses[i] = { ...statuses[i], state: "done", detail: "En cola de procesamiento" };
+            statuses[i] = { ...statuses[i], state: "done", detail: "se está leyendo" };
           }
         } else {
           const err = (await res.json().catch(() => ({}))) as { detail?: string };
@@ -269,7 +291,15 @@ export default function DocumentsPage() {
       }
 
       setNotice(
-        `Carga finalizada: ${okCount} archivo(s) ingresados${dupCount ? `, ${dupCount} duplicado(s) omitidos` : ""}.`,
+        okCount === files.length
+          ? `${count(okCount, "archivo subido", "archivos subidos")}. Ya se ${okCount === 1 ? "está" : "están"} leyendo.`
+          : [
+              count(okCount, "archivo subido", "archivos subidos"),
+              dupCount ? `${dupCount} ya ${dupCount === 1 ? "estaba" : "estaban"} en el proyecto` : "",
+              files.length - okCount - dupCount ? `${files.length - okCount - dupCount} con error` : "",
+            ]
+              .filter(Boolean)
+              .join(", ") + ".",
       );
       setFiles([]);
       await loadData();
@@ -282,10 +312,10 @@ export default function DocumentsPage() {
     if (!orgId) return;
     const res = await api(`/api/v1/documents/${id}/process?organization_id=${orgId}`, { method: "POST" });
     if (res.ok) {
-      setNotice("Reprocesamiento encolado.");
+      setNotice("El documento se está leyendo de nuevo.");
       await loadData();
     } else {
-      setError("No se pudo iniciar el reprocesamiento.");
+      setError("No se pudo volver a leer el documento. Prueba de nuevo en un momento.");
     }
   }
 
@@ -298,6 +328,16 @@ export default function DocumentsPage() {
     } else {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
       setError(body.detail || "No se pudo eliminar el documento.");
+    }
+  }
+
+  async function restoreDoc(id: string, filename: string) {
+    const res = await api(`/api/v1/documents/${id}/restore?organization_id=${orgId}`, { method: "POST" });
+    if (res.ok) {
+      setNotice(`Documento "${filename}" restaurado.`);
+      await loadData();
+    } else {
+      setError("No se pudo restaurar el documento.");
     }
   }
 
@@ -315,206 +355,144 @@ export default function DocumentsPage() {
   }
 
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+  const isAdmin = ["owner", "admin"].includes((role || "").toLowerCase());
+  const extraFilters = [
+    filterRut,
+    filterFolio,
+    filterAmountMin,
+    filterAmountMax,
+    filterDateFrom,
+    filterDateTo,
+    includeDeleted ? "1" : "",
+  ].filter(Boolean).length;
+  const filtering = extraFilters > 0 || Boolean(filterText || filterStatus || filterCategory || filterProject);
 
   return (
     <AppShell current="documents" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Biblioteca documental"
-        title="Documentos y expedientes"
-        description="Carga uno o múltiples archivos con detección automática de duplicados por huella SHA-256, clasificación y extracción estructurada."
-        actions={
-          <button type="button" className="btn-secondary" onClick={() => void loadData()}>
-            Actualizar lista
-          </button>
-        }
-      />
+      <PageHeader title="Documentos" />
 
       {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
-      )}
+      {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
 
       <div className="stack">
-        <div className="grid-2">
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>1. Proyecto de destino</h2>
-              <Link href="/projects" style={{ color: "var(--accent)", fontSize: 12.5 }}>
-                Permisos por proyecto
-              </Link>
-            </div>
-            <form onSubmit={createProject}>
-              <label>
-                Crear nuevo proyecto o expediente
-                <div className="toolbar">
-                  <input
-                    type="text"
-                    value={newProjectName}
-                    onChange={(e) => setNewProjectName(e.target.value)}
-                    placeholder="Ej. Auditoría Tributaria 2026"
-                    style={{ flex: 1 }}
-                  />
-                  <button type="submit" disabled={!newProjectName.trim()}>
-                    Crear proyecto
-                  </button>
-                </div>
+        <section className="upload" aria-label="Subir documentos">
+          <form
+            onSubmit={uploadQueue}
+            className={dragActive ? "upload-form active" : "upload-form"}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDrop}
+          >
+            <FilePicker label="Seleccionar archivos" button="Elegir archivos" multiple onPick={appendFiles}>
+              <strong>Suelta aquí facturas, contratos o fotos</strong>
+              <span>PDF, Word, Excel, PowerPoint, imágenes o el XML del SII</span>
+            </FilePicker>
+
+            {queueStatus.length > 0 && (
+              <ul className="clean-list upload-queue">
+                {queueStatus.map((q, idx) => (
+                  <li key={`${q.name}-${idx}`}>
+                    <span>
+                      {q.name} <span className="quiet">{formatBytesCL(q.size)}</span>
+                      {q.detail ? `, ${q.detail}` : ""}
+                    </span>
+                    <Badge tone={UPLOAD_STATE[q.state].tone}>{UPLOAD_STATE[q.state].label}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="upload-options">
+              <label htmlFor="upload-project-select">
+                Guardar en
+                <select id="upload-project-select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                  {projects.length === 0 ? (
+                    <option value="">Primero crea un proyecto</option>
+                  ) : (
+                    projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))
+                  )}
+                </select>
               </label>
-            </form>
-
-            <label htmlFor="upload-project-select">
-              Proyecto seleccionado para carga
-              <select
-                id="upload-project-select"
-                aria-label="Proyecto"
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
-              >
-                {projects.length === 0 ? (
-                  <option value="">Crea un proyecto primero</option>
-                ) : (
-                  projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-
-            <label htmlFor="upload-schema-select">
-              Esquema JSON de extracción (opcional)
-              <select
-                id="upload-schema-select"
-                value={schemaVersionId}
-                onChange={(e) => setSchemaVersionId(e.target.value)}
-              >
-                <option value="">Detección automática según documento</option>
-                {schemas.flatMap((s) =>
-                  s.versions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {s.name} (v{v.version})
-                    </option>
-                  )),
-                )}
-              </select>
-            </label>
-          </section>
-
-          <section className="panel stack">
-            <div className="section-head">
-              <h2>2. Carga múltiple de archivos</h2>
-              <Badge>{files.length} en cola</Badge>
-            </div>
-            <form onSubmit={uploadQueue}>
-              <div
-                className={`dropzone${dragActive ? " active" : ""}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragActive(true);
-                }}
-                onDragLeave={() => setDragActive(false)}
-                onDrop={handleDrop}
-              >
-                <p style={{ marginBottom: 10, fontSize: 13 }}>
-                  Arrastra PDF, Word, Excel, PowerPoint, XML DTE (SII) o imágenes aquí, o selecciona archivos manualmente.
-                </p>
-                <input
-                  type="file"
-                  aria-label="Seleccionar archivos"
-                  multiple
-                  onChange={(e) => appendFiles(e.target.files)}
-                />
-              </div>
-
-              {queueStatus.length > 0 && (
-                <ul className="clean-list" style={{ fontSize: 12.5 }}>
-                  {queueStatus.map((q, idx) => (
-                    <li key={`${q.name}-${idx}`}>
-                      <span>
-                        <strong>{q.name}</strong> ({formatBytesCL(q.size)})
-                        {q.detail ? ` — ${q.detail}` : ""}
-                      </span>
-                      <Badge
-                        tone={
-                          q.state === "done"
-                            ? "ok"
-                            : q.state === "error"
-                              ? "danger"
-                              : q.state === "duplicate" || q.state === "uploading"
-                                ? "warn"
-                                : "neutral"
-                        }
-                      >
-                        {q.state === "pending"
-                          ? "Listo"
-                          : q.state === "uploading"
-                            ? "Subiendo"
-                            : q.state === "done"
-                              ? "Subido"
-                              : q.state === "duplicate"
-                                ? "Duplicado"
-                                : "Error"}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
+              <label htmlFor="upload-schema-select">
+                Datos a sacar
+                <select
+                  id="upload-schema-select"
+                  value={schemaVersionId}
+                  onChange={(e) => setSchemaVersionId(e.target.value)}
+                >
+                  <option value="">Los de siempre, según el documento</option>
+                  {schemas.flatMap((s) =>
+                    s.versions.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {s.name} (versión {v.version})
+                      </option>
+                    )),
+                  )}
+                </select>
+              </label>
               <div className="toolbar">
                 <button type="submit" disabled={busyUpload || files.length === 0 || !projectId}>
-                  {busyUpload ? "Subiendo archivos..." : "Subir y procesar"}
+                  {busyUpload ? "Subiendo" : "Subir"}
                 </button>
-                {files.length > 0 && (
+                {files.length > 0 && !busyUpload && (
                   <button
                     type="button"
-                    className="btn-secondary"
+                    className="btn-ghost"
                     onClick={() => {
                       setFiles([]);
                       setQueueStatus([]);
                     }}
                   >
-                    Limpiar cola
+                    Quitar todos
                   </button>
                 )}
               </div>
+            </div>
+          </form>
+
+          {/* Open while there is nowhere to put a document. */}
+          <details className="new-project" key={loaded && projects.length === 0 ? "first" : "more"} open={loaded && projects.length === 0}>
+            <summary>Crear un proyecto</summary>
+            <form onSubmit={createProject}>
+              <label htmlFor="new-project-name">Nombre del cliente, la causa o el mes</label>
+              <div className="toolbar">
+                <input
+                  id="new-project-name"
+                  type="text"
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  placeholder="Ferretería El Roble"
+                />
+                <button type="submit" className="btn-secondary" disabled={!newProjectName.trim()}>
+                  Crear proyecto
+                </button>
+              </div>
             </form>
-          </section>
-        </div>
+          </details>
+        </section>
 
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Documentos de la organización</h2>
-            <span style={{ fontSize: 12.5, color: "var(--ink-tertiary)" }}>
-              {formatNumberCL(docs.length)} documento(s) visibles
-            </span>
-          </div>
-
-          <div className="grid-3">
-            <label>
-              Buscar por nombre o contenido
+        <section className="stack" aria-label="Lista de documentos">
+          <div className="doc-filters">
+            <label className="wide">
+              Buscar
               <input
                 type="search"
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Ej. factura, contrato, RUT..."
+                placeholder="Nombre o algo que diga adentro"
               />
-            </label>
-            <label>
-              Estado
-              <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
-                <option value="">Todos los estados</option>
-                <option value="COMPLETED">Completado</option>
-                <option value="QUEUED">En cola</option>
-                <option value="PROCESSING">Procesando</option>
-                <option value="FAILED">Con error</option>
-              </select>
             </label>
             <label>
               Proyecto
               <select value={filterProject} onChange={(e) => setFilterProject(e.target.value)}>
-                <option value="">Todos los proyectos</option>
+                <option value="">Todos</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -522,60 +500,10 @@ export default function DocumentsPage() {
                 ))}
               </select>
             </label>
-          </div>
-
-          <fieldset className="grid-3" aria-label="Filtros por datos extraídos">
             <label>
-              RUT
-              <input
-                value={filterRut}
-                onChange={(e) => setFilterRut(e.target.value)}
-                placeholder="Ej. 76.086.428-5"
-                maxLength={20}
-              />
-            </label>
-            <label>
-              Folio o número
-              <input
-                value={filterFolio}
-                onChange={(e) => setFilterFolio(e.target.value)}
-                placeholder="Ej. 12345"
-                maxLength={64}
-              />
-            </label>
-            <label>
-              Monto desde
-              <input
-                type="number"
-                inputMode="decimal"
-                value={filterAmountMin}
-                onChange={(e) => setFilterAmountMin(e.target.value)}
-              />
-            </label>
-            <label>
-              Monto hasta
-              <input
-                type="number"
-                inputMode="decimal"
-                value={filterAmountMax}
-                onChange={(e) => setFilterAmountMax(e.target.value)}
-              />
-            </label>
-            <label>
-              Fecha desde
-              <input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} />
-            </label>
-            <label>
-              Fecha hasta
-              <input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} />
-            </label>
-          </fieldset>
-
-          <div className="toolbar">
-            <label style={{ minWidth: 220 }}>
-              Categoría documental
+              Tipo
               <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
-                <option value="">Todas las categorías</option>
+                <option value="">Todos</option>
                 <option value="invoice">Factura / DTE</option>
                 <option value="contract">Contrato</option>
                 <option value="policy">Póliza</option>
@@ -584,131 +512,167 @@ export default function DocumentsPage() {
                 <option value="general">General</option>
               </select>
             </label>
-            {["owner", "admin"].includes((role || "").toLowerCase()) && (
-              <label className="inline-check" style={{ marginTop: 18 }}>
-                <input
-                  type="checkbox"
-                  checked={includeDeleted}
-                  onChange={(e) => setIncludeDeleted(e.target.checked)}
-                />
-                <span>Ver papelera (eliminados)</span>
-              </label>
-            )}
-            {orgId && (
-              <ExportButton
-                label="Exportar con estos filtros"
-                formats={LIST_EXPORT_FORMATS}
-                pathFor={(format) => documentsExportPath(orgId, activeFilters, format)}
-                fallbackName={(format) => `documentos.${format}`}
-              />
-            )}
+            <label>
+              Estado
+              <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+                <option value="">Todos</option>
+                <option value="COMPLETED">Listo</option>
+                <option value="QUEUED">En cola</option>
+                <option value="PROCESSING">Leyendo</option>
+                <option value="FAILED">Con error</option>
+              </select>
+            </label>
           </div>
 
-          {docs.length === 0 ? (
-            <EmptyState
-              title="No hay documentos que coincidan con el filtro"
-              description="Sube nuevos documentos arriba o ajusta los criterios de búsqueda."
-            />
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Nombre</th>
-                    <th>Proyecto</th>
-                    <th>Categoría</th>
-                    <th>Estado</th>
-                    <th>Páginas</th>
-                    <th>Tamaño</th>
-                    <th>Fecha</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {docs.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        <Link
-                          href={`/documents/${d.id}`}
-                          style={{ color: "var(--accent)", fontWeight: 500 }}
-                        >
-                          {d.filename}
-                        </Link>
-                        {d.tags.length > 0 && (
-                          <div style={{ marginTop: 4, display: "flex", gap: 4, flexWrap: "wrap" }}>
-                            {d.tags.map((t) => (
-                              <span key={t} className="badge">
-                                {t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td>{projectMap.get(d.project_id) ?? "—"}</td>
-                      <td>{translateCategory(d.category)}</td>
-                      <td>
-                        <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
-                        {d.failure_code && (
-                          <div style={{ fontSize: 11, color: "var(--danger)", marginTop: 2 }}>
-                            {d.failure_code}
-                          </div>
-                        )}
-                      </td>
-                      <td className="tabular">{formatNumberCL(d.pages)}</td>
-                      <td className="tabular">{formatBytesCL(d.size_bytes)}</td>
-                      <td>{formatDateTimeCL(d.created_at)}</td>
-                      <td>
-                        <div className="toolbar">
-                          {d.deleted_at ? (
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              onClick={() =>
-                                void api(
-                                  `/api/v1/documents/${d.id}/restore?organization_id=${orgId}`,
-                                  { method: "POST" },
-                                ).then(async (res) => {
-                                  if (res.ok) {
-                                    setNotice(`Documento "${d.filename}" restaurado.`);
-                                    await loadData();
-                                  } else {
-                                    setError("No se pudo restaurar el documento.");
-                                  }
-                                })
-                              }
-                            >
-                              Restaurar
-                            </button>
-                          ) : (
-                            <>
-                              <Link href={`/documents/${d.id}`} className="btn btn-secondary btn-sm">
-                                Abrir
-                              </Link>
-                              <button
-                                type="button"
-                                className="btn-secondary btn-sm"
-                                onClick={() => void processDoc(d.id)}
-                              >
-                                Reprocesar
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-ghost btn-sm"
-                                aria-label={`Eliminar ${d.filename}`}
-                                style={{ color: "var(--danger)" }}
-                                onClick={() => void deleteDoc(d.id, d.filename)}
-                              >
-                                Eliminar
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <details className="more-filters">
+            <summary>
+              Por RUT, folio, monto o fecha
+              {extraFilters > 0 && <Badge tone="accent">{count(extraFilters, "filtro puesto", "filtros puestos")}</Badge>}
+            </summary>
+            <fieldset className="grid-3" aria-label="Filtros por datos del documento">
+              <label>
+                RUT
+                <input value={filterRut} onChange={(e) => setFilterRut(e.target.value)} maxLength={20} />
+              </label>
+              <label>
+                Folio
+                <input value={filterFolio} onChange={(e) => setFilterFolio(e.target.value)} maxLength={64} />
+              </label>
+              <div className="range">
+                <label>
+                  Monto desde
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={filterAmountMin}
+                    onChange={(e) => setFilterAmountMin(e.target.value)}
+                  />
+                </label>
+                <label>
+                  hasta
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    aria-label="Monto hasta"
+                    value={filterAmountMax}
+                    onChange={(e) => setFilterAmountMax(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="range">
+                <label>
+                  Fecha desde
+                  <input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} />
+                </label>
+                <label>
+                  hasta
+                  <input
+                    type="date"
+                    aria-label="Fecha hasta"
+                    value={filterDateTo}
+                    onChange={(e) => setFilterDateTo(e.target.value)}
+                  />
+                </label>
+              </div>
+              {isAdmin && (
+                <label className="inline-check">
+                  <input
+                    type="checkbox"
+                    checked={includeDeleted}
+                    onChange={(e) => setIncludeDeleted(e.target.checked)}
+                  />
+                  Mostrar también los eliminados
+                </label>
+              )}
+            </fieldset>
+          </details>
+
+          <div className="section-head">
+            <h2>{loaded ? count(docs.length, "documento", "documentos") : "Buscando los documentos"}</h2>
+            <div className="toolbar">
+              <button type="button" className="btn-ghost" onClick={() => void loadData()}>
+                Actualizar
+              </button>
+              {orgId && docs.length > 0 && (
+                <ExportButton
+                  label="Formato de la lista"
+                  formats={LIST_FORMATS}
+                  pathFor={(format) => documentsExportPath(orgId, activeFilters, format)}
+                  fallbackName={(format) => `documentos.${format}`}
+                />
+              )}
             </div>
+          </div>
+
+          {loaded && docs.length === 0 && (
+            <EmptyState
+              title={filtering ? "Ningún documento calza con esa búsqueda" : "Aquí van a estar tus documentos"}
+              description={
+                filtering
+                  ? "Quita algún filtro o prueba con otra palabra."
+                  : "Sube el primero arriba. En cuanto se lea, vas a ver su RUT, sus montos y sus fechas."
+              }
+            />
+          )}
+          {docs.length > 0 && (
+            <ul className="doc-list">
+              {docs.map((d) => (
+                <li key={d.id}>
+                  <PaperIcon category={d.category} />
+                  <div className="doc-name">
+                    <Link href={`/documents/${d.id}`}>{d.filename}</Link>
+                    <span className="quiet">
+                      {[
+                        translateCategory(d.category),
+                        d.pages > 0 ? count(d.pages, "página", "páginas") : "",
+                        formatBytesCL(d.size_bytes),
+                        ...d.tags,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </span>
+                    {d.failure_code && <span className="doc-failure">No se pudo leer ({d.failure_code}).</span>}
+                  </div>
+                  <span className="doc-project">{projectMap.get(d.project_id) ?? "Sin proyecto"}</span>
+                  <span className="doc-date">{formatDateTimeCL(d.created_at)}</span>
+                  <span className="doc-status">
+                    {d.deleted_at ? (
+                      <Badge>Eliminado</Badge>
+                    ) : statusTone(d.status) === "ok" ? (
+                      translateStatus(d.status)
+                    ) : (
+                      <Badge tone={statusTone(d.status)}>{translateStatus(d.status)}</Badge>
+                    )}
+                  </span>
+                  <div className="doc-actions">
+                    {d.deleted_at ? (
+                      <button type="button" className="btn-ghost btn-sm" onClick={() => void restoreDoc(d.id, d.filename)}>
+                        Restaurar
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          aria-label={`Leer de nuevo ${d.filename}`}
+                          onClick={() => void processDoc(d.id)}
+                        >
+                          Leer de nuevo
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm danger"
+                          aria-label={`Eliminar ${d.filename}`}
+                          onClick={() => void deleteDoc(d.id, d.filename)}
+                        >
+                          Eliminar
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </div>

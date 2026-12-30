@@ -1,0 +1,57 @@
+const as = (org) => async (p) => {
+  await p.evaluate((o) => sessionStorage.setItem("docmind_active_org", o), org);
+  await p.reload({ waitUntil: "networkidle" });
+};
+export const pages = [
+  { name: "proyectos", path: "/projects", do: async (p) => { await p.getByRole("button", { name: "Resumir el proyecto" }).click(); await p.waitForTimeout(300); } },
+  { name: "proyectos-vacio", path: "/projects", do: as("o2"), full: false },
+  { name: "proyectos-miembro", path: "/projects", do: as("o3"), full: false },
+  { name: "personas", path: "/members", do: async (p) => { await p.getByText("Qué puede hacer cada rol").click(); } },
+  { name: "personas-miembro", path: "/members", do: as("o3"), full: false },
+  { name: "clasificacion", path: "/classification", do: async (p) => {
+    await p.getByRole("button", { name: "Editar" }).first().click();
+    await p.getByLabel("Documento a probar").selectOption("d1");
+    await p.getByRole("button", { name: "Probar con la que estás escribiendo" }).click();
+    await p.getByRole("button", { name: "Volver a clasificar" }).click();
+    await p.waitForTimeout(400); await p.evaluate(() => window.scrollTo(0, 0)); } },
+  { name: "clasificacion-vacio", path: "/classification", do: as("o2") },
+  { name: "datos", path: "/schemas" },
+  { name: "datos-editar", path: "/schemas", do: async (p) => {
+    await p.getByRole("button", { name: "Abrir la versión 2" }).click();
+    await p.getByText("Dónde aparece y cuándo revisarlo").nth(3).click();
+    await p.getByLabel("Documento para probar").selectOption("d1");
+    await p.getByRole("button", { name: "Probar", exact: true }).click();
+    await p.waitForTimeout(400); } },
+  { name: "datos-error", path: "/schemas", do: async (p) => {
+    await p.getByRole("button", { name: "Agregar dato" }).click();
+    await p.getByLabel("Qué es").last().selectOption("list");
+    await p.getByRole("button", { name: "Guardar lista" }).click(); await p.waitForTimeout(300); } },
+  { name: "datos-json", path: "/schemas", only: "pc", do: async (p) => { await p.getByText("Para quien conecta otros sistemas").click(); await p.getByRole("button", { name: "Editar el JSON" }).click(); } },
+  { name: "datos-vacio", path: "/schemas", do: as("o2"), full: false },
+  { name: "reglas", path: "/automations", do: async (p) => {
+    await p.getByText("Probarla con un documento").first().click();
+    await p.getByLabel("Documento para probar la regla Facturas grandes").selectOption("d2");
+    await p.getByRole("button", { name: "Probar", exact: true }).first().click(); await p.waitForTimeout(300); } },
+  { name: "reglas-escribir", path: "/automations", do: async (p) => {
+    await p.getByText("Escribir una regla").click();
+    await p.getByRole("button", { name: "Agregar una condición" }).click();
+    await p.getByLabel("Tipo de documento").selectOption("invoice");
+    await p.getByRole("button", { name: "Agregar otra condición" }).click();
+    await p.getByLabel("Condición 2", { exact: true }).selectOption("field");
+    await p.getByLabel("Qué dato").selectOption("monto_total");
+    await p.getByLabel("Comparación").selectOption("gt");
+    await p.getByLabel("Valor").fill("500.000");
+    await p.getByRole("button", { name: "Agregar otra condición" }).click();
+    await p.getByLabel("Condición 3", { exact: true }).selectOption("low_confidence");
+    await p.getByLabel("Etiqueta", { exact: true }).fill("grande");
+    await p.getByRole("button", { name: "Agregar otra acción" }).click();
+    await p.getByLabel("Acción 2", { exact: true }).selectOption("send_webhook");
+    await p.getByLabel("Webhook registrado").selectOption("h1");
+    await p.waitForTimeout(200); } },
+  { name: "reglas-vacio", path: "/automations", do: as("o2") },
+  { name: "reglas-miembro", path: "/automations", do: as("o3"), full: false },
+  { name: "registro", path: "/audit" },
+  { name: "registro-codigos", path: "/audit", full: false, do: async (p) => { await p.getByLabel("Mostrar los códigos").check(); } },
+  { name: "registro-lecturas", path: "/audit", full: false, do: async (p) => { await p.getByRole("button", { name: /Lectura de documentos/ }).click(); } },
+  { name: "registro-vacio", path: "/audit", do: as("o2"), full: false },
+];

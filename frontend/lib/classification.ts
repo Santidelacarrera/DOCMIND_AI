@@ -128,10 +128,10 @@ export function sourceLabel(source: string | null | undefined): string {
 }
 
 const REASON_LABELS: Record<string, string> = {
-  org_rule: "Ganó una regla de la empresa.",
-  tie: "Empate entre las dos mejores reglas: queda pendiente de revisión.",
-  builtin: "Ninguna regla de la empresa alcanzó su mínimo; decidieron las reglas base.",
-  no_match: "Ninguna regla encontró palabras clave: queda pendiente de revisión.",
+  org_rule: "Lo decidió una de tus reglas.",
+  tie: "Empataron tus dos mejores reglas: queda para revisión.",
+  builtin: "Ninguna de tus reglas encontró suficientes palabras, así que decidieron las reglas que trae DocuMind.",
+  no_match: "Ninguna regla encontró sus palabras: queda para revisión.",
 };
 
 export function reasonLabel(reason: string): string {
@@ -183,19 +183,19 @@ export function draftProblems(draft: RuleDraft, limits?: RuleLimits): string[] {
   const [minLo, minHi] = limits?.min_hits ?? [1, 20];
   const [prioLo, prioHi] = limits?.priority ?? [-100, 100];
   if (!CATEGORY_PATTERN.test(body.category)) {
-    problems.push("La categoría usa solo minúsculas, números, guion y guion bajo (1 a 64).");
+    problems.push("El código del tipo va en minúsculas, sin espacios ni tildes, con hasta 64 letras, números, «_» o «-».");
   }
-  if (!body.label || body.label.length > 120) problems.push("El nombre visible tiene entre 1 y 120 caracteres.");
+  if (!body.label || body.label.length > 120) problems.push("Ponle un nombre del tipo, de hasta 120 letras.");
   if (body.keywords.length < 1 || body.keywords.length > maxKeywords) {
-    problems.push(`Indica entre 1 y ${maxKeywords} palabras clave.`);
+    problems.push(`Escribe entre 1 y ${maxKeywords} palabras o frases.`);
   }
   if (body.keywords.some((k) => k.length > maxChars)) {
-    problems.push(`Cada palabra clave tiene a lo más ${maxChars} caracteres.`);
+    problems.push(`Cada palabra o frase puede tener hasta ${maxChars} letras.`);
   }
   if (!Number.isInteger(body.min_hits) || body.min_hits < minLo || body.min_hits > minHi) {
-    problems.push(`El mínimo de aciertos va de ${minLo} a ${minHi}.`);
+    problems.push(`El mínimo de palabras que deben aparecer va de ${minLo} a ${minHi}.`);
   } else if (body.min_hits > body.keywords.length) {
-    problems.push("El mínimo de aciertos no puede superar la cantidad de palabras clave.");
+    problems.push("Pides que aparezcan más palabras de las que escribiste.");
   }
   if (!Number.isInteger(body.priority) || body.priority < prioLo || body.priority > prioHi) {
     problems.push(`La prioridad va de ${prioLo} a ${prioHi}.`);
@@ -204,23 +204,23 @@ export function draftProblems(draft: RuleDraft, limits?: RuleLimits): string[] {
 }
 
 const ERROR_LABELS: Record<string, string> = {
-  CLASSIFICATION_CATEGORY_INVALID: "Categoría no válida: usa minúsculas, números, guion o guion bajo.",
-  CLASSIFICATION_LABEL_INVALID: "El nombre visible no es válido.",
-  CLASSIFICATION_KEYWORDS_INVALID: "La cantidad de palabras clave no es válida.",
-  CLASSIFICATION_KEYWORD_INVALID: "Hay una palabra clave vacía, demasiado larga o con caracteres no válidos.",
-  CLASSIFICATION_KEYWORD_DUPLICATE: "Hay palabras clave repetidas.",
-  CLASSIFICATION_MIN_HITS_INVALID: "El mínimo de aciertos está fuera de rango.",
-  CLASSIFICATION_MIN_HITS_ABOVE_KEYWORDS: "El mínimo de aciertos supera la cantidad de palabras clave.",
-  CLASSIFICATION_PRIORITY_INVALID: "La prioridad está fuera de rango.",
-  CLASSIFICATION_RULE_EXISTS: "Ya existe una regla para esa categoría.",
-  CLASSIFICATION_RULE_LIMIT: "La organización alcanzó el máximo de reglas.",
+  CLASSIFICATION_CATEGORY_INVALID: "El código del tipo no sirve: usa minúsculas, números, «_» o «-», sin espacios.",
+  CLASSIFICATION_LABEL_INVALID: "El nombre del tipo no sirve: escribe otro.",
+  CLASSIFICATION_KEYWORDS_INVALID: "Hay demasiadas palabras, o ninguna.",
+  CLASSIFICATION_KEYWORD_INVALID: "Una de las palabras está vacía, es demasiado larga o tiene símbolos que no se aceptan.",
+  CLASSIFICATION_KEYWORD_DUPLICATE: "Hay palabras repetidas.",
+  CLASSIFICATION_MIN_HITS_INVALID: "El mínimo de palabras que deben aparecer no sirve: prueba con un número más bajo.",
+  CLASSIFICATION_MIN_HITS_ABOVE_KEYWORDS: "Pides que aparezcan más palabras de las que escribiste.",
+  CLASSIFICATION_PRIORITY_INVALID: "La prioridad no sirve: usa un número de -100 a 100.",
+  CLASSIFICATION_RULE_EXISTS: "Ya existe una regla para ese tipo.",
+  CLASSIFICATION_RULE_LIMIT: "Ya tienes el máximo de reglas: borra alguna antes de crear otra.",
   CLASSIFICATION_RULE_NOT_FOUND: "La regla ya no existe.",
   DOCUMENT_NOT_FOUND: "El documento no existe o no tienes acceso.",
   PROJECT_NOT_FOUND: "El proyecto no existe o no tienes acceso.",
-  PROJECT_WRITE_DENIED: "No tienes permiso de escritura en ese proyecto.",
-  FORBIDDEN: "Tu rol no permite esta acción (requiere administrador).",
+  PROJECT_WRITE_DENIED: "En ese proyecto solo puedes leer. Pide acceso para cambiar documentos.",
+  FORBIDDEN: "Solo un administrador puede hacer esto.",
   APPROVAL_WORKFLOW_REQUIRED:
-    "Este documento está en un flujo de aprobación (o aún no tiene categoría y en su proyecto hay flujos por categoría): solo un administrador puede asignar, cambiar o confirmar su categoría.",
+    "Este documento está en un flujo de aprobación (o todavía no tiene tipo y en su proyecto hay flujos según el tipo): solo un administrador puede poner, cambiar o confirmar su tipo.",
 };
 
 /** A readable message for an API error body ({detail: "CODE"} or a validation list). */
@@ -228,7 +228,7 @@ export function errorMessage(status: number, body: unknown, fallback: string): s
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === "string") return ERROR_LABELS[detail] ?? `${fallback} (${detail})`;
   if (status === 403) return ERROR_LABELS.FORBIDDEN;
-  if (status === 422) return "Los datos enviados no son válidos.";
-  if (status === 429) return "Demasiadas solicitudes; intenta en un momento.";
+  if (status === 422) return "Hay un dato que no sirve: revísalo y prueba de nuevo.";
+  if (status === 429) return "Son muchos intentos seguidos. Espera un momento y prueba de nuevo.";
   return fallback;
 }
