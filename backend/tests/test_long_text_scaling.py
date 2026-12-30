@@ -5,12 +5,14 @@ later pages is capped; csv files the reader refuses are reported as invalid."""
 import csv
 import random
 import time
+import unicodedata
 from collections.abc import Sequence
 
 import pytest
 
 from app import clause_compare, intelligence
 from app.ingestion import docx, formats, pii
+from app.ingestion import text as text_mod
 from app.ingestion.docxgen import docx_bytes
 from app.ingestion.entities import RuleEntityDetector
 from app.ingestion.pii import Span
@@ -420,3 +422,65 @@ def test_txt_long_line_without_separators_is_cut_at_the_page_size() -> None:
 def test_txt_long_line_cut_scales_linearly(shape: str) -> None:
     text = "\u00e1" * LONG if shape == "accents" else LONG_TEXTS[shape]
     assert _elapsed(lambda t: formats.extract_txt(t.encode(), max_chars=len(t)), text) < TIME_LIMIT_S
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [
+        ("4111  1111  1111  1111", "CREDIT_CARD"),
+        ("ES91  2100  0418  4502  0005  1332", "IBAN"),
+        ("+34  612  345  678", "PHONE"),
+        ("4111\t1111\t1111\t1111", "CREDIT_CARD"),
+        ("4111\u00a0\u00a01111\u00a01111\u00a01111", "CREDIT_CARD"),
+    ],
+)
+def test_txt_value_with_repeated_spaces_around_the_cut_stays_whole(value: str, kind: str) -> None:
+    # Columns in plain text often use two or more spaces (or tabs) between groups of digits.
+    for position in range(PAGE - len(value) - 3, PAGE + 3):
+        line = "x" * position + " " + value + " " + "y" * 50
+        pages = formats.extract_txt(f"Inicio\n{line}\nFin".encode()).pages
+        holding = [p for p in pages if value in p]
+        assert len(holding) == 1, position
+        assert pii.PiiMasker().mask(holding[0]).counts.get(kind) == 1, position
+
+
+def _normalised_line(line: str) -> str:
+    # What normalise() does to one line, without the strip of its ends.
+    folded = unicodedata.normalize("NFKC", line).translate(text_mod._INVISIBLE)
+    return text_mod._SPACES.sub(" ", text_mod._CONTROL.sub("", folded))
+
+
+def test_normalised_chars_folds_a_line_as_normalise_does() -> None:
+    alphabet = list("ab1 2.-@\tK") + [
+        "\u00a0", "\u3000", "\u2009", "\u0301", "\u0327", "\u0316", "e", "\uff11", "\uff0e",
+        "\u200b", "\x07", "\u1100", "\u1161", "\u11a8", "\ufb01", "\u00ad", "\u0663", "\u2460",
+        "\u3099", "\u304b",
+    ]
+    rng = random.Random(7)
+    for _ in range(20_000):
+        line = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 30)))
+        folded, origin = text_mod.normalised_chars(line)
+        assert folded == _normalised_line(line), ascii(line)
+        assert len(origin) == len(folded)
+        assert list(origin) == sorted(origin)
+        assert all(0 <= i < len(line) for i in origin)
+        stripped = folded.strip()
+        assert stripped == text_mod.normalise(line), ascii(line)
+
+
+def test_normalised_chars_output_stays_close_to_the_input_length() -> None:
+    growing = [
+        chr(code)
+        for code in range(0x80, 0x30000)
+        if len(unicodedata.normalize("NFKC", chr(code))) > text_mod.MAX_FOLD_GROWTH
+    ]
+    assert growing
+    for ch in growing:
+        line = "a " + ch * 1_000 + " b"
+        folded, origin = text_mod.normalised_chars(line)
+        assert len(folded) <= text_mod.MAX_FOLD_GROWTH * len(line)
+        assert len(origin) == len(folded)
+    line = "".join(growing) * 2_000
+    folded, origin = text_mod.normalised_chars(line)
+    assert len(folded) <= text_mod.MAX_FOLD_GROWTH * len(line)
+    assert _elapsed(lambda t: formats.extract_txt(t.encode(), max_chars=len(t)), line) < TIME_LIMIT_S
