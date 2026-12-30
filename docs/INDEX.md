@@ -39,7 +39,7 @@ Qué está vigente y qué es histórico. Revisado el 2026-12-16 (DOCMIND AI 1.0)
 
 ## Demo, piloto y negocio
 
-[COMMERCIAL_MODEL.md](COMMERCIAL_MODEL.md) · [BILLING_INTEGRATION.md](BILLING_INTEGRATION.md) · [DEMO_EMPRESARIAL.md](DEMO_EMPRESARIAL.md) (guion vigente: levantar, sembrar con `backend/scripts/seed_demo.py` y recorrer) · [DEMO.md](DEMO.md) (búsqueda con citas, sin interfaz) · [PILOT.md](PILOT.md) · [LICENSING.md](LICENSING.md) · [NOTA_PROYECTO.md](NOTA_PROYECTO.md) · [empresa.md](empresa.md)
+[COMMERCIAL_MODEL.md](COMMERCIAL_MODEL.md) · [BILLING_INTEGRATION.md](BILLING_INTEGRATION.md) · [VENTA_MANUAL.md](VENTA_MANUAL.md) (vender por transferencia) · [DEMO_EMPRESARIAL.md](DEMO_EMPRESARIAL.md) (guion vigente: levantar, sembrar con `backend/scripts/seed_demo.py` y recorrer) · [DEMO.md](DEMO.md) (búsqueda con citas, sin interfaz) · [PILOT.md](PILOT.md) · [LICENSING.md](LICENSING.md) · [NOTA_PROYECTO.md](NOTA_PROYECTO.md) · [empresa.md](empresa.md)
 
 ## Histórico (no reflejan el estado actual)
 

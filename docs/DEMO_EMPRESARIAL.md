@@ -27,7 +27,7 @@ docker compose exec api python scripts/seed_demo.py
 
 El script te pide una contraseña de 12 caracteres o más, crea con ella la cuenta `demo-aurora@example.com` y termina con «Demo lista» y un resumen de qué mirar en cada pantalla. Después entra en <http://localhost:3000>.
 
-* **Sin que la pregunte:** `docker compose exec -e DEMO_PASSWORD='…' api python scripts/seed_demo.py`.
+* **La contraseña:** deja que el script la pida; no se ve al escribirla ni queda guardada. `--password` y `DEMO_PASSWORD` son para pruebas automáticas: escritas en un comando quedan en el historial de la terminal.
 * **Repetir:** con la misma cuenta y su contraseña agrega solo lo que falte; reconoce los documentos por su nombre y no duplica. Las fechas se calculan el día en que se siembra: si la demo es semanas después, usa otra cuenta (`--email demo-marzo@example.com`) para tener vencimientos próximos.
 * **Sin Docker:** `python scripts/seed_demo.py --base-url http://localhost:8000` desde `backend/`, con la API, el worker y Redis en marcha. Sin Tesseract y Poppler agrega `--no-scan`; sin `QDRANT_URL` no hay preguntas con cita.
 * **Otro servidor:** el script se niega a usar una dirección que no sea de este equipo, salvo con `--allow-remote`. `LLM_PROVIDER=rules` no arranca en staging ni producción.
