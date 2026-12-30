@@ -571,9 +571,9 @@ export default function AutomationsPage() {
                             })
                           }
                         >
-                          <option value="number">un número que</option>
-                          <option value="date">una fecha que</option>
-                          <option value="text">un texto que</option>
+                          <option value="number">número</option>
+                          <option value="date">fecha</option>
+                          <option value="text">texto</option>
                         </select>
                         <select
                           aria-label="Comparación"

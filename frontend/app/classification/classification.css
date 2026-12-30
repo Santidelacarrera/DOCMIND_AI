@@ -1,11 +1,13 @@
 /* A long page: what just happened stays in sight. */
 .classification-messages {
   position: sticky;
-  top: 10px;
+  top: 0;
   z-index: 5;
   display: grid;
   gap: 10px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
+  padding: 10px 0;
+  background: var(--paper);
 }
 
 .classification-messages:empty {

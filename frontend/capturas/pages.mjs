@@ -51,6 +51,11 @@ export const pages = [
   { name: "reglas-aprobacion", path: "/automations", full: false, do: async (p) => { await p.getByText("Probarla con un documento").nth(2).click(); await p.getByText("Escribir una regla").click(); await p.getByLabel("Cuando", { exact: true }).selectOption("approval.completed"); await p.getByRole("button", { name: "Agregar una condición" }).click(); await p.getByLabel("Condición 1", { exact: true }).selectOption("approval_outcome"); await p.getByLabel("Acción 1", { exact: true }).selectOption("set_category"); await p.getByLabel("Tipo que le pone").selectOption("*"); } },
   { name: "reglas-vacio", path: "/automations", do: as("o2") },
   { name: "reglas-miembro", path: "/automations", do: as("o3"), full: false },
+  ...["projects", "members", "schemas", "classification", "automations", "audit"].map((r) => ({ name: `angosto-${r}`, path: `/${r}`, only: "cel", full: false, axe: false, do: async (p) => {
+    await p.setViewportSize({ width: 375, height: 812 });
+    for (const d of await p.locator("main details:not([open]) > summary").all()) if (await d.isVisible()) await d.click();
+    if (r === "schemas") { await p.getByRole("button", { name: "Agregar dato" }).click(); await p.getByLabel("Qué es").last().selectOption("list"); await p.getByRole("button", { name: "Agregar columna" }).click(); await p.getByRole("button", { name: "Agregar columna" }).scrollIntoViewIfNeeded(); }
+  } })),
   { name: "registro", path: "/audit" },
   { name: "registro-codigos", path: "/audit", full: false, do: async (p) => { await p.getByLabel("Mostrar los códigos").check(); } },
   { name: "registro-lecturas", path: "/audit", full: false, do: async (p) => { await p.getByRole("button", { name: /Lectura de documentos/ }).click(); } },

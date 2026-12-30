@@ -248,13 +248,15 @@ export default function SchemasPage() {
     if (errors.length) {
       const byPath: Record<string, string[]> = {};
       const general: string[] = [];
+      // A field without a name has an empty path: the editor marks its row all the same.
+      const nameless = model.fields.some((f) => !f.name);
       for (const e of errors) {
-        if (e.path) (byPath[e.path] ??= []).push(e.message);
-        else general.push(e.message);
+        const list = e.path || (nameless && e.message.startsWith("El nombre interno")) ? (byPath[e.path] ??= []) : general;
+        if (!list.includes(e.message)) list.push(e.message);
       }
       setFieldErrors(byPath);
       setGeneralErrors(general);
-      setError("Hay datos por corregir en la lista: están marcados abajo.");
+      setError("Hay datos por corregir: están marcados en rojo.");
       return null;
     }
     return generated;
@@ -278,7 +280,7 @@ export default function SchemasPage() {
       const { byField, general } = problemsByField(body.problems);
       setFieldErrors(byField);
       setGeneralErrors(general);
-      setError("Esta lista todavía no se puede guardar: corrige lo que está marcado abajo.");
+      setError("Esta lista todavía no se puede guardar: corrige lo que está en rojo.");
     }
     return body;
   }
@@ -446,18 +448,18 @@ export default function SchemasPage() {
               {Object.entries(templates)
                 .sort(([a], [b]) => Number(b === "dte_cl") - Number(a === "dte_cl"))
                 .map(([key, tpl]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={() => {
-                    setName(TEMPLATE_NAMES[key] ?? key);
-                    openInEditor(tpl, "");
-                  }}
-                >
-                  {TEMPLATE_NAMES[key] ?? key}
-                </button>
-              ))}
+                  <button
+                    key={key}
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => {
+                      setName(TEMPLATE_NAMES[key] ?? key);
+                      openInEditor(tpl, "");
+                    }}
+                  >
+                    {TEMPLATE_NAMES[key] ?? key}
+                  </button>
+                ))}
             </p>
           )}
 
@@ -626,7 +628,7 @@ export default function SchemasPage() {
               {preview.missing.length > 0 && (
                 <AlertBanner tone="warn">
                   A este documento nunca se le pidió: {preview.missing.map(labelOf).join(", ")}. Guarda la lista y léelo de
-                  nuevo con ella para tener ese dato.
+                  nuevo con ella.
                 </AlertBanner>
               )}
               <ul className="clean-list schemas-preview">
