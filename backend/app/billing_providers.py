@@ -21,14 +21,20 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
 import httpx
 
 from app.core import settings
+
+logger = logging.getLogger("docmind.billing")
 
 SubscriptionStatus = Literal[
     "trialing", "active", "past_due", "unpaid", "canceled", "incomplete", "expired"
@@ -157,6 +163,10 @@ class NormalizedWebhookEvent:
     currency: str = "USD"
     raw_status: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    occurred_at: datetime | None = None  # when it happened at the provider; None = on arrival
+    # No more charges will come, but what is already paid is served until it ends.
+    ends_at_period_end: bool = False
+    review_code: str | None = None  # the provider's data cannot be trusted as it is: record it, apply nothing
 
 
 class PaymentProviderAdapter(Protocol):
@@ -179,6 +189,7 @@ class PaymentProviderAdapter(Protocol):
         idempotency_key: str,
         success_url: str,
         cancel_url: str,
+        payer_email: str = "",
     ) -> CheckoutResult: ...
 
     def update_subscription_plan(
@@ -336,6 +347,11 @@ class _BaseAdapter:
     outage_simulated: bool = False
     http_transport: httpx.BaseTransport | None = None
 
+    @property
+    def reads_native_notices(self) -> bool:
+        """Whether the webhook endpoint reads the provider's own format instead of DOCMIND's."""
+        return False
+
     def _is_live(self) -> bool:
         return bool(settings().billing_live_enabled and self.name != "sandbox")
 
@@ -418,6 +434,7 @@ class _BaseAdapter:
         idempotency_key: str,
         success_url: str,
         cancel_url: str,
+        payer_email: str = "",
     ) -> CheckoutResult:
         self._check_available()
         curr = currency.upper()
@@ -554,6 +571,7 @@ class StripeAdapter(_BaseAdapter):
         idempotency_key: str,
         success_url: str,
         cancel_url: str,
+        payer_email: str = "",
     ) -> CheckoutResult:
         if not self._is_live():
             return super().create_checkout(
@@ -566,6 +584,7 @@ class StripeAdapter(_BaseAdapter):
                 idempotency_key=idempotency_key,
                 success_url=success_url,
                 cancel_url=cancel_url,
+                payer_email=payer_email,
             )
         curr = currency.upper()
         if curr not in self.supported_currencies:
@@ -648,8 +667,63 @@ class StripeAdapter(_BaseAdapter):
         )
 
 
+# A notice is small and comes from outside: every part is bounded, and the charset leaves out the ``;`` that
+# separates the parts of the signed text and anything that could change the path of the API call.
+_MP_SIGNATURE = re.compile(r"ts=([0-9]{10,13}),v1=([0-9a-f]{64})")
+_MP_NOTICE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MP_REQUEST_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_MP_NUMERIC_ID = re.compile(r"[0-9]{1,20}")
+_MP_PREAPPROVAL_ID = re.compile(r"[0-9A-Za-z]{8,64}")
+_MP_REASON = "DocMind AI "
+
+
+def _mp_minor_units(raw: Any, currency: str) -> int | None:
+    """An amount of the API (major unit, a number or a string such as ``"200.00"``) in the unit ``amount_cents``
+    uses: pesos for CLP, cents for the rest. None when it is not an exact amount in that unit."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str) or len(str(raw)) > 32:
+        return None
+    try:
+        value = Decimal(str(raw))
+    except InvalidOperation:
+        return None
+    if not value.is_finite() or not 0 <= value <= _MAX_AMOUNT_CENTS:
+        return None
+    minor = value if currency == "CLP" else value * 100
+    if minor != minor.to_integral_value() or minor > _MAX_AMOUNT_CENTS:
+        return None
+    return int(minor)
+
+
+def _mp_date(raw: Any) -> datetime | None:
+    try:
+        value = datetime.fromisoformat(str(raw))
+        return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _mp_cycle(recurring: Any) -> str | None:
+    if not isinstance(recurring, dict) or recurring.get("frequency_type") != "months":
+        return None
+    return {"1": "monthly", "12": "annual"}.get(str(recurring.get("frequency")))
+
+
+def _mp_organization(raw: Any, kind: str, resource_id: str) -> str | None:
+    """The organization our checkout wrote as ``external_reference``. Anything else was not created here (the
+    seller's account may have other products), so the notice is acknowledged and left alone."""
+    try:
+        return str(uuid.UUID(str(raw)))
+    except ValueError:
+        logger.warning("mercadopago %s %s has no organization reference", kind, resource_id)
+        return None
+
+
 class MercadoPagoAdapter(_BaseAdapter):
-    """Mercado Pago Preapproval & Checkout Pro adapter (Chile CLP + LATAM local methods)."""
+    """Mercado Pago Preapproval & Checkout Pro adapter (Chile CLP + LATAM local methods).
+
+    With live charges on, webhooks are Mercado Pago's own notices (``read_notice``). A notice only says that
+    something changed: its signature covers the resource id, not the body, so organization, amount and status
+    always come from the API."""
 
     name = "mercadopago"
     supports_native_subscriptions = True
@@ -679,6 +753,7 @@ class MercadoPagoAdapter(_BaseAdapter):
         idempotency_key: str,
         success_url: str,
         cancel_url: str,
+        payer_email: str = "",
     ) -> CheckoutResult:
         if not self._is_live():
             return super().create_checkout(
@@ -691,6 +766,7 @@ class MercadoPagoAdapter(_BaseAdapter):
                 idempotency_key=idempotency_key,
                 success_url=success_url,
                 cancel_url=cancel_url,
+                payer_email=payer_email,
             )
         curr = currency.upper()
         if curr not in self.supported_currencies:
@@ -701,8 +777,10 @@ class MercadoPagoAdapter(_BaseAdapter):
             f"{self.api_base}/preapproval",
             headers=self._headers(idempotency_key),
             json_body={
-                "reason": f"DocMind AI {plan_code}",
+                "reason": f"{_MP_REASON}{plan_code}",
                 "external_reference": organization_id,
+                "payer_email": payer_email,  # required; the payer has to use this same account
+                "status": "pending",  # the payer adds the payment method at ``init_point``
                 "back_url": success_url,
                 "auto_recurring": {
                     "frequency": 12 if billing_cycle == "annual" else 1,
@@ -723,6 +801,206 @@ class MercadoPagoAdapter(_BaseAdapter):
             status="pending",
             subscription_status=self.normalize_status(str(data.get("status") or "pending")),
             live_mode=True,
+        )
+
+    def cancel_subscription(self, *, subscription_id: str, immediate: bool = False) -> SubscriptionResult:
+        """Stop the charges now, in both cases: Mercado Pago has no cancellation at period end (and cancelling is
+        irreversible there), so ``cancel_at_period_end`` is only how long the paid plan lasts here."""
+        if not self._is_live() or subscription_id.startswith("sub_local_"):  # nothing contracted at the gateway
+            return super().cancel_subscription(subscription_id=subscription_id, immediate=immediate)
+        if not _MP_PREAPPROVAL_ID.fullmatch(subscription_id):
+            raise PaymentProviderError("SUBSCRIPTION_NOT_FOUND", "not a Mercado Pago subscription")
+        try:
+            data = self._request_json(
+                "PUT",
+                f"{self.api_base}/preapproval/{subscription_id}",
+                headers=self._headers(),
+                json_body={"status": "cancelled"},
+            )
+        except PaymentProviderError as exc:
+            if exc.retryable:
+                raise
+            data = self._fetch("preapproval", subscription_id)  # an already cancelled one refuses changes
+        if data.get("status") != "cancelled":
+            raise PaymentProviderError("SUBSCRIPTION_NOT_CANCELED", "mercadopago kept the subscription", retryable=True)
+        return SubscriptionResult(
+            provider=self.name,
+            subscription_id=subscription_id,
+            status="canceled" if immediate else "active",
+            plan_code="",
+            billing_cycle="monthly",
+            cancel_at_period_end=not immediate,
+        )
+
+    @property
+    def reads_native_notices(self) -> bool:
+        return self._is_live()
+
+    def _verify_notice(self, signature_header: str, request_id: str | None, data_ids: list[str]) -> str:
+        """Check ``x-signature`` and return the resource id it covers ('' when the notice brings none).
+
+        Signed text: ``id:<data.id of the URL, lowercase>;request-id:<x-request-id>;ts:<ts>;``, without the parts
+        that are not present. ``ts`` is documented in milliseconds but also seen in seconds: both are read."""
+        secret = settings().billing_webhook_secret
+        if secret is None or not secret.get_secret_value():  # never the derived development secret
+            raise WebhookSignatureError("BILLING_WEBHOOK_SECRET_NOT_CONFIGURED")
+        match = _MP_SIGNATURE.fullmatch(signature_header.replace(" ", "")) if len(signature_header) <= 128 else None
+        if match is None:
+            raise WebhookSignatureError("MISSING_OR_MALFORMED_SIGNATURE")
+        if len(data_ids) > 1 or (data_ids and not _MP_NOTICE_ID.fullmatch(data_ids[0])):
+            raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
+        if request_id is not None and not _MP_REQUEST_ID.fullmatch(request_id):
+            raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
+        ts, v1 = match.groups()
+        seconds = int(ts) // 1000 if len(ts) > 11 else int(ts)
+        if abs(int(time.time()) - seconds) > settings().billing_webhook_tolerance_seconds:
+            raise WebhookSignatureError("WEBHOOK_TIMESTAMP_OUT_OF_RANGE")
+        resource_id = data_ids[0].lower() if data_ids else ""
+        signed = f"id:{resource_id};" if resource_id else ""
+        signed += f"request-id:{request_id};" if request_id is not None else ""
+        signed += f"ts:{ts};"
+        expected = hmac.new(secret.get_secret_value().encode(), signed.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, v1):
+            raise WebhookSignatureError("SIGNATURE_MISMATCH")
+        return resource_id
+
+    def _fetch(self, resource: str, resource_id: str) -> dict[str, Any]:
+        """GET one resource. Short waits: Mercado Pago gives up on our answer after 22 seconds."""
+        try:
+            data = self._request_json(
+                "GET", f"{self.api_base}/{resource}/{resource_id}", headers=self._headers(), timeout=4.0, max_retries=1
+            )
+        except ValueError:  # a 200 that is not JSON
+            data = {}
+        if str(data.get("id") or "").lower() != resource_id.lower():
+            raise PaymentProviderError("PAYMENT_PROVIDER_UNAVAILABLE", f"unusable {resource} answer", retryable=True)
+        return data
+
+    def read_notice(
+        self, payload: bytes, *, topic: str | None, data_ids: list[str], signature_header: str, request_id: str | None
+    ) -> NormalizedWebhookEvent | None:
+        """Verify one notice, read the resource it names from the API and translate it. None: nothing to do."""
+        if not self._is_live():
+            raise WebhookSignatureError("ONLINE_PAYMENTS_DISABLED")
+        self._headers()  # without the credential nothing is processed
+        resource_id = self._verify_notice(signature_header, request_id, data_ids)
+        if not topic:
+            try:
+                body = json.loads(payload)
+            except (ValueError, RecursionError):
+                body = None
+            topic = str(body.get("type") or "") if isinstance(body, dict) else ""
+        # The topic is not signed. It only chooses which of our own resources is read: it cannot invent one.
+        translate = {
+            "subscription_preapproval": (_MP_PREAPPROVAL_ID, self._from_preapproval),
+            "subscription_authorized_payment": (_MP_NUMERIC_ID, self._from_charge),
+            "payment": (_MP_NUMERIC_ID, self._from_payment),
+        }.get(topic)
+        if translate is None:
+            return None
+        id_format, build = translate
+        if not id_format.fullmatch(resource_id):
+            raise WebhookSignatureError("INVALID_WEBHOOK_PAYLOAD")
+        return build(resource_id)
+
+    def _from_preapproval(self, resource_id: str) -> NormalizedWebhookEvent | None:
+        """The subscription itself. ``authorized`` only means that a payment method was accepted, with no money
+        charged yet, so it activates nothing: the first approved charge does. Paused and cancelled ones bring no
+        new charges: what is paid is served until its end."""
+        data = self._fetch("preapproval", resource_id)
+        status = data.get("status")
+        if status not in ("cancelled", "paused"):
+            return None
+        org_id = _mp_organization(data.get("external_reference"), "subscription", resource_id)
+        if org_id is None:
+            return None
+        version = data.get("version")
+        # Cancelled is final. A pause can happen again, and ``version`` tells one from the next.
+        suffix = "cancelled" if status == "cancelled" else f"paused:{version if isinstance(version, int) else 0}"
+        return NormalizedWebhookEvent(
+            provider=self.name,
+            event_id=f"preapproval:{resource_id}:{suffix}",
+            event_type="subscription.canceled",
+            organization_id=org_id,
+            external_subscription_id=str(data["id"]),
+            currency="CLP",
+            raw_status=str(status),
+            occurred_at=_mp_date(data.get("last_modified")),
+            ends_at_period_end=True,
+        )
+
+    def _from_charge(self, resource_id: str) -> NormalizedWebhookEvent | None:
+        """One charge of a subscription, with the status of its payment. The charge's own status is not enough:
+        ``processed`` also means that the attempts ran out."""
+        charge = self._fetch("authorized_payments", resource_id)
+        raw_payment = charge.get("payment")
+        payment: dict[str, Any] = raw_payment if isinstance(raw_payment, dict) else {}
+        status = payment.get("status")
+        if status not in ("approved", "rejected"):  # scheduled, in review, or returned (the payment's notice says so)
+            return None
+        payment_id, preapproval_id = str(payment.get("id") or ""), str(charge.get("preapproval_id") or "")
+        if not _MP_NUMERIC_ID.fullmatch(payment_id) or not _MP_PREAPPROVAL_ID.fullmatch(preapproval_id):
+            raise PaymentProviderError("PAYMENT_PROVIDER_UNAVAILABLE", "incomplete charge", retryable=True)
+        preapproval = self._fetch("preapproval", preapproval_id)
+        reference = preapproval.get("external_reference")
+        org_id = _mp_organization(reference, "subscription", preapproval_id)
+        if org_id is None:
+            return None
+        currency = str(charge.get("currency_id") or "").upper()[:8]
+        amount = _mp_minor_units(charge.get("transaction_amount"), currency)
+        review_code = None
+        if amount is None:
+            review_code = "AMOUNT_UNREADABLE"
+        elif charge.get("external_reference") and str(charge["external_reference"]) != str(reference):
+            review_code = "ORGANIZATION_MISMATCH"
+        reason = str(preapproval.get("reason") or "")
+        subscription_status = str(preapproval.get("status") or "")
+        return NormalizedWebhookEvent(
+            provider=self.name,
+            event_id=f"payment:{payment_id}:{status}",
+            event_type="payment.succeeded" if status == "approved" else "payment.failed",
+            organization_id=org_id,
+            plan_code=reason.removeprefix(_MP_REASON)[:32] if reason.startswith(_MP_REASON) else None,
+            billing_cycle=_mp_cycle(preapproval.get("auto_recurring")),
+            external_subscription_id=str(preapproval["id"]),
+            external_tx_id=payment_id,
+            amount_cents=amount or 0,
+            currency=currency,
+            raw_status=str(status),
+            metadata={"charge_id": resource_id, "subscription_canceled": subscription_status == "cancelled"},
+            occurred_at=_mp_date(charge.get("debit_date")),
+            ends_at_period_end=subscription_status in ("cancelled", "paused"),
+            review_code=review_code,
+        )
+
+    def _from_payment(self, resource_id: str) -> NormalizedWebhookEvent | None:
+        """A payment, only for money that goes back (refund or chargeback). Approved and rejected ones are read
+        from their charge, which is what links a payment to its subscription."""
+        payment = self._fetch("v1/payments", resource_id)
+        status = payment.get("status")
+        currency = str(payment.get("currency_id") or "").upper()[:8]
+        total = _mp_minor_units(payment.get("transaction_amount"), currency)
+        returned = _mp_minor_units(payment.get("transaction_amount_refunded") or 0, currency)
+        full = status in ("refunded", "charged_back")
+        if not full and not (status == "approved" and returned != 0):
+            return None
+        org_id = _mp_organization(payment.get("external_reference"), "payment", resource_id)
+        if org_id is None:
+            return None
+        if status == "charged_back" or (full and not returned):
+            returned = total
+        full = full or (returned is not None and returned == total)
+        return NormalizedWebhookEvent(
+            provider=self.name,
+            event_id=f"payment:{resource_id}:refunded" + ("" if full else f":{returned}"),
+            event_type="payment.refunded",
+            organization_id=org_id,
+            external_tx_id=resource_id,
+            amount_cents=returned or 0,
+            currency=currency,
+            raw_status=str(status),
+            metadata={"full_refund": full},
+            review_code="AMOUNT_UNREADABLE" if returned is None else None,
         )
 
     def refund(
@@ -784,6 +1062,7 @@ class TransbankAdapter(_BaseAdapter):
         idempotency_key: str,
         success_url: str,
         cancel_url: str,
+        payer_email: str = "",
     ) -> CheckoutResult:
         if not self._is_live():
             return super().create_checkout(
@@ -796,6 +1075,7 @@ class TransbankAdapter(_BaseAdapter):
                 idempotency_key=idempotency_key,
                 success_url=success_url,
                 cancel_url=cancel_url,
+                payer_email=payer_email,
             )
         curr = currency.upper()
         if curr not in self.supported_currencies:
@@ -872,16 +1152,16 @@ def provider_catalog() -> list[dict[str, Any]]:
         {
             "provider": "stripe",
             "display_name": "Stripe Billing & Checkout",
-            "recommended_for": "Recommended primary gateway (B2B SaaS global + Chile cards, native subscriptions, dunning, webhooks, USD/CLP)",
+            "recommended_for": "B2B SaaS with a company in a country where Stripe opens accounts (Chile is not listed)",
             "supports_native_subscriptions": True,
             "supports_refunds": True,
             "supported_currencies": ["USD", "CLP"],
-            "chile_notes": "Supports international and Chilean Visa/Mastercard; pairs with DTE/electronic invoicing.",
+            "chile_notes": "Stripe does not list Chile among the countries where an account can be opened.",
         },
         {
             "provider": "mercadopago",
             "display_name": "Mercado Pago Suscripciones (Preapproval)",
-            "recommended_for": "Recommended secondary gateway for Chile & LATAM local wallets and domestic cards in CLP",
+            "recommended_for": "Recommended first gateway for a company in Chile: local wallets and domestic cards in CLP",
             "supports_native_subscriptions": True,
             "supports_refunds": True,
             "supported_currencies": ["CLP", "USD"],
