@@ -1,4 +1,5 @@
 /** Alertas automáticas (M12): tipos, textos y armado de parámetros para /alerts y el contador del menú. */
+import { count, fieldLabel } from "./fieldLabels.ts";
 
 export type AlertKind =
   | "field_threshold"
@@ -50,11 +51,11 @@ export type NotificationPage = {
 };
 
 export const KIND_LABELS: Record<AlertKind, string> = {
-  field_threshold: "Monto sobre o bajo un umbral",
-  date_due: "Fecha que vence pronto",
-  low_confidence: "Extracción con confianza baja",
-  new_document_category: "Nuevo documento de una categoría",
-  failed_processing: "Procesamiento fallido",
+  field_threshold: "Un monto pasa de una cifra, o no llega",
+  date_due: "Una fecha está por vencer",
+  low_confidence: "Un documento se leyó con dudas",
+  new_document_category: "Llega un documento de cierto tipo",
+  failed_processing: "Un documento no se pudo leer",
 };
 
 export const KINDS = Object.keys(KIND_LABELS) as AlertKind[];
@@ -105,25 +106,25 @@ export function buildParams(
   const field = form.field.trim().toLowerCase();
   if (kind === "field_threshold") {
     const amount = parseAmountCL(form.amount);
-    if (amount === null || amount < 0) return { error: "Ingresa un monto en pesos válido." };
+    if (amount === null || amount < 0) return { error: "Escribe el monto en pesos, por ejemplo 5.000.000." };
     if (!OP_LABELS[form.op]) return { error: "Elige una comparación." };
     return { params: { op: form.op, amount, ...(field ? { field } : {}) } };
   }
   if (kind === "date_due") {
     const days = Number(form.days);
-    if (!Number.isInteger(days) || days < 0 || days > 365) return { error: "Los días deben ser un entero entre 0 y 365." };
+    if (!Number.isInteger(days) || days < 0 || days > 365) return { error: "Los días van de 0 a 365, sin decimales." };
     return { params: { days, ...(field ? { field } : {}) } };
   }
   if (kind === "low_confidence") {
     const params: Record<string, unknown> = {};
     if (form.threshold.trim()) {
       const threshold = Number(form.threshold.replace(",", "."));
-      if (!(threshold > 0 && threshold <= 1)) return { error: "El umbral debe estar entre 0 y 1 (por ejemplo 0,7)." };
+      if (!(threshold > 0 && threshold <= 1)) return { error: "La seguridad de lectura va de 0 a 1, por ejemplo 0,7." };
       params.threshold = threshold;
     }
     const minFields = Number(form.minFields || "1");
     if (!Number.isInteger(minFields) || minFields < 1 || minFields > 50) {
-      return { error: "La cantidad mínima de campos debe estar entre 1 y 50." };
+      return { error: "La cantidad de datos con dudas va de 1 a 50." };
     }
     params.min_fields = minFields;
     return { params };
@@ -131,7 +132,7 @@ export function buildParams(
   if (kind === "new_document_category") {
     const category = form.category.trim().toLowerCase();
     if (!/^[a-z0-9_\-áéíóúñü]{1,64}$/.test(category)) {
-      return { error: "La categoría usa letras, números, '_' o '-' (sin espacios)." };
+      return { error: "El tipo de documento se escribe sin espacios: letras, números, «_» o «-»." };
     }
     return { params: { category } };
   }
@@ -144,26 +145,45 @@ function fmtCLP(value: unknown): string {
   return `$${Math.round(n).toLocaleString("es-CL")}`;
 }
 
-/** Una línea legible con lo que vigila la regla. */
-export function describeRule(rule: Pick<AlertRule, "kind" | "params">): string {
+/** Una línea legible con lo que vigila la regla. `categoryName` traduce el código del tipo de documento. */
+export function describeRule(
+  rule: Pick<AlertRule, "kind" | "params">,
+  categoryName: (code: string) => string = (code) => code,
+): string {
   const p = rule.params;
-  const field = typeof p.field === "string" && p.field ? `«${p.field}»` : null;
+  const field = typeof p.field === "string" && p.field ? `«${fieldLabel(p.field)}»` : null;
   switch (rule.kind) {
     case "field_threshold":
-      return `${field ?? "Cualquier campo de monto"} ${OP_LABELS[String(p.op)] ?? String(p.op)} ${fmtCLP(p.amount)}`;
+      return `${field ?? "Cualquier monto"} ${OP_LABELS[String(p.op)] ?? String(p.op)} ${fmtCLP(p.amount)}`;
     case "date_due":
-      return `${field ?? "Fechas de vencimiento"} dentro de ${String(p.days)} día(s)`;
-    case "low_confidence":
-      return `Al menos ${String(p.min_fields ?? 1)} campo(s) bajo ${
-        typeof p.threshold === "number" ? p.threshold.toFixed(2).replace(".", ",") : "el umbral de revisión"
-      }`;
+      return `${field ?? "Cualquier vencimiento"} dentro de ${count(Number(p.days), "día", "días")}`;
+    case "low_confidence": {
+      const n = Number(p.min_fields ?? 1);
+      const limit =
+        typeof p.threshold === "number"
+          ? `bajo ${p.threshold.toFixed(2).replace(".", ",")} de seguridad`
+          : "bajo el umbral de revisión";
+      return `${n === 1 ? "Al menos un dato" : `Al menos ${n} datos`} ${limit}`;
+    }
     case "new_document_category":
-      return `Documentos de categoría «${String(p.category)}»`;
+      return `Documentos de tipo «${categoryName(String(p.category))}»`;
     case "failed_processing":
-      return "Cualquier procesamiento que termine fallido";
+      return "Cualquier documento con lectura fallida";
     default:
       return "";
   }
+}
+
+/** El texto de un aviso, que la API escribe con los nombres internos de los campos, con los de la oficina. */
+export function readableBody(body: string): string {
+  const doubts = /^(\d+) campo\(s\) de (.+) quedaron bajo la confianza (\d+)\.(\d+): (.*)\.$/.exec(body);
+  if (doubts) {
+    const [, n, file, whole, decimals, names] = doubts;
+    const verb = n === "1" ? "se leyó" : "se leyeron";
+    const labels = names.split(", ").map(fieldLabel).join(", ");
+    return `${count(Number(n), "dato", "datos")} de ${file} ${verb} con seguridad menor a ${whole},${decimals}: ${labels}.`;
+  }
+  return body.replace(/^El campo «([^»]+)»/, (_, name: string) => `El campo «${fieldLabel(name)}»`);
 }
 
 /** Texto del contador del menú: vacío sin pendientes, "99+" sobre 99. */
@@ -192,12 +212,12 @@ export function apiErrorMessage(detail: unknown, fallback: string): string {
         ? String((detail as { code: unknown }).code)
         : "";
   const known: Record<string, string> = {
-    ALERT_PARAMS_INVALID: "Los parámetros de la regla no son válidos.",
-    ALERT_RULE_LIMIT: "La organización ya tiene el máximo de 50 reglas.",
+    ALERT_PARAMS_INVALID: "Hay un dato de la regla que no es válido. Revisa el monto, los días o el tipo.",
+    ALERT_RULE_LIMIT: "Ya hay 50 reglas, que es el máximo. Elimina una para crear otra.",
     ALERT_RULE_NOT_FOUND: "La regla ya no existe.",
     DOCUMENT_NOT_FOUND: "No encontramos ese documento o no tienes acceso a él.",
     PROJECT_NOT_FOUND: "No encontramos ese proyecto o no tienes acceso a él.",
-    NOTIFICATION_NOT_FOUND: "La notificación ya no está disponible.",
+    NOTIFICATION_NOT_FOUND: "Ese aviso ya no está.",
     FORBIDDEN: "Solo un administrador puede hacer esto.",
   };
   return known[code] ?? fallback;
