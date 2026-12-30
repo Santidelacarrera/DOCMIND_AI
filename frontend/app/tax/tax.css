@@ -44,7 +44,8 @@
 }
 
 /* ---- What does not add up ---- */
-#tax-verdict {
+#tax-verdict,
+#tax-suppliers-title {
   font-size: 25px;
 }
 
@@ -184,8 +185,11 @@
   white-space: nowrap;
 }
 
-.tax-suppliers td:last-child {
+.tax-suppliers :is(th, td):last-child {
   padding-right: 0;
+}
+
+.tax-suppliers td:last-child {
   font-weight: 600;
 }
 
@@ -206,6 +210,12 @@
 
 .tax-book h2 {
   font-size: 25px;
+}
+
+.tax-book .alert a {
+  color: var(--pen);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .tax-scope ul {
@@ -229,6 +239,10 @@
 
   .tax-filters :is(.tax-project, button) {
     grid-column: 1 / -1;
+  }
+
+  .tax-period + .tabs {
+    column-gap: 16px;
   }
 
   .tax-paper dl > div {

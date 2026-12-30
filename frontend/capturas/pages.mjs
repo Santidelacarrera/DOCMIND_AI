@@ -5,6 +5,7 @@ export const pages = [
   { name: "finanzas-abierto", path: "/finance", do: async (p) => { for (const s of await p.locator("main summary").all()) await s.click(); } },
   { name: "finanzas-filtro-vacio", path: "/finance", full: false, do: async (p) => { await p.getByLabel("Desde").fill("2020-01-01"); await clic("Sumar")(p); } },
   { name: "finanzas-vacia", path: "/finance", full: false, do: vacio },
+  { name: "finanzas-ancho", path: "/finance", only: "cel", full: false, axe: false, do: async (p) => { await p.getByText("Ver los montos mes a mes").click(); const w = await p.evaluate(() => document.documentElement.scrollWidth); if (w > 391) console.log("DESBORDE real", w); } },
   { name: "impuestos", path: "/tax" },
   { name: "impuestos-proveedores", path: "/tax", do: clic(/Por proveedor/) },
   { name: "impuestos-libro", path: "/tax", do: async (p) => { await p.getByText("Otras fechas").click(); await clic("Libro de compras")(p); } },

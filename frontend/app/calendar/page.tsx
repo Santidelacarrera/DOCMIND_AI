@@ -420,7 +420,7 @@ export default function CalendarPage() {
                 </tbody>
               </table>
               <p className="quiet">
-                {shown
+                {shown && shown.total > 0
                   ? `${count(shown.total, "fecha", "fechas")} este mes, en ${count(shown.documents_scanned, "documento revisado", "documentos revisados")}. `
                   : ""}
                 Con el teclado, las flechas cambian de día, Inicio y Fin van a los extremos de la semana, y RePág y AvPág

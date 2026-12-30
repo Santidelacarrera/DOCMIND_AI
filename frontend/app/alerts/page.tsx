@@ -6,6 +6,7 @@ import AppShell from "../../components/AppShell";
 import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import {
   ALERTS_CHANGED_EVENT,
+  type AlertEvidence,
   type AlertKind,
   type AlertNotification,
   type AlertRule,
@@ -51,6 +52,32 @@ const DATE_FIELDS = ["fecha_vencimiento", "fecha_emision"];
 async function errorText(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   return apiErrorMessage(body.detail, fallback);
+}
+
+/** Where the notice comes from: the words of the document and their page. */
+function Evidence({ ev, item }: { ev: AlertEvidence; item: AlertNotification }) {
+  // The notice already gives the failure code; repeat it only if it does not.
+  const failure = ev.failure_code && !item.body.includes(ev.failure_code) ? ev.failure_code : null;
+  const said = ev.snippet ? `«${ev.snippet}»` : ev.value ? toShown(ev.value) : "";
+  if (!ev.field && !ev.category && !failure && !said && !ev.page) return null;
+  return (
+    <p className="alerts-evidence">
+      {ev.field && `${fieldLabel(ev.field)}: `}
+      {said && <span className="printed">{said}</span>}
+      {ev.category && `Tipo: ${translateCategory(ev.category)}`}
+      {failure && `Código de la falla: ${failure}`}
+      {ev.page && (
+        <>
+          {said && ", "}
+          {item.document_id ? (
+            <Link href={`/documents/${item.document_id}?page=${ev.page}`}>página {ev.page}</Link>
+          ) : (
+            `página ${ev.page}`
+          )}
+        </>
+      )}
+    </p>
+  );
 }
 
 function announce() {
@@ -328,21 +355,7 @@ export default function AlertsPage() {
                   </div>
                   <p>{readableBody(n.body)}</p>
                   {(n.payload.evidence ?? []).slice(0, 3).map((ev, i) => (
-                    <p key={i} className="alerts-evidence">
-                      {ev.field && `${fieldLabel(ev.field)}: `}
-                      {ev.value && <span className="printed">{toShown(ev.value)}</span>}
-                      {ev.category && `Tipo: ${translateCategory(ev.category)}`}
-                      {ev.failure_code && `Código de la falla: ${ev.failure_code}`}
-                      {ev.page &&
-                        (n.document_id ? (
-                          <>
-                            {", "}
-                            <Link href={`/documents/${n.document_id}?page=${ev.page}`}>página {ev.page}</Link>
-                          </>
-                        ) : (
-                          `, página ${ev.page}`
-                        ))}
-                    </p>
+                    <Evidence key={i} ev={ev} item={n} />
                   ))}
                   <div className="alerts-actions">
                     {n.document_id && <Link href={`/documents/${n.document_id}`}>Abrir el documento</Link>}

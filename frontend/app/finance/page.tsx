@@ -17,6 +17,7 @@ import {
   type FinanceSummary,
   type Outlier,
 } from "../../lib/finance";
+import { monthOf, monthTitle } from "../../lib/calendar";
 import { count, fieldLabel } from "../../lib/fieldLabels";
 import { formatCLP, formatDateCL, formatNumberCL, formatRutCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
@@ -25,6 +26,17 @@ import "./finance.css";
 type Project = { id: string; name: string };
 
 const EMPTY_FILTERS: FinanceFilters = { dateFrom: "", dateTo: "", projectId: "", field: "" };
+
+/** Credit notes subtract: the minus goes before the peso sign, as it is written on paper. */
+function money(amount: number | null | undefined): string {
+  return typeof amount === "number" && Math.round(amount) < 0 ? `-${formatCLP(-amount)}` : formatCLP(amount);
+}
+
+/** "2026-10" as "octubre de 2026", inside a sentence. */
+function monthName(key: string): string {
+  const month = monthOf(`${key}-01`);
+  return month ? monthTitle(month).toLowerCase() : key;
+}
 
 async function readError(res: Response): Promise<string> {
   let detail: unknown = null;
@@ -42,13 +54,13 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
   const chart = buildChart(rows, 1000, 100, 0);
   const step = Math.ceil(rows.length / 12);
   const top = rows.reduce((best, m) => (m.total > best.total ? m : best), rows[0]);
-  const label = `Total por mes en pesos chilenos, ${count(rows.length, "mes", "meses")}, máximo ${formatCLP(chart.max)}`;
+  const label = `Total por mes en pesos chilenos, ${count(rows.length, "mes", "meses")}, máximo ${money(chart.max)}`;
   return (
     <figure className="finance-chart">
       <div className="finance-plot">
         {chart.ticks.map((t) => (
           <span key={t.value} className="finance-tick tabular" aria-hidden="true" style={{ top: `${t.y}%` }}>
-            {formatCLP(t.value)}
+            {money(t.value)}
           </span>
         ))}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label={label}>
@@ -57,7 +69,7 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
           ))}
           {chart.bars.map((bar) => (
             <rect key={bar.key} className="finance-bar" x={bar.x} y={bar.y} width={bar.width} height={bar.height}>
-              <title>{`${bar.label}: ${formatCLP(bar.value)}`}</title>
+              <title>{`${bar.label}: ${money(bar.value)}`}</title>
             </rect>
           ))}
           <line className="finance-base" x1={0} x2={1000} y1={chart.baseline} y2={chart.baseline} />
@@ -77,7 +89,7 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
       <figcaption>
         {rows.length > 1 && top.total > 0 && (
           <p>
-            El mes con más monto fue {monthLabel(top.month)}: <span className="printed">{formatCLP(top.total)}</span> en{" "}
+            El mes con más monto fue {monthName(top.month)}: <span className="printed">{money(top.total)}</span> en{" "}
             {count(top.count, "documento", "documentos")}.
           </p>
         )}
@@ -103,11 +115,11 @@ function MonthlyChart({ summary }: { summary: FinanceSummary }) {
                   <tr key={m.month}>
                     <th scope="row">{monthLabel(m.month)}</th>
                     <td className="tabular">{formatNumberCL(m.count)}</td>
-                    <td className="tabular">{formatCLP(m.total)}</td>
-                    <td className="tabular">{formatCLP(m.mean)}</td>
-                    <td className="tabular">{formatCLP(m.median)}</td>
-                    <td className="tabular">{formatCLP(m.min)}</td>
-                    <td className="tabular">{formatCLP(m.max)}</td>
+                    <td className="tabular">{money(m.total)}</td>
+                    <td className="tabular">{money(m.mean)}</td>
+                    <td className="tabular">{money(m.median)}</td>
+                    <td className="tabular">{money(m.min)}</td>
+                    <td className="tabular">{money(m.max)}</td>
                     <td className="tabular">{formatNumberCL(m.low_confidence)}</td>
                     <td className="tabular">{formatNumberCL(m.corrected)}</td>
                   </tr>
@@ -131,17 +143,17 @@ function Totals({ summary }: { summary: FinanceSummary }) {
           <>
             <div>
               <dt>{count(kpis.count - kpis.credit_notes, "documento", "documentos")}</dt>
-              <dd className="tabular">{formatCLP(kpis.total - kpis.credit_notes_total)}</dd>
+              <dd className="tabular">{money(kpis.total - kpis.credit_notes_total)}</dd>
             </div>
             <div>
               <dt>{count(kpis.credit_notes, "nota de crédito", "notas de crédito")}</dt>
-              <dd className="tabular">{formatCLP(kpis.credit_notes_total)}</dd>
+              <dd className="tabular">{money(kpis.credit_notes_total)}</dd>
             </div>
           </>
         )}
         <div className="finance-total">
           <dt>Total</dt>
-          <dd className="tabular">{formatCLP(kpis.total)}</dd>
+          <dd className="tabular">{money(kpis.total)}</dd>
         </div>
       </dl>
       <p className="quiet">
@@ -164,19 +176,19 @@ function Totals({ summary }: { summary: FinanceSummary }) {
         <dl>
           <div>
             <dt>Promedio</dt>
-            <dd className="tabular">{formatCLP(kpis.mean)}</dd>
+            <dd className="tabular">{money(kpis.mean)}</dd>
           </div>
           <div>
             <dt>Mediana</dt>
-            <dd className="tabular">{formatCLP(kpis.median)}</dd>
+            <dd className="tabular">{money(kpis.median)}</dd>
           </div>
           <div>
             <dt>Más alto</dt>
-            <dd className="tabular">{formatCLP(kpis.max)}</dd>
+            <dd className="tabular">{money(kpis.max)}</dd>
           </div>
           <div>
             <dt>Más bajo</dt>
-            <dd className="tabular">{formatCLP(kpis.min)}</dd>
+            <dd className="tabular">{money(kpis.min)}</dd>
           </div>
         </dl>
       </details>
@@ -210,7 +222,7 @@ function LeftOut({ summary }: { summary: FinanceSummary }) {
       {undated.count > 0 && (
         <p>
           {count(undated.count, "documento sin fecha suma", "documentos sin fecha suman")}{" "}
-          <span className="printed">{formatCLP(undated.total)}</span>:{" "}
+          <span className="printed">{money(undated.total)}</span>:{" "}
           {undated.included ? "están en el total, pero no en el gráfico" : "no están en el total ni en el gráfico"}.
         </p>
       )}
@@ -517,7 +529,7 @@ export default function FinancePage() {
                               )}
                             </td>
                             <td className="tabular">{formatShare(s.share)}</td>
-                            <td className="tabular">{formatCLP(s.total)}</td>
+                            <td className="tabular">{money(s.total)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -528,7 +540,7 @@ export default function FinancePage() {
                   <p>
                     Aparte,{" "}
                     {count(summary.unidentified_supplier.count, "documento sin proveedor suma", "documentos sin proveedor suman")}{" "}
-                    <span className="printed">{formatCLP(summary.unidentified_supplier.total)}</span>.
+                    <span className="printed">{money(summary.unidentified_supplier.total)}</span>.
                   </p>
                 )}
               </section>
@@ -538,8 +550,11 @@ export default function FinancePage() {
                   <h2 id="finance-outliers">Montos fuera de lo habitual</h2>
                   {fences && fences.upper_fence !== null && (
                     <p className="quiet">
-                      Lo habitual aquí va de {formatCLP(Math.max(0, fences.lower_fence ?? 0))} a{" "}
-                      {formatCLP(fences.upper_fence)} (1,5 veces el rango intercuartílico).
+                      Lo habitual aquí{" "}
+                      {(fences.lower_fence ?? 0) > 0
+                        ? `va de ${money(fences.lower_fence)} a ${money(fences.upper_fence)}`
+                        : `llega hasta ${money(fences.upper_fence)}`}{" "}
+                      (1,5 veces el rango intercuartílico).
                     </p>
                   )}
                 </div>
@@ -575,7 +590,7 @@ export default function FinancePage() {
                         </span>
                         <span className="finance-odd-amount">
                           <span className="quiet">{fieldLabel(o.field)}</span>
-                          <strong className="printed">{formatCLP(o.amount)}</strong>
+                          <strong className="printed">{money(o.amount)}</strong>
                         </span>
                       </li>
                     ))}

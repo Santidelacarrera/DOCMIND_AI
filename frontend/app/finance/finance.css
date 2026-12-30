@@ -41,8 +41,8 @@
 .finance-chart {
   margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  min-width: 0;
 }
 
 .finance-plot {
@@ -112,6 +112,7 @@
 
 .finance-chart figcaption {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -210,6 +211,7 @@
 }
 
 .finance-suppliers td :is(.badge, .quiet) {
+  display: inline-block;
   margin-left: 10px;
 }
 
@@ -217,8 +219,11 @@
   text-align: right;
 }
 
-.finance-suppliers td:last-child {
+.finance-suppliers :is(th, td):last-child {
   padding-right: 0;
+}
+
+.finance-suppliers td:last-child {
   font-weight: 600;
 }
 
@@ -327,6 +332,14 @@
 
   .finance-suppliers tbody th {
     grid-row: 1;
+  }
+
+  .finance-suppliers td :is(.badge, .quiet) {
+    margin: 0 8px 0 0;
+  }
+
+  .finance-suppliers td .badge {
+    margin-left: 8px;
   }
 
   .finance-suppliers td:last-child {

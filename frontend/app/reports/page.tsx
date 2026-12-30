@@ -37,6 +37,30 @@ type ReportJson = {
   sections: ReportSection[];
 };
 
+/** The same as the API's descriptions, in plain words. A template or a part that is not here shows the API's. */
+const TEMPLATE_HINTS: Record<string, string> = {
+  ejecutivo: "Qué documentos hay, de qué tipo son, cuáles no se pudieron leer y los datos principales de cada uno.",
+  vencimientos: "Fechas de vencimiento, de pago y de término, ordenadas según la fecha de corte.",
+  financiero: "Los montos de cada documento y el total por moneda.",
+  auditoria: "Qué se leyó de cada documento, con cuánta seguridad, qué corrigió una persona y qué falta revisar.",
+};
+const SECTION_HINTS: Record<string, string> = {
+  alcance: "La lista de los que entran en el informe",
+  categorias: "Cuántos hay de cada tipo",
+  procesamiento: "Cuáles se leyeron y cuáles fallaron",
+  campos_clave: "Los principales, si alguien los revisó y de dónde salieron",
+  proximos: "Contados desde la fecha de corte: a 30, 60 y 90 días",
+  vencidos: "Lo que ya pasó",
+  posteriores: "Lo que viene más adelante",
+  no_interpretadas: "Datos que deberían ser una fecha y no se entienden como tal",
+  montos: "Con su moneda, si alguien lo revisó y de dónde salió",
+  totales: "Lo revisado se suma aparte",
+  resumen: "De dónde salieron los datos y cuáles se revisaron",
+  campos: "Todos, con su seguridad de lectura",
+  correcciones: "Lo que una persona corrigió o confirmó",
+  pendientes: "Lo que todavía nadie ha mirado",
+};
+
 type Format = "pdf" | "docx" | "json";
 const MAX_DOCUMENTS = 50;
 
@@ -209,7 +233,7 @@ export default function ReportsPage() {
     <AppShell current="reports" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Informes"
-        description="Cada dato del informe dice de qué documento y de qué página salió."
+        description="Cada fila dice de qué documento salió y, si se sabe, en qué página está."
       />
 
       {error && (
@@ -229,7 +253,7 @@ export default function ReportsPage() {
                 <input type="radio" name="template" checked={templateId === t.id} onChange={() => pickTemplate(t.id)} />
                 <span>
                   <strong>{t.name}</strong>
-                  {t.description}
+                  {TEMPLATE_HINTS[t.id] ?? t.description}
                 </span>
               </label>
             ))}
@@ -314,15 +338,17 @@ export default function ReportsPage() {
 
           <fieldset>
             <legend>Qué partes incluir</legend>
-            {(template?.sections ?? []).map((s) => (
-              <label key={s.id} className="reports-option">
-                <input type="checkbox" checked={sections.includes(s.id)} onChange={() => toggleSection(s.id)} />
-                <span>
-                  <strong>{s.title}</strong>
-                  {s.description}
-                </span>
-              </label>
-            ))}
+            <div className="reports-parts">
+              {(template?.sections ?? []).map((s) => (
+                <label key={s.id} className="reports-option">
+                  <input type="checkbox" checked={sections.includes(s.id)} onChange={() => toggleSection(s.id)} />
+                  <span>
+                    <strong>{s.title}</strong>
+                    {SECTION_HINTS[s.id] ?? s.description}
+                  </span>
+                </label>
+              ))}
+            </div>
             {template && sections.length === 0 && <p>Marca al menos una parte.</p>}
           </fieldset>
 
@@ -384,7 +410,7 @@ export default function ReportsPage() {
               <select value={format} onChange={(e) => setFormat(e.target.value as Format)}>
                 <option value="pdf">PDF</option>
                 <option value="docx">Word (DOCX)</option>
-                <option value="json">Verlo aquí y bajar JSON</option>
+                <option value="json">Verlo aquí (JSON)</option>
               </select>
             </label>
             <button type="submit" disabled={!canSubmit}>

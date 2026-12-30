@@ -93,7 +93,7 @@ const FINDING_LABELS: Record<string, string> = {
   iva_descuadre: "El IVA no cuadra",
   iva_en_exento: "Exento con IVA",
   total_descuadre: "El total no cuadra",
-  rut_invalido: "RUT que no existe",
+  rut_invalido: "RUT no válido",
 };
 
 const CHECK_LABELS: Record<string, string> = {
@@ -335,8 +335,8 @@ export default function TaxPage() {
         <div className="tabs" role="group" aria-label="Qué ver">
           {(
             [
-              ["findings", reviewData ? `Lo que no cuadra (${reviewData.summary.findings})` : "Lo que no cuadra"],
-              ["suppliers", suppliersData ? `Por proveedor (${suppliersData.suppliers.length})` : "Por proveedor"],
+              ["findings", "Lo que no cuadra"],
+              ["suppliers", "Proveedores"],
               ["export", "Libro de compras"],
             ] as const
           ).map(([id, label]) => (
@@ -371,7 +371,9 @@ export default function TaxPage() {
           {tab === "findings" && reviewData && (
             <FindingsView data={reviewData} period={periodText(applied.dateFrom, applied.dateTo)} />
           )}
-          {tab === "suppliers" && suppliersData && <SuppliersView data={suppliersData} />}
+          {tab === "suppliers" && suppliersData && (
+            <SuppliersView data={suppliersData} period={periodText(applied.dateFrom, applied.dateTo)} />
+          )}
           {tab === "export" && (
             <section className="tax-book" aria-labelledby="tax-book-title">
               <h2 id="tax-book-title">Libro de compras, {periodText(applied.dateFrom, applied.dateTo)}</h2>
@@ -540,7 +542,7 @@ function FindingsView({ data, period }: { data: ReviewResult; period: string }) 
   );
 }
 
-function SuppliersView({ data }: { data: SuppliersResult }) {
+function SuppliersView({ data, period }: { data: SuppliersResult; period: string }) {
   if (data.suppliers.length === 0) {
     return (
       <EmptyState
@@ -551,14 +553,19 @@ function SuppliersView({ data }: { data: SuppliersResult }) {
   }
   const foreignTotal = data.documents_foreign_currency ?? 0;
   return (
-    <section className="stack" aria-label="Montos por proveedor">
-      <p className="quiet">
-        Las notas de crédito restan.
-        {data.documents_without_valid_issuer_rut > 0 &&
-          ` ${count(data.documents_without_valid_issuer_rut, "documento no tiene", "documentos no tienen")} un RUT de emisor válido y no ${data.documents_without_valid_issuer_rut === 1 ? "aparece" : "aparecen"} aquí.`}
-        {foreignTotal > 0 &&
-          ` ${count(foreignTotal, "documento está", "documentos están")} en otra moneda: no ${foreignTotal === 1 ? "suma" : "suman"} a los pesos y se ${foreignTotal === 1 ? "muestra" : "muestran"} aparte, sin convertir.`}
-      </p>
+    <section className="stack" aria-labelledby="tax-suppliers-title">
+      <div>
+        <h2 id="tax-suppliers-title">
+          {count(data.suppliers.length, "proveedor", "proveedores")}, {period}
+        </h2>
+        <p className="quiet">
+          Las notas de crédito restan.
+          {data.documents_without_valid_issuer_rut > 0 &&
+            ` ${count(data.documents_without_valid_issuer_rut, "documento no tiene", "documentos no tienen")} un RUT de emisor válido y no ${data.documents_without_valid_issuer_rut === 1 ? "aparece" : "aparecen"} aquí.`}
+          {foreignTotal > 0 &&
+            ` ${count(foreignTotal, "documento está", "documentos están")} en otra moneda: no ${foreignTotal === 1 ? "suma" : "suman"} a los pesos y se ${foreignTotal === 1 ? "muestra" : "muestran"} aparte, sin convertir.`}
+        </p>
+      </div>
       <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabla de proveedores">
         <table className="tax-suppliers">
           <thead>

@@ -142,7 +142,7 @@
 .calendar-slip {
   display: inline-block;
   max-width: 100%;
-  padding: 1px 6px 2px;
+  padding: 3px 6px 1px;
   font-size: 13.5px;
   line-height: 1.25;
   color: var(--ink-primary);
