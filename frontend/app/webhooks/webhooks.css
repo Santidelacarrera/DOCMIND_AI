@@ -89,6 +89,6 @@
   }
 
   .webhooks-list .row-menu {
-    grid-area: 1 / 2;
+    grid-area: 1 / 2 / span 3;
   }
 }

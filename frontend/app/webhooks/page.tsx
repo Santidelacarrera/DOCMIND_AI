@@ -27,7 +27,7 @@ type Project = { id: string; name: string };
 
 const EVENTS: Array<{ id: string; label: string; short: string }> = [
   { id: "document.completed", label: "Se leyó un documento", short: "leídos" },
-  { id: "document.failed", label: "Un documento no se pudo leer", short: "que no se pudieron leer" },
+  { id: "document.failed", label: "Un documento no se pudo leer", short: "fallidos" },
 ];
 
 const URL_ERRORS: Record<string, string> = {
@@ -309,8 +309,8 @@ export default function WebhooksPage() {
             {answer("form")}
             {loadState !== "loading" &&
               (hooks.length > 0 ? (
-                // A new row closes the form, so the signing secret above it is what is left to read.
-                <details className="webhooks-fold" key={hooks.length}>
+                // Creating one closes the form: what is left to read is its signing secret, just above.
+                <details className="webhooks-fold" key={signingSecret ?? "nueva"}>
                   <summary>Agregar otra conexión</summary>
                   {newHook}
                 </details>

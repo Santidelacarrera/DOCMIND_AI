@@ -113,11 +113,6 @@
   .onboarding {
     grid-template-columns: minmax(0, 620px);
   }
-
-  .onboarding-later {
-    padding-top: 24px;
-    border-top: 1px solid var(--border-default);
-  }
 }
 
 @media (max-width: 700px) {
