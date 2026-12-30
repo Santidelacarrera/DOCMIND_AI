@@ -224,21 +224,43 @@ def extract_docx(content: bytes, *, reject_active_content: bool = True) -> DocxT
     if not texts:
         raise UnsafeDocx("NO_TEXT", found)
     if explicit or sum(len(t) for t in texts) <= ESTIMATED_PAGE_CHARS:
-        return DocxText(texts, "explicit", found)
+        return DocxText([_wrap_long_lines(t) for t in texts], "explicit", found)
     return DocxText(_estimated_pages("\n".join(texts)), "estimated", found)
 
 
+def _wrap_long_lines(text: str) -> str:
+    """Break lines longer than an estimated page into lines of at most ``ESTIMATED_PAGE_CHARS``,
+    keeping every character. An explicit page keeps its number; only its lines get shorter."""
+    if all(len(line) <= ESTIMATED_PAGE_CHARS for line in text.split("\n")):
+        return text
+    out: list[str] = []
+    for line in text.split("\n"):
+        while len(line) > ESTIMATED_PAGE_CHARS:
+            out.append(line[:ESTIMATED_PAGE_CHARS])
+            line = line[ESTIMATED_PAGE_CHARS:]
+        out.append(line)
+    return "\n".join(out)
+
+
 def _estimated_pages(text: str) -> list[str]:
+    # Same packing as plain text (formats._split_estimated_pages): a line longer than an
+    # estimated page is cut into pieces of ESTIMATED_PAGE_CHARS, each on its own page.
     pages: list[str] = []
     current = ""
     for line in text.split("\n"):
         if current and len(current) + len(line) + 1 > ESTIMATED_PAGE_CHARS:
             pages.append(current.strip())
             current = ""
+        while len(line) > ESTIMATED_PAGE_CHARS:
+            if current:
+                pages.append(current.strip())
+                current = ""
+            pages.append(line[:ESTIMATED_PAGE_CHARS].strip())
+            line = line[ESTIMATED_PAGE_CHARS:]
         current += line + "\n"
     if current.strip():
         pages.append(current.strip())
-    return pages
+    return [p for p in pages if p]
 
 
 def describe(findings: DocxFindings) -> dict[str, Any]:

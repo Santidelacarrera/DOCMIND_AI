@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Rendimiento de los patrones de correo con textos largos y límite de largo de línea en docx y csv
+- El patrón de correo del enmascarado de datos personales y el de extracción de entidades es ahora uno solo (`pii.EMAIL_PATTERN`) con cada parte acotada (parte local hasta 64, cada etiqueta del dominio hasta 63, hasta diez etiquetas, TLD hasta 63), así que el tiempo crece en línea con el largo del texto. Un correo que empieza justo donde termina otro se sigue encontrando.
+- La elección entre hallazgos que se solapan busca con bisección en vez de comparar cada uno con todos los ya elegidos; el resultado es el mismo.
+- Word y CSV cortan las líneas más largas que una página estimada (3.000 caracteres) igual que TXT, sin perder texto: en Word sin saltos de página cada trozo va en su página; con saltos, la página conserva su número y solo se parten sus líneas; en CSV cada trozo de una fila larga va con el encabezado.
+
 ### Datos personales: RUT y otros identificadores escritos con dígitos no ASCII (notas 156 y 157)
 - El enmascarado de datos personales valida RUT, tarjetas, IBAN, documentos de identidad, IP y teléfonos con sus dígitos pasados a ASCII (dígitos árabes, de ancho completo y otros dígitos decimales), sin cambiar el texto que se enmascara. Un RUT válido escrito con cuerpo en dígitos árabes, todo en dígitos árabes o en ancho completo se enmascara igual que en ASCII, la verificación posterior también lo encuentra y el mismo RUT da el mismo seudónimo se escriba como se escriba. `app/rut.py` sigue aceptando solo dígitos ASCII.
 - Tributario: un RUT con dígitos que no son ASCII ahora dice que no tiene forma de RUT, en vez de un mensaje confuso sobre el dígito verificador.

@@ -195,6 +195,17 @@ def _split_estimated_pages(text: str, *, max_chars: int = ESTIMATED_PAGE_CHARS) 
     return [p for p in pages if p], "estimated"
 
 
+def _cut_line(line: str, max_chars: int = ESTIMATED_PAGE_CHARS) -> list[str]:
+    """``line`` in consecutive pieces of at most ``max_chars`` characters (nothing dropped)."""
+    if len(line) <= max_chars:
+        return [line]
+    return [line[i : i + max_chars] for i in range(0, len(line), max_chars)]
+
+
+def _wrap_long_line(line: str, max_chars: int = ESTIMATED_PAGE_CHARS) -> str:
+    return "\n".join(_cut_line(line, max_chars))
+
+
 def extract_txt(content: bytes, *, mime_type: str = TXT_MIME, max_chars: int = 500_000) -> ExtractedContent:
     _assert_plain_text_bytes(content)
     decoded = _decode_text(content)[:max_chars]
@@ -228,8 +239,12 @@ def extract_csv(content: bytes, *, max_chars: int = 500_000) -> ExtractedContent
     if not rows:
         raise UnsafeFormat("NO_TEXT")
 
-    header = " | ".join(rows[0])
-    body_rows = [" | ".join(r) for r in rows[1:]] or [header]
+    header = _wrap_long_line(" | ".join(rows[0]))
+    # A row longer than an estimated page is cut into pieces of ESTIMATED_PAGE_CHARS, as plain
+    # text is, so no page carries a single oversized line; every character is kept.
+    body_rows = [piece for r in rows[1:] for piece in _cut_line(" | ".join(r))]
+    if not body_rows:
+        body_rows = _cut_line(" | ".join(rows[0]))
     pages: list[str] = []
     current_lines: list[str] = [header] if len(rows) > 1 else []
     current_len = len(header) + 1 if len(rows) > 1 else 0
