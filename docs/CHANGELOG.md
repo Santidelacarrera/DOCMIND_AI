@@ -2,6 +2,28 @@
 
 ## [Sin publicar]
 
+### Planes y ventas por transferencia (#284)
+- El plan de una organización cambia con un pago confirmado o lo cambia el operador. `backend/scripts/set_plan.py` activa, renueva, da de baja y lista los planes vendidos por transferencia (`docs/VENTA_MANUAL.md`); el último día pagado termina a medianoche de Chile.
+- Una cancelación al final del período se aplica cuando el período termina. Repetir un checkout no crea otro, y los reembolsos los hace el operador.
+- Facturación muestra solo lo que la instalación permite y tiene el botón «Cancelar al terminar el período».
+
+### Escaneados en español e instalación de producción (#285)
+- La imagen del backend lee en español e inglés (`OCR_LANGUAGES=spa+eng`). Si falta un idioma configurado, el documento falla con `OCR_LANGUAGE_MISSING`. Un `OCR_LANGUAGES=eng` definido en el entorno sigue mandando: hay que quitarlo.
+- `docker-compose.prod.yml` aplica las migraciones una vez antes de arrancar, trae ClamAV y ejecuta el código de la imagen. Necesita Docker Compose 2.24.4 o posterior.
+
+### Medir la extracción con documentos propios (#286)
+- `python -m app.evaluation --corpus-dir` mide un corpus propio, también con `--provider vertex`, e informa cuántos documentos se aprueban sin revisión. Se niega a escribir los informes donde git los registraría y borra sus copias temporales, también si se detiene el comando.
+
+### Registro, términos y soporte (#287)
+- Alta con invitación en un solo paso, `REGISTRATION_MODE=invitation` para instalaciones cerradas y `backend/scripts/invite_customer.py` para dar de alta a un cliente.
+- Con `TERMS_VERSION`, `TERMS_URL` y `PRIVACY_URL`, el registro pide aceptar los términos y guarda la versión. `SUPPORT_EMAIL` aparece en la web y en los correos, que ahora salen en español.
+
+### Cierre de una organización (#288)
+- `backend/scripts/close_organization.py` simula, exporta todo en un zip verificado y borra vectores, archivos y filas. Se niega si después del export cambió un documento, una corrección, un proyecto, una regla o una aprobación. Guía en `docs/CIERRE_DE_CLIENTE.md`.
+
+### Comparar modelos en Google Colab (#289)
+- `notebooks/documind_modelos_colab.ipynb` mide otros modelos solo con el corpus sintético, y `backend/scripts/compare_models.py` dice cuáles vale la pena medir después con documentos reales.
+
 ### Rendimiento de patrones con textos largos y encabezado repetido en CSV
 - Patrón de correo acotado: el del enmascarado de datos personales y el de extracción de entidades es ahora uno solo (`pii.EMAIL_PATTERN`) con cada parte acotada (parte local hasta 64, cada etiqueta del dominio hasta 63, hasta 30 etiquetas antes del TLD, TLD hasta 63), así que el tiempo crece en línea con el largo del texto. Un correo que empieza justo donde termina otro se sigue encontrando.
 - `pii.detect()` más rápido: la elección entre hallazgos que se solapan busca con bisección en vez de comparar cada uno con todos los ya elegidos; el resultado es el mismo.
