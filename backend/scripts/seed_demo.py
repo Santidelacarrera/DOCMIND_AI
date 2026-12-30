@@ -9,8 +9,8 @@ processed and prints what to look at on each screen. Dates are relative to today
 chart and the calendar have something to show. Every company, person and document is made up.
 
 The server needs ``LLM_PROVIDER=rules`` (offline, no key) or a real model; with ``mock`` the values do not
-come from the documents, so the script stops. Nothing here is a password: it is taken from ``--password`` or
-``DEMO_PASSWORD``, or generated and shown once.
+come from the documents, so the script stops. The password is yours: it is taken from ``--password`` or
+``DEMO_PASSWORD``, or asked for in the terminal, and it is never printed.
 
 Running it again with the same account adds only what is missing (documents are matched by file name).
 It refuses a host other than this machine unless ``--allow-remote`` is given. Exit code 0 means that every
@@ -18,9 +18,9 @@ document was processed.
 """
 
 import argparse
+import getpass
 import ipaddress
 import os
-import secrets
 import sys
 import time
 from collections.abc import Callable
@@ -254,26 +254,26 @@ def check_host(base_url: str, allow_remote: bool) -> bool:
     return local
 
 
-def sign_in(api: Api, email: str, password: str | None) -> None:
+def sign_in(api: Api, email: str, password: str) -> None:
     """Register the demo owner, or sign in when the account exists; only ever the demo organization."""
-    chosen = password or secrets.token_urlsafe(15)
     response = api.send(
         "POST", "/api/v1/auth/register", expected=(201, 409),
-        json={"email": email, "password": chosen, "organization_name": ORG_NAME},
+        json={"email": email, "password": password, "organization_name": ORG_NAME},
     )
     if response.status_code == 201:
         body = response.json()
         api.org = str(body["organization_id"])
         print(f"Cuenta creada: {email}")
-        if password is None:
-            print(f"Contraseña (se muestra solo esta vez): {chosen}", flush=True)
     else:
-        if password is None:
+        response = api.send(
+            "POST", "/api/v1/auth/login", expected=(200, 401), json={"email": email, "password": password}
+        )
+        if response.status_code == 401:
             raise SeedError(
-                f"La cuenta {email} ya existe. Repite con su contraseña (--password o DEMO_PASSWORD) para completar "
-                "lo que falte, o usa otro --email para partir de cero."
+                f"La cuenta {email} ya existe y la contraseña no es esa. Repite con la suya para completar lo que "
+                "falte, o usa otro --email para partir de cero."
             )
-        body = api.send("POST", "/api/v1/auth/login", json={"email": email, "password": password}).json()
+        body = response.json()
     api.client.cookies.clear()  # bearer only: with the session cookie every write would also need a CSRF token
     api.headers = {"Authorization": f"Bearer {body['access_token']}"}
     if not api.org:
@@ -398,7 +398,7 @@ def check_provider(api: Api) -> None:
               "y puede tener costo.")
 
 
-def seed(client: httpx.Client, *, email: str, password: str | None, timeout: int = 300, ask_timeout: int = 60,
+def seed(client: httpx.Client, *, email: str, password: str, timeout: int = 300, ask_timeout: int = 60,
          scan: bool = True, today: date | None = None) -> int:
     today = today or date.today()
     api = Api(client)
@@ -424,21 +424,28 @@ def seed(client: httpx.Client, *, email: str, password: str | None, timeout: int
     return 1 if problems else 0
 
 
+def ask_password(email: str) -> str:
+    if not sys.stdin.isatty():
+        raise SeedError("falta la contraseña de la cuenta de demo: usa --password o DEMO_PASSWORD.")
+    return getpass.getpass(f"Contraseña para {email} (12 caracteres o más, no se muestra): ")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--email", default=DEFAULT_EMAIL, help="account of the demo owner")
     parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD") or None,
-                        help="its password (or DEMO_PASSWORD); without it one is generated and shown once")
+                        help="its password (or DEMO_PASSWORD); without it the script asks for one")
     parser.add_argument("--timeout", type=int, default=300, help="seconds to wait for processing")
     parser.add_argument("--no-scan", action="store_true", help="leave out the scanned invoice (no OCR on the server)")
     parser.add_argument("--allow-remote", action="store_true", help="accept a host other than this machine")
     args = parser.parse_args(argv)
     try:
         local = check_host(args.base_url, args.allow_remote)
+        password = args.password or ask_password(args.email)
         # A request to this machine never goes through a proxy from the environment.
         with httpx.Client(base_url=args.base_url, timeout=30, trust_env=not local) as client:
-            return seed(client, email=args.email, password=args.password, timeout=args.timeout, scan=not args.no_scan)
+            return seed(client, email=args.email, password=password, timeout=args.timeout, scan=not args.no_scan)
     except SeedError as exc:
         print(f"No se pudo: {exc}", file=sys.stderr)
     except httpx.HTTPError as exc:

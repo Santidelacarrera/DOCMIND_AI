@@ -218,16 +218,23 @@ def test_the_demo_fills_every_screen_and_can_be_repeated(running_server: Any, se
     assert len(get("documents")) == len(documents)
     assert len(get("projects")) == 2 and len(get("schemas")) == 3 and len(get("alerts/rules")) == 3
 
-    # The account exists and no password was given: say so, never create a second one.
+    # The account exists and the password is another one: say so, never create a second one.
     with pytest.raises(seed_demo.SeedError, match="ya existe"):
-        seed_demo.seed(client, email=EMAIL, password=None)
+        seed_demo.seed(client, email=EMAIL, password="otra-clave-de-prueba-123")
 
 
-def test_a_generated_password_is_shown_once_and_works(running_server: Any, seed_demo: Any, capsys: Any) -> None:
-    api = seed_demo.Api(running_server)
-    seed_demo.sign_in(api, EMAIL, None)
-    shown = capsys.readouterr().out.split("solo esta vez): ")[1].split()[0]
-    assert running_server.post("/api/v1/auth/login", json={"email": EMAIL, "password": shown}).status_code == 200
+def test_the_password_is_asked_for_and_never_printed(
+    running_server: Any, seed_demo: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.delenv("DEMO_PASSWORD", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    assert seed_demo.main([]) == 2
+    assert "--password o DEMO_PASSWORD" in capsys.readouterr().err
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(seed_demo.getpass, "getpass", lambda prompt: PASSWORD)
+    assert seed_demo.ask_password(EMAIL) == PASSWORD
+    seed_demo.sign_in(seed_demo.Api(running_server), EMAIL, PASSWORD)
+    assert PASSWORD not in capsys.readouterr().out
 
 
 def test_an_account_without_the_demo_organization_is_left_alone(
