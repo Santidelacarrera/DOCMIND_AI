@@ -63,51 +63,38 @@ function RegisterForm() {
   return (
     <div className="auth-shell">
       <div className="auth-card">
-        <div className="toolbar" style={{ justifyContent: "space-between" }}>
-          <Brand href="/" />
-          <span className="badge accent">{invitationToken || !allowed ? "Invitación" : "Plan Inicial"}</span>
-        </div>
-
-        <div>
-          <h1>{invitationToken || !allowed ? "Crear cuenta" : "Crear organización"}</h1>
-          {allowed && (
-            <p style={{ marginTop: 4, fontSize: 13 }}>
-              {invitationToken
-                ? "Usa el mismo correo donde recibiste la invitación: entrarás directo a la organización que te invitó."
-                : "Configura tu cuenta administrativa y tu primer espacio documental aislado."}
-            </p>
-          )}
-        </div>
+        <Brand href="/" />
+        <h1>Crear cuenta</h1>
+        {allowed && invitationToken && <p>Usa el correo al que llegó la invitación.</p>}
 
         {allowed ? (
           <form onSubmit={submit}>
             {!invitationToken && (
               <label>
-                Nombre de la empresa u organización
+                Tu empresa
                 <input
                   type="text"
                   value={organizationName}
                   onChange={(e) => setOrganizationName(e.target.value)}
-                  placeholder="Ej. Estudio Jurídico Pacífico SpA"
+                  placeholder="Ferretería El Roble"
                   required
                 />
               </label>
             )}
 
             <label>
-              Correo electrónico corporativo
+              Correo electrónico
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@empresa.cl"
                 autoComplete="email"
                 required
               />
             </label>
 
             <label>
-              Contraseña (mínimo 12 caracteres)
+              Contraseña, de 12 caracteres o más
               <input
                 type="password"
                 minLength={12}
@@ -143,23 +130,18 @@ function RegisterForm() {
             {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
 
             <button type="submit" disabled={busy || !ready}>
-              {busy ? "Creando cuenta..." : "Crear cuenta"}
+              {busy ? "Creando la cuenta" : "Crear cuenta"}
             </button>
           </form>
         ) : (
           <AlertBanner>
-            El registro es solo por invitación. Si te invitaron, abre el enlace del correo de invitación para crear tu
-            cuenta.
+            Solo se entra por invitación. Abre el enlace del correo que te mandaron.
           </AlertBanner>
         )}
 
-        <p style={{ fontSize: 13 }}>
-          ¿Ya tienes una cuenta?{" "}
-          <Link
-            href={invitationToken ? loginForInvitationPath(invitationToken) : "/login"}
-            style={{ color: "var(--accent)", fontWeight: 500 }}
-          >
-            Iniciar sesión
+        <p>
+          <Link href={invitationToken ? loginForInvitationPath(invitationToken) : "/login"} className="back-link">
+            Ya tengo cuenta
           </Link>
         </p>
         <SupportContact />
@@ -170,7 +152,7 @@ function RegisterForm() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Cargando...</p></div></div>}>
+    <Suspense fallback={<div className="auth-shell"><div className="auth-card"><p>Un momento</p></div></div>}>
       <RegisterForm />
     </Suspense>
   );

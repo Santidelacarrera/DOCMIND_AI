@@ -81,7 +81,7 @@ test("onboarding, Ctrl+K command palette, settings MFA setup, review, audit and 
 
   // Onboarding route renders cleanly
   await page.goto("/onboarding");
-  await expect(page.getByRole("heading", { name: "Puesta en marcha de tu espacio" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Primeros pasos" })).toBeVisible();
 
   // Command palette (Ctrl+K) navigates cleanly to /projects
   await page.keyboard.press("Control+k");
@@ -93,9 +93,10 @@ test("onboarding, Ctrl+K command palette, settings MFA setup, review, audit and 
 
   // Settings MFA secret generation
   await page.goto("/settings");
-  await expect(page.getByRole("heading", { name: /Configuración y verificación en dos pasos/i })).toBeVisible();
-  await page.getByRole("button", { name: "Generar secreto MFA" }).click();
-  await expect(page.getByText(/Clave secreta TOTP:/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Verificación en dos pasos" })).toBeVisible();
+  await page.getByRole("button", { name: "Activar la verificación" }).click();
+  await expect(page.getByText(/Escribe esta clave en la app:/i)).toBeVisible();
 
   // Review & Audit render cleanly
   await page.goto("/review");
