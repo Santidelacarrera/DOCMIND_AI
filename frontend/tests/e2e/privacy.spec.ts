@@ -9,7 +9,7 @@ test("public privacy page renders notice and authenticated user can inspect post
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: /Privacidad y derechos ARCOP/i })).toBeVisible();
   await expect(page.getByText(/Ley N° 21\.719/i).first()).toBeVisible();
-  await expect(page.getByRole("link", { name: /Iniciar sesión para gestionar derechos de privacidad/i })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Iniciar sesión para ver o borrar tus datos/i })).toBeVisible();
 
   const email = `privacy-e2e-${Date.now()}@example.com`;
   const password = "correct-horse-battery-staple";
@@ -24,8 +24,8 @@ test("public privacy page renders notice and authenticated user can inspect post
   await page.getByRole("button", { name: "Entrar al panel" }).click();
   await expect(page).toHaveURL(/\/privacy$/);
 
-  await expect(page.getByRole("heading", { name: /Postura de privacidad de la organización/i })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Controles de autoservicio ARCOP/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Cómo se cuidan los datos de tu empresa/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Tus derechos ARCOP/i })).toBeVisible();
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -34,7 +34,7 @@ test("public privacy page renders notice and authenticated user can inspect post
   expect(download.suggestedFilename()).toMatch(/^docmind-privacidad-.*\.json$/);
   await expect(page.getByRole("status")).toContainText(/cl-21719-v1/i);
 
-  await page.getByRole("button", { name: /Eliminar mi historial y conversaciones/i }).click();
-  await page.getByRole("button", { name: /Confirmar eliminación permanente/i }).click();
-  await expect(page.getByRole("status")).toContainText(/Eliminados \d+ registro\(s\) de consultas/i);
+  await page.getByRole("button", { name: /Borrar mi historial/i }).click();
+  await page.getByRole("button", { name: /Sí, borrar para siempre/i }).click();
+  await expect(page.getByRole("status")).toContainText(/Historial borrado: \d+ consultas?/i);
 });

@@ -1,13 +1,38 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { AlertBanner, Badge, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { count } from "../../lib/fieldLabels";
+import { formatDateCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
+import "./settings.css";
 
 type SemanticMemoryItem = { id: string; summary: string; created_at: string };
+
+type Place = "clave" | "pasos" | "sesiones" | "rut" | "empresa";
+
+const PASSWORD_ERRORS: Record<string, string> = {
+  INVALID_CREDENTIALS: "Esa no es tu contraseña actual. Escríbela de nuevo.",
+  PASSWORD_TOO_SIMPLE: "La contraseña nueva repite muy pocas letras. Mézclalas un poco más.",
+  PASSWORD_CONTAINS_EMAIL: "La contraseña nueva no puede llevar tu nombre de correo.",
+  PASSWORD_TOO_COMMON: "La contraseña nueva es de las primeras que alguien probaría. Elige otra.",
+};
+
+/** One thing to adjust: what it is on the left, what you do about it on the right. */
+function Row({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="settings-row">
+      <div className="settings-what">
+        <h3>{title}</h3>
+        {about && <p>{about}</p>}
+      </div>
+      <div className="settings-do">{children}</div>
+    </div>
+  );
+}
 
 export default function SettingsPage() {
   const { orgs, orgId, role, ready, authenticated, selectOrg, reload } = useWorkspace();
@@ -30,8 +55,10 @@ export default function SettingsPage() {
   const [rutSaving, setRutSaving] = useState(false);
 
   const [memories, setMemories] = useState<SemanticMemoryItem[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The last answer, shown in the row it belongs to.
+  const [said, setSaid] = useState<{ at: Place; bad: boolean; text: ReactNode } | null>(null);
+  const tell = (at: Place, text: ReactNode) => setSaid({ at, bad: false, text });
+  const fail = (at: Place, text: ReactNode) => setSaid({ at, bad: true, text });
 
   const loadMe = useCallback(async () => {
     const res = await api("/api/v1/auth/me");
@@ -71,7 +98,7 @@ export default function SettingsPage() {
     e.preventDefault();
     if (!orgId) return;
     setRutError(null);
-    setNotice(null);
+    setSaid(null);
     setRutSaving(true);
     try {
       const res = await api(`/api/v1/organizations/profile?organization_id=${encodeURIComponent(orgId)}`, {
@@ -82,20 +109,20 @@ export default function SettingsPage() {
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
         if (body.detail === "ORGANIZATION_RUT_INVALID") {
-          setRutError("El RUT no es válido: revisa el número y el dígito verificador (por ejemplo 76.123.456-0).");
+          setRutError("Ese RUT no calza con su dígito verificador. Revisa los números.");
         } else if (res.status === 403) {
-          setRutError("Solo el dueño o un administrador de la organización puede cambiar su RUT.");
+          setRutError("Solo el dueño o un administrador puede cambiar el RUT.");
         } else {
-          setRutError("No se pudo guardar el RUT de la organización.");
+          setRutError("No se pudo guardar el RUT. Prueba de nuevo en un momento.");
         }
         return;
       }
       const profile = (await res.json()) as { rut: string | null };
       setOrgRut(profile.rut);
       setRutInput(profile.rut ?? "");
-      setNotice(profile.rut ? `RUT de la organización guardado: ${profile.rut}.` : "RUT de la organización borrado.");
+      tell("rut", profile.rut ? `RUT guardado: ${profile.rut}.` : "RUT borrado.");
     } catch {
-      setRutError("No se pudo conectar con el servidor.");
+      setRutError("No hay conexión con el servidor. Revisa tu internet y prueba de nuevo.");
     } finally {
       setRutSaving(false);
     }
@@ -108,27 +135,26 @@ export default function SettingsPage() {
   async function createOrg(e: FormEvent) {
     e.preventDefault();
     if (!newOrgName.trim()) return;
-    setError(null);
+    setSaid(null);
     const res = await api(`/api/v1/organizations?name=${encodeURIComponent(newOrgName.trim())}`, {
       method: "POST",
     });
     if (!res.ok) {
-      setError("No se pudo crear la organización.");
+      fail("empresa", "No se pudo crear la empresa. Prueba de nuevo en un momento.");
       return;
     }
     const created = (await res.json()) as { id: string; name: string };
     setNewOrgName("");
     await reload();
     selectOrg(created.id);
-    setNotice(`Organización "${created.name}" creada y seleccionada.`);
+    tell("empresa", `"${created.name}" creada. Ya estás trabajando en ella.`);
   }
 
   async function changePassword(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setNotice(null);
+    setSaid(null);
     if (newPassword.length < 12) {
-      setError("La nueva contraseña debe tener al menos 12 caracteres.");
+      fail("clave", "La nueva contraseña debe tener al menos 12 caracteres.");
       return;
     }
     const res = await api("/api/v1/auth/change-password", {
@@ -136,29 +162,45 @@ export default function SettingsPage() {
       body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
     });
     if (!res.ok) {
-      setError("Contraseña actual incorrecta o nueva clave no aceptada.");
+      const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+      fail(
+        "clave",
+        PASSWORD_ERRORS[String(body.detail)] ??
+          (res.status === 429
+            ? "Van muchos intentos seguidos. Espera un minuto y prueba de nuevo."
+            : "No se pudo cambiar la contraseña. Prueba de nuevo en un momento."),
+      );
       return;
     }
     setCurrentPassword("");
     setNewPassword("");
-    setNotice("Contraseña actualizada y sesiones anteriores revocadas.");
+    tell("clave", "Contraseña cambiada. Cerramos tus sesiones en los otros equipos; aquí sigues adentro.");
   }
 
   async function revokeAllSessions() {
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/sessions/revoke-all", { method: "POST" });
     if (res.status === 204 || res.ok) {
-      setNotice("Todas las sesiones activas fueron revocadas. Inicia sesión nuevamente si es necesario.");
+      tell(
+        "sesiones",
+        <>
+          Cerramos todas tus sesiones, también esta. Para seguir trabajando,{" "}
+          <Link href="/login" className="back-link">
+            inicia sesión
+          </Link>
+          .
+        </>,
+      );
     } else {
-      setError("No se pudieron revocar las sesiones.");
+      fail("sesiones", "No se pudieron cerrar las sesiones. Prueba de nuevo en un momento.");
     }
   }
 
   async function beginMfaSetup() {
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/mfa/setup", { method: "POST" });
     if (!res.ok) {
-      setError("No se pudo inicializar la configuración MFA.");
+      fail("pasos", "No se pudo empezar. Prueba de nuevo en un momento.");
       return;
     }
     const data = (await res.json()) as { secret: string; otpauth_uri: string };
@@ -168,36 +210,36 @@ export default function SettingsPage() {
 
   async function enableMfa(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/mfa/enable", {
       method: "POST",
       body: JSON.stringify({ totp_code: totpCode.trim() }),
     });
     if (!res.ok) {
-      setError("El código TOTP ingresado no coincide.");
+      fail("pasos", "Ese código no calza. Escribe el que muestra ahora tu app: cambia a cada rato.");
       return;
     }
     setSetupSecret(null);
     setOtpAuthUri(null);
     setTotpCode("");
-    setNotice("Autenticación en dos pasos (MFA) activada correctamente.");
+    tell("pasos", "Verificación en dos pasos activada. Desde ahora te pediremos el código al entrar.");
     await loadMe();
   }
 
   async function disableMfa(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/mfa/disable", {
       method: "POST",
       body: JSON.stringify({ password: disablePassword, totp_code: totpCode.trim() }),
     });
     if (!res.ok) {
-      setError("Contraseña o código TOTP incorrectos.");
+      fail("pasos", "La contraseña o el código no calzan. Escríbelos de nuevo.");
       return;
     }
     setDisablePassword("");
     setTotpCode("");
-    setNotice("MFA desactivado.");
+    tell("pasos", "Verificación en dos pasos desactivada. Ahora entras solo con tu contraseña.");
     await loadMe();
   }
 
@@ -212,6 +254,7 @@ export default function SettingsPage() {
       <div className="auth-shell">
         <div className="auth-card">
           <h1>Sesión requerida</h1>
+          <p>Inicia sesión para ver tus ajustes.</p>
           <Link href="/login" className="btn">
             Iniciar sesión
           </Link>
@@ -220,206 +263,245 @@ export default function SettingsPage() {
     );
   }
 
+  const answer = (at: Place) =>
+    said?.at === at && (
+      <AlertBanner tone={said.bad ? "danger" : "ok"} role={said.bad ? "alert" : "status"}>
+        {said.text}
+      </AlertBanner>
+    );
+
   return (
     <AppShell current="settings" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        eyebrow="Seguridad y cuenta"
-        title="Configuración y verificación en dos pasos"
-        description="Administra tu contraseña, autenticación MFA TOTP, sesiones activas, organizaciones y memoria conversacional."
-      />
+      <PageHeader title="Ajustes" />
 
-      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && (
-        <div style={{ marginBottom: 14 }}>
-          <AlertBanner tone="ok">{notice}</AlertBanner>
-        </div>
-      )}
+      <div className="stack">
+        <section className="panel settings-part">
+          <h2>Tu cuenta</h2>
 
-      <div className="grid-2">
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Autenticación en dos pasos (MFA TOTP)</h2>
-            <Badge tone={mfaEnabled ? "ok" : "warn"}>{mfaEnabled ? "Activa" : "Inactiva"}</Badge>
-          </div>
+          {userEmail && (
+            <Row title="Correo">
+              <p className="printed">{userEmail}</p>
+            </Row>
+          )}
 
-          {!mfaEnabled ? (
-            <>
-              <p style={{ fontSize: 13 }}>
-                Protege tu cuenta con códigos temporales RFC 6238 compatibles con Google Authenticator o 1Password.
+          <Row title="Contraseña">
+            <details className="settings-fold">
+              <summary>Cambiar contraseña</summary>
+              <form onSubmit={changePassword}>
+                <label>
+                  Contraseña actual
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </label>
+                <label>
+                  Contraseña nueva, de 12 caracteres o más
+                  <input
+                    type="password"
+                    minLength={12}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    required
+                  />
+                </label>
+                <button type="submit">Guardar contraseña</button>
+              </form>
+            </details>
+            {answer("clave")}
+          </Row>
+
+          <Row
+            title="Verificación en dos pasos"
+            about="Al entrar, además de tu contraseña, te pedimos un código que aparece en una app de tu teléfono."
+          >
+            {mfaEnabled ? (
+              <>
+                <p>Está activada.</p>
+                <details className="settings-fold">
+                  <summary>Desactivar</summary>
+                  <form onSubmit={disableMfa}>
+                    <label>
+                      Contraseña actual
+                      <input
+                        type="password"
+                        value={disablePassword}
+                        onChange={(e) => setDisablePassword(e.target.value)}
+                        autoComplete="current-password"
+                        required
+                      />
+                    </label>
+                    <label>
+                      Código que muestra tu app
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <button type="submit" className="btn-danger">
+                      Desactivar la verificación
+                    </button>
+                  </form>
+                </details>
+              </>
+            ) : !setupSecret ? (
+              <>
+                <p>Está desactivada. Necesitas una app como Google Authenticator o 1Password.</p>
+                <button type="button" className="btn-secondary" onClick={() => void beginMfaSetup()}>
+                  Activar la verificación
+                </button>
+              </>
+            ) : (
+              <form onSubmit={enableMfa}>
+                <ol className="settings-steps">
+                  <li>Abre la app en tu teléfono y elige agregar una cuenta con una clave.</li>
+                  <li>
+                    Escribe esta clave en la app:
+                    <code className="settings-secret">{setupSecret}</code>
+                    {otpAuthUri && (
+                      <details>
+                        <summary>La app me pide una dirección</summary>
+                        <code className="settings-secret">{otpAuthUri}</code>
+                      </details>
+                    )}
+                  </li>
+                  <li>
+                    <label>
+                      Escribe aquí el código de 6 números que te da
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value)}
+                        required
+                      />
+                    </label>
+                  </li>
+                </ol>
+                <button type="submit">Terminar de activar</button>
+              </form>
+            )}
+            {answer("pasos")}
+          </Row>
+
+          <Row
+            title="Sesiones abiertas"
+            about="Por si perdiste el teléfono o entraste en un computador que no es tuyo."
+          >
+            <button type="button" className="btn-secondary" onClick={() => void revokeAllSessions()}>
+              Cerrar todas mis sesiones
+            </button>
+            <p className="quiet">También se cierra esta: vas a tener que entrar de nuevo.</p>
+            {answer("sesiones")}
+          </Row>
+        </section>
+
+        <section className="panel settings-part">
+          <h2>Tu empresa</h2>
+
+          <Row
+            title="RUT"
+            about="Con el RUT guardado, el libro de compras de Impuestos toma solo los documentos recibidos por ese RUT. Sin él, toma todos los documentos tributarios."
+          >
+            {!orgRut && (
+              <p>
+                <Badge tone="warn">Todavía no hay un RUT guardado</Badge>
               </p>
-              {!setupSecret ? (
-                <div>
-                  <button type="button" onClick={() => void beginMfaSetup()}>
-                    Generar secreto MFA
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={enableMfa}>
-                  <AlertBanner tone="neutral">
-                    Clave secreta TOTP: <code>{setupSecret}</code>
-                  </AlertBanner>
-                  {otpAuthUri && (
-                    <p style={{ fontSize: 12, wordBreak: "break-all" }}>
-                      URI: <code>{otpAuthUri}</code>
-                    </p>
-                  )}
-                  <label>
-                    Código TOTP de 6 dígitos para confirmar
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      required
-                    />
-                  </label>
-                  <button type="submit">Confirmar y activar MFA</button>
-                </form>
-              )}
-            </>
-          ) : (
-            <form onSubmit={disableMfa}>
+            )}
+            <form onSubmit={saveOrgRut}>
               <label>
-                Contraseña actual
-                <input
-                  type="password"
-                  value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                Código TOTP actual
+                RUT de la empresa, con dígito verificador
                 <input
                   type="text"
-                  inputMode="numeric"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  required
+                  value={rutInput}
+                  onChange={(e) => setRutInput(e.target.value)}
+                  placeholder="77.777.777-7"
+                  maxLength={32}
+                  disabled={!canEditOrg || rutSaving}
+                  aria-invalid={rutError ? true : undefined}
+                  aria-describedby={rutError ? "org-rut-error" : undefined}
                 />
               </label>
-              <button type="submit" className="btn-danger">
-                Desactivar MFA
-              </button>
+              {rutError && (
+                <p id="org-rut-error" role="alert" className="error">
+                  {rutError}
+                </p>
+              )}
+              {canEditOrg ? (
+                <button type="submit" className="btn-secondary" disabled={rutSaving}>
+                  Guardar RUT
+                </button>
+              ) : (
+                <p className="quiet">Solo el dueño o un administrador puede cambiarlo.</p>
+              )}
             </form>
-          )}
+            {answer("rut")}
+          </Row>
+
+          <Row
+            title="Otra empresa"
+            about="Cada una tiene sus propios documentos, proyectos y personas. Cambias de una a otra desde el menú."
+          >
+            <details className="settings-fold">
+              <summary>Agregar otra empresa</summary>
+              <form onSubmit={createOrg}>
+                <label>
+                  Razón social o como la llamen
+                  <input
+                    type="text"
+                    value={newOrgName}
+                    onChange={(e) => setNewOrgName(e.target.value)}
+                    placeholder="Ferretería El Roble Ltda."
+                    required
+                  />
+                </label>
+                <button type="submit">Agregar empresa</button>
+              </form>
+            </details>
+            {answer("empresa")}
+          </Row>
         </section>
 
-        <section className="panel stack">
-          <h2>Cambiar contraseña y revocar sesiones</h2>
-          <form onSubmit={changePassword}>
-            <label>
-              Contraseña actual
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                required
-              />
-            </label>
-            <label>
-              Nueva contraseña (mínimo 12 caracteres)
-              <input
-                type="password"
-                minLength={12}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-              />
-            </label>
-            <button type="submit">Actualizar contraseña</button>
-          </form>
-
-          <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12 }}>
-            <button type="button" className="btn-secondary" onClick={() => void revokeAllSessions()}>
-              Cerrar todas mis sesiones activas
-            </button>
-          </div>
-        </section>
-
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>RUT de la organización</h2>
-            <Badge tone={orgRut ? "ok" : "warn"}>{orgRut ? orgRut : "Sin RUT"}</Badge>
-          </div>
-          <p style={{ fontSize: 13 }}>
-            El libro de compras de Tributario incluye solo los documentos cuyo RUT receptor es este. Sin RUT guardado,
-            incluye todos los documentos tributarios.
-          </p>
-          <form onSubmit={saveOrgRut}>
-            <label>
-              RUT (con dígito verificador)
-              <input
-                type="text"
-                value={rutInput}
-                onChange={(e) => setRutInput(e.target.value)}
-                placeholder="Ej. 76.123.456-0"
-                maxLength={32}
-                disabled={!canEditOrg || rutSaving}
-                aria-invalid={rutError ? true : undefined}
-                aria-describedby={rutError ? "org-rut-error" : undefined}
-              />
-            </label>
-            {rutError && (
-              <p id="org-rut-error" role="alert" style={{ fontSize: 13, color: "var(--danger)" }}>
-                {rutError}
-              </p>
-            )}
-            {canEditOrg ? (
-              <button type="submit" disabled={rutSaving}>
-                Guardar RUT
-              </button>
-            ) : (
-              <p style={{ fontSize: 12, color: "var(--ink-tertiary)" }}>
-                Solo el dueño o un administrador puede cambiarlo.
-              </p>
-            )}
-          </form>
-        </section>
-
-        <section className="panel stack">
-          <h2>Crear nueva organización</h2>
-          <form onSubmit={createOrg}>
-            <label>
-              Razón social o nombre del espacio
-              <input
-                type="text"
-                value={newOrgName}
-                onChange={(e) => setNewOrgName(e.target.value)}
-                placeholder="Ej. Constructora Sur Ltda."
-                required
-              />
-            </label>
-            <button type="submit">Crear organización</button>
-          </form>
-        </section>
-
-        <section className="panel stack">
-          <div className="section-head">
-            <h2>Memoria semántica guardada</h2>
-            <Badge>{memories.length}</Badge>
-          </div>
+        <section className="panel settings-part">
+          <h2>Lo que el asistente recuerda de ti</h2>
           {memories.length === 0 ? (
-            <EmptyState
-              title="Sin memorias almacenadas"
-              description="Los hechos de contexto que el asistente consolide para ti aparecerán aquí y podrás eliminarlos."
-            />
+            <p className="settings-none">
+              Por ahora, nada. Si en una conversación el asistente guarda algo para responderte mejor, lo vas a ver aquí y
+              podrás borrarlo.
+            </p>
           ) : (
-            <ul className="clean-list">
-              {memories.map((m) => (
-                <li key={m.id}>
-                  <span style={{ fontSize: 13 }}>{m.summary}</span>
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    style={{ color: "var(--danger)" }}
-                    onClick={() => void deleteMemory(m.id)}
-                  >
-                    Olvidar
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <p>
+                Guardó {count(memories.length, "cosa", "cosas")} de tus conversaciones para responderte mejor. Borra lo que
+                no quieras que use.
+              </p>
+              <ul className="clean-list settings-memories">
+                {memories.map((m) => (
+                  <li key={m.id}>
+                    <span>
+                      {m.summary} <span className="quiet">Desde el {formatDateCL(m.created_at)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm danger"
+                      aria-label={`Olvidar: ${m.summary}`}
+                      onClick={() => void deleteMemory(m.id)}
+                    >
+                      Olvidar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </section>
       </div>
