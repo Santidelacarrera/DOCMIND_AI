@@ -8,7 +8,7 @@ Qué hacer cuando un cliente termina su contrato: entregarle todo lo suyo y borr
 
 1. Ten por escrito la solicitud del cliente y la fecha acordada.
 2. Avisa a las personas del cliente: **las conversaciones con el asistente son privadas de cada una y no van en el export**. Quien las quiera las exporta con su cuenta en Privacidad, antes del cierre.
-3. Cancela la suscripción en la pasarela de pago, si la hay. El cierre se niega mientras siga activa (una cancelación «al final del período» cuenta como activa hasta que el período termina).
+3. Cancela la suscripción en la pasarela de pago, si la hay. El cierre se niega mientras siga activa (una cancelación «al final del período» cuenta como activa hasta que el período termina). Un plan vendido por transferencia no impide cerrar, porque no hay cobros que detener.
 4. Usa el mismo entorno que el worker: base de datos (con RLS, `DATABASE_SYSTEM_URL`), almacenamiento y `QDRANT_URL`. El script se niega si el almacenamiento no parece ser el de esa organización o si falta Qdrant y hay documentos indexados.
 5. Prepara una carpeta en disco cifrado, con espacio para todos los archivos del cliente. En Docker, móntala, porque el contenedor es de solo lectura:
 
@@ -46,7 +46,7 @@ No lleva contraseñas, claves de API, invitaciones, secretos ni la dirección co
 
 **3. Entregar.** Envía el zip por un canal seguro y espera la confirmación escrita del cliente de que lo abrió.
 
-**4. Borrar.** Pide el nombre exacto y el export, que se vuelve a verificar: si alguien cambió un documento o una corrección después de exportar, se niega y hay que exportar de nuevo.
+**4. Borrar.** Pide el nombre exacto y el export, que se vuelve a verificar: si después de exportar alguien cambió un documento, una corrección, un proyecto, una regla o una aprobación, se niega y hay que exportar de nuevo.
 
 ```bash
 python scripts/close_organization.py --organization-id <ORG_ID> --delete \
@@ -61,7 +61,7 @@ python scripts/close_organization.py --organization-id <ORG_ID> --delete \
 
 El orden es: dejar la organización en solo lectura, borrar vectores, borrar archivos y, al final, todas las filas en una sola transacción. Si falla el almacenamiento o Qdrant, **no se borra ninguna fila** y basta con repetir el mismo comando, con el mismo export. Mientras tanto las personas solo pueden leer, y las claves de API, las invitaciones pendientes y los webhooks quedan apagados.
 
-Si el cliente se arrepiente antes de que se borren archivos (por ejemplo, con `VECTOR_STORE_UNAVAILABLE`), los roles anteriores están en la fila de auditoría `organization.closing`; las claves hay que crearlas de nuevo y los vectores se rehacen con `scripts/reindex_vectors.py --organization-id <ORG_ID>`.
+Si el cliente se arrepiente antes de que se borren archivos (por ejemplo, con `VECTOR_STORE_UNAVAILABLE`), los roles anteriores están en la última fila de auditoría `organization.closing`. Al devolverlos, un cierre posterior empieza de cero; las claves hay que crearlas de nuevo y los vectores se rehacen con `scripts/reindex_vectors.py --organization-id <ORG_ID>`.
 
 ## Qué queda
 

@@ -70,6 +70,7 @@ from app.models import (
     User,
     VectorDeletion,
     Webhook,
+    as_aware_utc,
     utcnow,
 )
 from app.plans import canonical_plan
@@ -97,8 +98,8 @@ MESSAGES = {
     "EXPORT_OTHER_ORGANIZATION": "El export es de otra organización. No se borró nada.",
     "EXPORT_INCOMPLETE": "Al export le faltan originales o alguno no coincide con su hash (vea «problems» en su "
                          "índice). No se borró nada.",
-    "EXPORT_OUTDATED": "Hay documentos, versiones o correcciones que el export no tiene. No se borró nada: "
-                       "genere otro export y repita.",
+    "EXPORT_OUTDATED": "Hay documentos, correcciones, proyectos, reglas o aprobaciones que el export no tiene. "
+                       "No se borró nada: genere otro export y repita.",
     "JOBS_RUNNING": "Hay documentos en cola o en proceso. Espere a que terminen.",
     "PLANS_RUNNING": "Hay planes del asistente en ejecución. Espere a que terminen.",
     "ACTIVE_SUBSCRIPTION": "Hay una suscripción activa en una pasarela de pago. Cancélela primero.",
@@ -135,6 +136,8 @@ _TABLE_FILES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("auditoria.json", "audit_logs",
      ("id", "created_at", "action", "actor_id", "target_type", "target_id", "metadata")),
 )
+# Compared again before deleting. Not the audit history: exporting and closing add rows to it.
+_CHECKED_TABLE_FILES = tuple(entry for entry in _TABLE_FILES if entry[1] != AuditLog.__tablename__)
 # Tables the export covers: the generic ones above and those written by the functions below.
 EXPORTED = frozenset({table for _, table, _ in _TABLE_FILES}) | {
     "organizations", "organization_members", "project_members", "webhooks", "documents", "document_versions",
@@ -270,11 +273,18 @@ def blockers(db: Session, organization_id: uuid.UUID) -> list[str]:
     ) is not None:
         found.append("PLANS_RUNNING")
     sub = db.scalar(select(OrganizationSubscription).where(OrganizationSubscription.organization_id == organization_id))
-    # A checkout that was only opened leaves a real provider on a free plan with nothing to charge.
+    # Only a gateway goes on charging: a direct sale ("manual") has nothing to cancel there. A cancellation
+    # "at period end" is over once that end passes, although the stored status does not change. A checkout
+    # that was only opened leaves a real provider on a free plan with nothing to charge.
     if (
         sub is not None
-        and sub.payment_provider not in ("none", "sandbox")
+        and sub.payment_provider not in ("none", "sandbox", "manual")
         and sub.status not in ("canceled", "expired")
+        and not (
+            sub.cancel_at_period_end
+            and sub.current_period_end is not None
+            and as_aware_utc(sub.current_period_end) <= utcnow()
+        )
         and (sub.external_subscription_id or canonical_plan(sub.plan) != "FREE")
     ):
         found.append("ACTIVE_SUBSCRIPTION")
@@ -645,12 +655,20 @@ def read_export(path: Path, organization_id: uuid.UUID) -> dict[str, Any]:
 
 def _check_covered(organization_id: uuid.UUID, index: dict[str, Any]) -> None:
     """Refuse an export older than the data: every live document must be in it as it is now, with its
-    versions, its latest extraction and the corrections (compared by hash)."""
+    versions, its latest extraction and the corrections, and so must the projects, the rules and the
+    approvals (all compared by hash). Members and webhooks are left out: closing the entry changes them."""
     exported = {path: entry["sha256"] for path, entry in index["files"].items()}
+    with SystemSessionLocal() as db:
+        for path, table, columns in _CHECKED_TABLE_FILES:
+            digest = hashlib.sha256()
+            for chunk in _table_json(db, organization_id, table, columns):
+                digest.update(chunk)
+            if exported.get(path) != digest.hexdigest():
+                raise CloseError("EXPORT_OUTDATED", file=path)
     for document in _documents(organization_id):
         now = {document.path: hashlib.sha256(document.content).hexdigest()}
         now.update({file.path: file.checksum for file in document.files})
-        if any(exported.get(path) != digest for path, digest in now.items()):
+        if any(exported.get(path) != checksum for path, checksum in now.items()):
             raise CloseError("EXPORT_OUTDATED", document_id=str(document.id))
 
 
@@ -658,7 +676,7 @@ def _check_covered(organization_id: uuid.UUID, index: dict[str, Any]) -> None:
 def _close_entry(organization_id: uuid.UUID) -> None:
     """Leave the organization read-only, so nothing new is stored while it is being deleted: members become
     viewers, API keys and pending invitations are revoked and webhooks are switched off. The roles they had
-    are kept in the ``organization.closing`` audit row, in case the closing is called off."""
+    are kept in an ``organization.closing`` audit row, in case the closing is called off."""
     now = utcnow()
     with SystemSessionLocal.begin() as db:
         _organization(db, organization_id, lock=True)
@@ -692,10 +710,18 @@ def _close_entry(organization_id: uuid.UUID) -> None:
 
 
 def _closing_started(db: Session, organization_id: uuid.UUID) -> bool:
-    return db.scalar(
+    """Whether the entry is closed right now. The audit row alone does not say it: if a closing was called
+    off and somebody has their role back, the next one starts from the beginning."""
+    recorded = db.scalar(
         select(AuditLog.id)
         .where(AuditLog.organization_id == organization_id, AuditLog.action == CLOSING_ACTION).limit(1)
-    ) is not None
+    )
+    reopened = db.scalar(
+        select(OrganizationMember.id)
+        .where(OrganizationMember.organization_id == organization_id, OrganizationMember.role != Role.viewer)
+        .limit(1)
+    )
+    return recorded is not None and reopened is None
 
 
 def _delete_vectors(organization_id: uuid.UUID) -> None:

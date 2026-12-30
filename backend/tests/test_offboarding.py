@@ -47,6 +47,7 @@ from app.models import (
     OrganizationSubscription,
     PasswordResetToken,
     ProcessingJob,
+    Project,
     ProjectMember,
     QueryHistory,
     Role,
@@ -376,6 +377,76 @@ def test_an_export_older_than_the_data_is_refused(
     export_organization(uuid.UUID(acct.org), tmp_path / "2.zip")
     _document(acct, acct.project("nuevo"))
     assert _refused(acct, "cambios", export_file=tmp_path / "2.zip") == "EXPORT_OUTDATED"
+
+
+@pytest.mark.parametrize("late", ["decision", "project", "rule", "schema"])
+def test_what_people_decided_or_set_up_after_the_export_is_not_lost(
+    late: str, client: Any, register: Any, store: FakeStore, tmp_path: Path
+) -> None:
+    acct = register("tardio")
+    _fill(acct)
+    org, user = uuid.UUID(acct.org), _user_id(acct.email)
+    export_organization(org, tmp_path / "1.zip")
+    with SessionLocal.begin() as db:
+        if late == "decision":
+            request = db.scalars(select(ApprovalRequest.id)).one()
+            db.add(ApprovalDecision(organization_id=org, request_id=request, step=1, user_id=user,
+                                    decision="reject", comment="falta la orden de compra"))
+        elif late == "project":
+            db.add(Project(organization_id=org, name="sin documentos"))
+        elif late == "rule":
+            db.scalars(select(AlertRule)).one().name = "Vence pronto"
+        else:
+            schema = db.scalars(select(ExtractionSchema.id)).one()
+            db.add(ExtractionSchemaVersion(schema_id=schema, version=2, json_schema={"type": "object"}))
+    assert _refused(acct, "tardio", export_file=tmp_path / "1.zip") == "EXPORT_OUTDATED"
+    export_organization(org, tmp_path / "2.zip")
+    assert close_organization(org, confirm_name="tardio", export_file=tmp_path / "2.zip")["rows"]["documents"] == 1
+
+
+def test_a_closing_called_off_starts_again_from_the_beginning(
+    client: Any, register: Any, store: FakeStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acct = register("arrepentida")
+    _document(acct, acct.project())
+    org = uuid.UUID(acct.org)
+    store.down = True
+    with pytest.raises(CloseError):
+        close_organization(org, confirm_name="arrepentida", skip_export=True)
+    store.down = False
+    with SessionLocal.begin() as db:
+        db.scalars(select(OrganizationMember)).one().role = Role.admin  # called off, with another role
+
+    with monkeypatch.context() as elsewhere:
+        elsewhere.setattr(storage, "list_objects", lambda: iter(()))
+        assert _refused(acct, "arrepentida", skip_export=True) == "STORAGE_MISMATCH"
+    store.down = True
+    with pytest.raises(CloseError):
+        close_organization(org, confirm_name="arrepentida", skip_export=True)
+    with SessionLocal() as db:
+        roles = [row.metadata_["previous_roles"][str(_user_id(acct.email))] for row in db.scalars(
+            select(AuditLog).where(AuditLog.action == "organization.closing").order_by(AuditLog.created_at)
+        )]
+    assert roles == ["OWNER", "ADMIN"]
+
+
+@pytest.mark.parametrize(("provider", "ends_in_days", "stops"), [
+    ("stripe", 5, True),  # asked for, but the paid period goes on
+    ("stripe", -1, False),  # over: the stored status stays "active"
+    ("manual", 30, False),  # a direct sale: no gateway keeps charging
+])
+def test_only_a_gateway_that_may_still_charge_stops_a_closing(
+    provider: str, ends_in_days: int, stops: bool, register: Any
+) -> None:
+    acct = register("cobro")
+    org = uuid.UUID(acct.org)
+    with SessionLocal.begin() as db:
+        db.add(OrganizationSubscription(
+            organization_id=org, plan="PRO", payment_provider=provider, cancel_at_period_end=provider == "stripe",
+            external_subscription_id="sub_prueba", current_period_end=utcnow() + timedelta(days=ends_in_days),
+        ))
+    with SessionLocal() as db:
+        assert offboarding.blockers(db, org) == (["ACTIVE_SUBSCRIPTION"] if stops else [])
 
 
 def test_an_export_without_every_original_is_not_enough_to_delete(
