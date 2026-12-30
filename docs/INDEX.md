@@ -35,7 +35,7 @@ Qué está vigente y qué es histórico. Revisado el 2026-12-16 (DOCMIND AI 1.0)
 
 ## Calidad
 
-[EVALUATION.md](EVALUATION.md) · [RAG_EVALUATION_REPORT.md](RAG_EVALUATION_REPORT.md) y los informes en [evaluation/](evaluation/) (`baseline-report.*`, `rag-report*.*`, `hybrid-retrieval-2026-11-12.md`).
+[EVALUATION.md](EVALUATION.md) · [RAG_EVALUATION_REPORT.md](RAG_EVALUATION_REPORT.md) y los informes en [evaluation/](evaluation/) (`baseline-report.*`, `rag-report*.*`, `hybrid-retrieval-2026-11-12.md`). Para comparar otros modelos con el corpus sintético y una GPU de Google Colab: [evaluation/COLAB_MODELOS.md](evaluation/COLAB_MODELOS.md).
 
 ## Demo, piloto y negocio
 
