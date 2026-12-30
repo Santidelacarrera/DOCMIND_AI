@@ -31,3 +31,23 @@ export const pages = [
   { name: "conversaciones", path: "/conversations" },
   { name: "conversaciones-vacio", path: "/conversations", do: vacio },
 ];
+
+// Cuenta las palabras a la vista en la hoja: todas, y las de la interfaz (sin lo que viene de los documentos).
+const palabras = (p) => p.evaluate(() => {
+  const root = document.querySelector("main") ?? document.body;
+  const papel = "blockquote,.assistant-text,.assistant-question,.printed,.tabular,.dashboard-name,.review-name,.assistant-source-link,.assistant-doc-picks span,.ask-picks span,.dashboard-questions li > :first-child,.assistant-plan-recent button,.ask-duties li > p,.ask-duties h3,.ask-columns h3,.ask-columns article > p,td,textarea";
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let todas = 0, interfaz = 0;
+  while (walk.nextNode()) {
+    const el = walk.currentNode.parentElement;
+    if (!el || el.closest(".sr-only,option,script,style") || !el.checkVisibility({ contentVisibilityAuto: true })) continue;
+    const n = (walk.currentNode.nodeValue.match(/[\p{L}\p{N}][^\s]*/gu) ?? []).length;
+    todas += n; if (!el.closest(papel)) interfaz += n;
+  }
+  return { todas, interfaz };
+});
+for (const page of pages) {
+  if (page.name.startsWith("angosto")) continue;
+  const before = page.do;
+  page.do = async (p, size) => { if (before) await before(p, size); if (size === "pc") console.log("PALABRAS", page.name, JSON.stringify(await palabras(p))); };
+}

@@ -31,8 +31,9 @@ test("upload, extraction edit, and XLSX export use the real processing pipeline"
     const select = document.querySelector("#upload-project-select") as HTMLSelectElement | null;
     return !!select && Array.from(select.options).some((option) => option.textContent?.includes("E2E"));
   });
-  await page.locator("#upload-project-select").selectOption({ label: "E2E" });
+  // Where to keep the file is asked once a file has been chosen.
   await page.getByLabel("Seleccionar archivos").setInputFiles({ name: "test-document.pdf", mimeType: "application/pdf", buffer: pdf });
+  await page.locator("#upload-project-select").selectOption({ label: "E2E" });
   await page.getByRole("button", { name: "Subir", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("1 archivo subido");
 

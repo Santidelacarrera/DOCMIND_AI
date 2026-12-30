@@ -28,6 +28,24 @@ const LABELS: Record<string, string> = {
   total: "Total",
   monto_total: "Total",
   total_a_pagar: "Total a pagar",
+  fecha_inicio: "Fecha de inicio",
+  fecha_termino: "Fecha de término",
+  vigencia: "Vigencia",
+  garantia: "Garantía",
+  // The ready-made lists of the API are named in English.
+  invoice_number: "Folio",
+  receipt_number: "Número de boleta",
+  policy_number: "Número de póliza",
+  issue_date: "Fecha de emisión",
+  due_date: "Vencimiento",
+  effective_date: "Fecha de inicio",
+  expiration_date: "Fecha de término",
+  issuer_name: "Emisor",
+  counterparty: "Contraparte",
+  governing_law: "Ley aplicable",
+  currency: "Moneda",
+  tax_amount: "Impuesto",
+  total_amount: "Total",
 };
 
 export function fieldLabel(name: string): string {
