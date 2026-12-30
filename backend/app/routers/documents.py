@@ -1342,7 +1342,7 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
         "validation_issues": run.validation_issues,
         "review": _review_state(run, fields),
         "method": {
-            "kind": "llm",
+            "kind": "rules" if run.provider == "rules" else "llm",
             "text_source": text_source,
             "confidence_calibrated": bool((run.result or {}).get("confidence_calibration")),
         },

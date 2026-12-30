@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, or_, select
 
 from app import alerts, automations, rls, schema_keywords
 from app import calibration as calibration_mod
-from app.core import settings
+from app.core import OFFLINE_LLM_PROVIDERS, settings
 from app.db import SessionLocal, SystemSessionLocal
 from app.extraction_merge import (
     _calibrated,
@@ -346,9 +346,9 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     repair_pages = _repair_pages(repairable, fields, pages_text) if repairable else None
     # Project the repair on the windows it will really send, not on the whole document.
     repair_chars = chars_to_send(pages_text, repair_pages)
-    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, repair_chars):
+    if repairable and settings().llm_provider not in OFFLINE_LLM_PROVIDERS and not _within_budget(usage, repair_chars):
         logger.warning("llm repair skipped: cost budget", extra={"job_id": str(claim.job_id)})
-    elif repairable and settings().llm_provider != "mock":
+    elif repairable and settings().llm_provider not in OFFLINE_LLM_PROVIDERS:
         error_summary = "; ".join(f"{i.get('field') or 'object'}: {i['message']}" for i in repairable[:6])
         repair_note = (
             f"{instructions}\n\n" if instructions else ""

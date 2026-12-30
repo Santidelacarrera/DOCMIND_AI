@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import api_support, intelligence
 from app.api_support import audit
-from app.core import settings
+from app.core import OFFLINE_LLM_PROVIDERS, settings
 from app.db import get_db
 from app.models import Document, DocumentPage, ExtractionField, ExtractionRun, RunStatus, User
 from app.project_access import require_document, require_project
@@ -138,7 +138,7 @@ def summarize_project(
     bundle = [(str(d.id), d.filename, _document_pages(db, d.id)) for d in docs]
     result = intelligence.summarize_documents(bundle, max_sentences=payload.max_sentences)
     cfg = settings()
-    if cfg.llm_provider != "mock" and bundle:
+    if cfg.llm_provider not in OFFLINE_LLM_PROVIDERS and bundle:
         from app.rag.generation import build_generator
         from app.rag.reasoning import synthesize_summary
 

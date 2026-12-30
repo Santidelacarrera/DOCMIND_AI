@@ -5,6 +5,10 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# LLM_PROVIDER values that run on this machine without a model: no network, no cost, and asking twice gives
+# the same answer. "mock" returns fixed test values; "rules" reads the document with label rules.
+OFFLINE_LLM_PROVIDERS = frozenset({"mock", "rules"})
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -299,6 +303,8 @@ class Settings(BaseSettings):
                 raise ValueError("VERTEX_PROJECT is required when LLM_PROVIDER=vertex")
             if self.llm_provider == "gemini" and not self.gemini_api_key:
                 raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
+            if self.llm_provider == "rules":
+                raise ValueError("LLM_PROVIDER=rules is for development and demos only")
             if self.antivirus_provider == "disabled":
                 raise ValueError("ANTIVIRUS_PROVIDER must be configured in staging/production")
             if self.qdrant_url:

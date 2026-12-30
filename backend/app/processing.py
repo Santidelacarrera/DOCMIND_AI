@@ -133,7 +133,7 @@ def estimate_cost(prompt_tokens: int | None, completion_tokens: int | None) -> f
 
 
 def llm_model() -> str | None:
-    """Model name recorded with each extraction run (None for the mock provider)."""
+    """Model name recorded with each extraction run (None for the offline providers)."""
     cfg = settings()
     return {"openai": cfg.openai_model, "gemini": cfg.gemini_model, "vertex": cfg.effective_vertex_model}.get(
         cfg.llm_provider
@@ -432,6 +432,12 @@ def llm() -> LLMProvider:
         return GeminiProvider()
     if provider == "vertex":
         return VertexProvider()
+    if provider == "rules":
+        # Development and demos without a key (refused in staging/production by app.core): label rules read
+        # the real document, so values, evidence and review are real, but no model is involved.
+        from app.evaluation.baseline import RuleBasedProvider
+
+        return RuleBasedProvider()
     return MockLLMProvider()
 
 

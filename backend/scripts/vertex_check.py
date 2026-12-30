@@ -33,7 +33,7 @@ def main() -> int:
     parser.add_argument("--yes", action="store_true", help="make the two paid calls")
     args = parser.parse_args()
 
-    from app.core import settings
+    from app.core import OFFLINE_LLM_PROVIDERS, settings
     from app.processing import ProcessingError, estimate_cost, extraction_envelope, llm, llm_model
     from app.rag.generation import (
         SYSTEM_PROMPT,
@@ -53,8 +53,8 @@ def main() -> int:
         "prices_per_1m_configured": bool(cfg.gemini_input_price_per_1m or cfg.openai_input_price_per_1m),
     }
     print(json.dumps({"configuration": config}, indent=2))
-    if cfg.llm_provider == "mock":
-        print("LLM_PROVIDER=mock: nothing to check against a real model", file=sys.stderr)
+    if cfg.llm_provider in OFFLINE_LLM_PROVIDERS:
+        print(f"LLM_PROVIDER={cfg.llm_provider}: nothing to check against a real model", file=sys.stderr)
         return 2
     if not args.yes:
         print("dry run: add --yes to make the two paid calls")
