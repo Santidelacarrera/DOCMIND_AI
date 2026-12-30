@@ -52,33 +52,30 @@ function TodayLine({ today, as: Tag = "li" }: { today: string; as?: "li" | "div"
   );
 }
 
+/** The day, what it is and where it says so. How it was found and the words themselves open from its name. */
 function TimelineRow({ event: ev }: { event: TimelineEvent }) {
   const mark = provenanceMark(ev);
   const { document: doc } = ev;
   return (
     <li className="timeline-event">
       <strong className="tabular timeline-date">{formatDateCL(ev.date)}</strong>
-      <div className="timeline-what">
-        <div className="timeline-head">
+      <details className="timeline-what">
+        <summary>
           <h4>{ev.type_label}</h4>
-          <span className={mark.byPerson ? "timeline-source by-hand" : "timeline-source"}>
-            {mark.byPerson && <PenTick seed={ev.id} />}
-            {mark.label}
-            {ev.field_name ? ` (${fieldLabel(ev.field_name)})` : ""}
-            {ev.confidence !== null && !mark.byPerson ? `, lectura al ${Math.round(ev.confidence * 100)}%` : ""}
-          </span>
-        </div>
+          {mark.byPerson && <PenTick seed={ev.id} label={mark.label} />}
+        </summary>
         {ev.fragment && <blockquote className="citation-quote">{ev.fragment}</blockquote>}
-        <p>
-          <Link href={documentHref(ev)}>
-            {doc.filename}
-            {ev.page ? `, página ${ev.page}` : ""}
-          </Link>
-          <span className="timeline-doc">
-            {[translateCategory(doc.category), doc.project_name].filter(Boolean).join(", ")}
-          </span>
+        <p className="quiet">
+          {mark.label}
+          {ev.field_name ? ` (${fieldLabel(ev.field_name)})` : ""}
+          {ev.confidence !== null && !mark.byPerson ? `, lectura al ${Math.round(ev.confidence * 100)}%` : ""}
         </p>
-      </div>
+        <p className="quiet">{[translateCategory(doc.category), doc.project_name].filter(Boolean).join(", ")}</p>
+      </details>
+      <Link href={documentHref(ev)} className="timeline-doc">
+        {doc.filename}
+        {ev.page ? `, página ${ev.page}` : ""}
+      </Link>
     </li>
   );
 }
@@ -178,8 +175,7 @@ export default function TimelinePage() {
   }
 
   const groups = groupByMonth(events);
-  const filtering = Object.values(applied).some(Boolean);
-  const extraFilters = [draft.category, draft.dateFrom, draft.dateTo].filter(Boolean).length;
+  const filtersOn = Object.values(applied).filter(Boolean).length;
   const today = todayISO();
   const firstAhead = firstFromToday(events, today);
   // With more events to load, "today" may still be further on.
@@ -188,10 +184,7 @@ export default function TimelinePage() {
 
   return (
     <AppShell current="timeline" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Línea de tiempo"
-        description="Las fechas que aparecen en tus documentos, de la más antigua a la más nueva, con la frase que las respalda."
-      />
+      <PageHeader title="Línea de tiempo" />
 
       {error && (
         <AlertBanner tone="danger" role="alert">
@@ -200,10 +193,14 @@ export default function TimelinePage() {
       )}
 
       <div className="stack">
-        <form onSubmit={applyFilters} aria-label="Filtros de la línea de tiempo">
-          <div className="timeline-filters">
+        <details className="more-filters">
+          <summary>
+            Filtrar
+            {filtersOn > 0 && <Badge tone="accent">{count(filtersOn, "filtro puesto", "filtros puestos")}</Badge>}
+          </summary>
+          <form onSubmit={applyFilters} className="timeline-filters" aria-label="Filtros de la línea de tiempo">
             <label>
-              Expediente o proyecto
+              Proyecto
               <select value={draft.projectId} onChange={(e) => set("projectId", e.target.value)}>
                 <option value="">Todos</option>
                 {projects.map((p) => (
@@ -224,50 +221,41 @@ export default function TimelinePage() {
                 ))}
               </select>
             </label>
+            <label>
+              Tipo de documento
+              <select value={draft.category} onChange={(e) => set("category", e.target.value)}>
+                <option value="">Todos</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {translateCategory(c)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Desde
+              <input type="date" value={draft.dateFrom} onChange={(e) => set("dateFrom", e.target.value)} />
+            </label>
+            <label>
+              Hasta
+              <input type="date" value={draft.dateTo} onChange={(e) => set("dateTo", e.target.value)} />
+            </label>
             <div className="toolbar">
               <button type="submit" disabled={loading || !orgId}>
-                {loading ? "Ordenando" : "Ver fechas"}
+                Filtrar
               </button>
-              {filtering && (
+              {filtersOn > 0 && (
                 <button type="button" className="btn-ghost" onClick={clearFilters} disabled={loading || !orgId}>
                   Quitar filtros
                 </button>
               )}
             </div>
-          </div>
-          <details className="more-filters">
-            <summary>
-              Por tipo de documento o entre dos fechas
-              {extraFilters > 0 && <Badge tone="accent">{count(extraFilters, "filtro puesto", "filtros puestos")}</Badge>}
-            </summary>
-            <fieldset className="grid-3" aria-label="Más filtros">
-              <label>
-                Tipo de documento
-                <select value={draft.category} onChange={(e) => set("category", e.target.value)}>
-                  <option value="">Todos</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {translateCategory(c)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Desde
-                <input type="date" value={draft.dateFrom} onChange={(e) => set("dateFrom", e.target.value)} />
-              </label>
-              <label>
-                Hasta
-                <input type="date" value={draft.dateTo} onChange={(e) => set("dateTo", e.target.value)} />
-              </label>
-            </fieldset>
-          </details>
-        </form>
+          </form>
+        </details>
 
         {meta?.documents_truncated && (
           <AlertBanner tone="warn">
-            Aquí están las fechas de los {formatNumberCL(meta.max_documents)} documentos más recientes. Para ver las de
-            documentos más antiguos, filtra por proyecto, tipo de documento o fechas.
+            Solo están los {formatNumberCL(meta.max_documents)} documentos más recientes. Filtra para ver los más antiguos.
           </AlertBanner>
         )}
 
@@ -277,14 +265,12 @@ export default function TimelinePage() {
           ) : (
             !error && (
               <EmptyState
-                title={filtering ? "Ninguna fecha calza con esos filtros" : "Todavía no hay fechas que ordenar"}
+                title={filtersOn > 0 ? "Ninguna fecha calza con esos filtros" : "Todavía no hay fechas"}
                 description={
-                  filtering
-                    ? "Quita algún filtro o prueba con un rango más amplio."
-                    : "Sube un contrato, una demanda o una factura. Cuando se lea, sus fechas aparecen aquí con la página de donde salieron."
+                  filtersOn > 0 ? "Quita alguno." : "Salen de tus contratos, demandas y facturas."
                 }
                 action={
-                  filtering ? undefined : (
+                  filtersOn > 0 ? undefined : (
                     <Link href="/documents" className="btn">
                       Subir documentos
                     </Link>
@@ -296,10 +282,7 @@ export default function TimelinePage() {
         ) : (
           <section aria-labelledby="timeline-title">
             <div className="section-head">
-              <div>
-                <h2 id="timeline-title">{meta ? count(meta.total, "fecha", "fechas") : "Fechas"}</h2>
-                {meta && <p className="quiet">En {count(meta.documents_scanned, "documento", "documentos")}</p>}
-              </div>
+              <h2 id="timeline-title">{meta ? count(meta.total, "fecha", "fechas") : "Fechas"}</h2>
               {(firstAhead || todayAtEnd) && (
                 <a href="#hoy" className="btn btn-secondary">
                   Ir a hoy

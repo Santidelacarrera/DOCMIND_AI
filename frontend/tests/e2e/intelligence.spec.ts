@@ -80,7 +80,8 @@ test("user can compare processed documents and generate a project summary on /in
   await expect(page.getByLabel("contract-b.txt")).toBeVisible();
   await page.getByLabel("contract-a.txt").check();
   await page.getByLabel("contract-b.txt").check();
-  await page.getByLabel("Tema que te interesa (opcional)").fill("rent");
+  await page.getByText("Enfocar en un tema").click();
+  await page.getByLabel("Tema", { exact: true }).fill("rent");
   await page.getByRole("button", { name: "Comparar", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "2 documentos comparados" })).toBeVisible();

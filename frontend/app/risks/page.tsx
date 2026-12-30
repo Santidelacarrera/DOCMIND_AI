@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
-import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
+import { AlertBanner, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
 import { count } from "../../lib/fieldLabels";
 import { translateStatus } from "../../lib/format";
@@ -25,12 +25,6 @@ import { useWorkspace } from "../../lib/workspace";
 import "./risks.css";
 
 type DocRow = { id: string; filename: string; category: string | null; status: string | null };
-
-const GROUP_TITLE: Record<RiskSeverity, string> = {
-  alta: "Para mirar primero",
-  media: "Conviene leerlas",
-  baja: "Por si acaso",
-};
 
 const isContract = (d: DocRow) => d.category === "contract";
 
@@ -59,7 +53,7 @@ function Finding({ finding, documentId }: { finding: RiskFinding; documentId: st
                 {after}
               </p>
               <Link href={`/documents/${encodeURIComponent(documentId)}?page=${ev.page}`} className="back-link">
-                Ver en la página {ev.page}
+                Página {ev.page}
               </Link>
             </blockquote>
           );
@@ -67,10 +61,14 @@ function Finding({ finding, documentId }: { finding: RiskFinding; documentId: st
       </div>
       <div className="risks-note">
         <h4>{finding.category_label}</h4>
-        <p>
-          <strong>{finding.severity_reason}.</strong> {finding.explanation}
-        </p>
-        <p>Recomendación: {finding.recommendation}</p>
+        <p>{finding.severity_reason}.</p>
+        <details className="more-filters">
+          <summary>
+            Qué hacer <span className="sr-only">con {finding.category_label}</span>
+          </summary>
+          <p>{finding.explanation}</p>
+          <p>{finding.recommendation}</p>
+        </details>
       </div>
     </li>
   );
@@ -198,6 +196,12 @@ export default function RisksPage() {
   }
 
   const groups = report ? groupBySeverity(report.findings) : null;
+  const scope = [
+    categories.length === allCategories.length ? "" : `${categories.length} de ${allCategories.length}`,
+    minSeverity === "alta" ? "solo severidad alta" : minSeverity === "media" ? "desde severidad media" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
   const contracts = docs.filter(isContract);
   const others = docs.filter((d) => !isContract(d));
   const option = (d: DocRow) => (
@@ -208,10 +212,7 @@ export default function RisksPage() {
 
   return (
     <AppShell current="risks" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
-      <PageHeader
-        title="Riesgos"
-        description="Busca en un contrato las cláusulas que conviene leer dos veces: multas, renovación automática, garantías, exclusividad, arbitraje y otras."
-      />
+      <PageHeader title="Riesgos" />
 
       {error && (
         <AlertBanner tone="danger" role="alert">
@@ -225,7 +226,7 @@ export default function RisksPage() {
         ) : docs.length === 0 ? (
           <EmptyState
             title="Todavía no hay contratos que revisar"
-            description="Sube uno en Documentos. Cuando se termine de leer, aparece aquí para elegirlo."
+            description="Sube uno y, cuando esté leído, elígelo aquí."
             action={
               <Link href="/documents" className="btn">
                 Subir un contrato
@@ -256,10 +257,7 @@ export default function RisksPage() {
               <details className="more-filters">
                 <summary>
                   Qué cláusulas buscar
-                  <span className="risks-scope">
-                    {categories.length === allCategories.length ? "Todas" : `${categories.length} de ${allCategories.length}`}
-                    {minSeverity === "alta" ? ", solo de severidad alta" : minSeverity === "media" ? ", desde severidad media" : ""}
-                  </span>
+                  {scope && <span className="risks-scope">{scope}</span>}
                 </summary>
                 <fieldset>
                   <legend className="sr-only">Cláusulas que se buscan</legend>
@@ -283,9 +281,9 @@ export default function RisksPage() {
                 <label className="risks-severity">
                   Severidad mínima
                   <select value={minSeverity} onChange={(e) => setMinSeverity(e.target.value as RiskSeverity)}>
-                    <option value="baja">Baja: muestra todo</option>
-                    <option value="media">Media o alta</option>
-                    <option value="alta">Solo alta</option>
+                    <option value="baja">Baja</option>
+                    <option value="media">Media</option>
+                    <option value="alta">Alta</option>
                   </select>
                 </label>
               </details>
@@ -294,10 +292,12 @@ export default function RisksPage() {
           </form>
         )}
 
-        <AlertBanner>
-          {catalog?.disclaimer ?? "Análisis orientativo; no reemplaza revisión legal"}. Que una cláusula no aparezca aquí no
-          significa que el contrato no tenga ese riesgo.
-        </AlertBanner>
+        {docs.length > 0 && (
+          <AlertBanner>
+            {catalog?.disclaimer ?? "Análisis orientativo; no reemplaza revisión legal"}. El contrato puede tener riesgos que no
+            aparezcan aquí.
+          </AlertBanner>
+        )}
 
         {report && groups && (
           <section className="stack risks-result" aria-labelledby="risks-title">
@@ -309,8 +309,7 @@ export default function RisksPage() {
                     : count(report.summary.total, "cláusula para mirar", "cláusulas para mirar")}
                 </h2>
                 <p>
-                  <Link href={`/documents/${encodeURIComponent(report.document_id)}`}>{report.filename}</Link>,{" "}
-                  {count(report.summary.pages_analyzed, "página leída", "páginas leídas")}
+                  <Link href={`/documents/${encodeURIComponent(report.document_id)}`}>{report.filename}</Link>
                 </p>
               </div>
               <div className="toolbar">
@@ -318,45 +317,48 @@ export default function RisksPage() {
                   <button
                     key={format}
                     type="button"
-                    className="btn-secondary"
+                    className={format === "xlsx" ? "btn-secondary" : "btn-ghost"}
+                    aria-label={format === "xlsx" ? "Descargar Excel" : "Descargar CSV"}
                     disabled={downloading !== ""}
                     onClick={() => void download(format)}
                   >
-                    {downloading === format ? "Descargando" : format === "xlsx" ? "Descargar Excel" : "Descargar CSV"}
+                    {downloading === format ? "Descargando" : format === "xlsx" ? "Descargar Excel" : "CSV"}
                   </button>
                 ))}
               </div>
             </div>
             {report.summary.truncated && (
               <AlertBanner tone="warn">
-                Este documento tiene más cláusulas de las que caben aquí. Marca menos tipos, o solo las de severidad alta,
-                para ver el resto.
+                Hay más cláusulas de las que caben aquí. Marca menos tipos, o solo severidad alta, para ver el resto.
               </AlertBanner>
             )}
-            {report.summary.total === 0 && (
-              <p>
-                No encontramos cláusulas de riesgo con lo que pediste. Eso no garantiza que el contrato no tenga riesgos.
-              </p>
-            )}
-            {SEVERITY_ORDER.filter((s) => groups[s].length > 0).map((severity) => (
-              <section key={severity} className="panel stack" aria-labelledby={`risks-${severity}`}>
-                <div className="risks-group">
-                  <h3 id={`risks-${severity}`}>{GROUP_TITLE[severity]}</h3>
-                  {severity === "alta" ? (
-                    <Badge tone="warn">Severidad alta: {groups.alta.length}</Badge>
-                  ) : (
-                    <span className="quiet">
-                      Severidad {SEVERITY_LABELS[severity].toLowerCase()}: {groups[severity].length}
-                    </span>
-                  )}
-                </div>
+            {report.summary.total === 0 && <p>Eso no garantiza que el contrato no tenga riesgos.</p>}
+            {SEVERITY_ORDER.filter((s) => groups[s].length > 0).map((severity) => {
+              const title = `Severidad ${SEVERITY_LABELS[severity].toLowerCase()}`;
+              const list = (
                 <ul className="risks-list">
                   {groups[severity].map((f) => (
                     <Finding key={f.id} finding={f} documentId={report.document_id} />
                   ))}
                 </ul>
-              </section>
-            ))}
+              );
+              // The least pressing ones wait folded, unless they are all there is.
+              return severity === "baja" && report.summary.total > groups.baja.length ? (
+                <details key={severity} className="panel more-filters">
+                  <summary>
+                    {title} ({groups.baja.length})
+                  </summary>
+                  {list}
+                </details>
+              ) : (
+                <section key={severity} className="panel stack" aria-labelledby={`risks-${severity}`}>
+                  <h3 id={`risks-${severity}`} className="risks-group">
+                    {severity === "alta" ? <mark>{title}</mark> : title}
+                  </h3>
+                  {list}
+                </section>
+              );
+            })}
           </section>
         )}
       </div>

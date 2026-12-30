@@ -14,12 +14,8 @@
   max-width: 240px;
 }
 
-.approvals-count {
-  font-size: 21px;
-}
-
-.approvals-count mark {
-  padding-inline: 4px;
+.approvals-desk .tabs .badge {
+  margin-left: 7px;
 }
 
 .approvals-list {
@@ -85,6 +81,16 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.approvals-sheet-head .toolbar {
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: -4px -10px 0 0;
+}
+
+.approvals-sheet-head h2 a {
+  color: var(--pen);
 }
 
 .approvals-sheet-head h2 {
@@ -168,13 +174,12 @@
   border-color: var(--danger);
 }
 
-.approvals-cancel {
-  margin-left: -6px;
+details > :is(.approvals-ask, .approvals-flows, .empty-state) {
+  margin-top: 14px;
 }
 
-.approvals-date,
-.approvals-signature .tabular {
-  white-space: nowrap;
+.approvals-flows + details {
+  margin-top: 18px;
 }
 
 .approvals-ask {
@@ -191,7 +196,6 @@
 
 .approvals-flows > li {
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px 24px;
@@ -200,7 +204,7 @@
 }
 
 .approvals-flows > li > div:first-child {
-  flex: 1 1 320px;
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -277,9 +281,5 @@
 
   .approvals-list li > button {
     grid-area: 1 / 2 / span 2;
-  }
-
-  .approvals-state {
-    grid-area: 2 / 1;
   }
 }
