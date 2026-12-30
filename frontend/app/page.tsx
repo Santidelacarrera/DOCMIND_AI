@@ -94,7 +94,7 @@ export default function HomePage() {
 
       <section className="copy-white" aria-labelledby="recorrido">
         <div className="sheet journey">
-          <h2 id="recorrido">Del correo a la planilla</h2>
+          <h2 id="recorrido">Del papel a la planilla</h2>
           <ol className="route">
             <li>
               <h3>Subes</h3>

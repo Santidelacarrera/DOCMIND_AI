@@ -91,8 +91,8 @@ describe("dates", () => {
 
 describe("labels", () => {
   it("translates known values whatever their case", () => {
-    assert.equal(translateStatus("completed"), "Completado");
-    assert.equal(translateStatus("OCR_PROCESSING"), "OCR en curso");
+    assert.equal(translateStatus("completed"), "Listo");
+    assert.equal(translateStatus("OCR_PROCESSING"), "Leyendo la imagen");
     assert.equal(translateCategory("INVOICE"), "Factura / DTE");
     assert.equal(translateRole("viewer"), "Lector");
   });

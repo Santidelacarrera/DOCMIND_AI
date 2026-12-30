@@ -144,15 +144,20 @@
   white-space: nowrap;
 }
 
-.inv-worn {
-  opacity: 0.55;
-  filter: blur(0.6px);
+.inv-covered {
+  position: relative;
 }
 
+.inv-digit {
+  filter: blur(1.6px);
+  opacity: 0.5;
+}
+
+/* It sits on the last digit, whatever the size of the paper. */
 .inv-stamp {
   position: absolute;
-  right: -30px;
-  bottom: -20px;
+  left: -17px;
+  top: -5px;
   display: grid;
   padding: 3px 12px 4px;
   border: 2.5px solid currentColor;
@@ -162,7 +167,7 @@
   font-weight: 600;
   font-stretch: 80%;
   line-height: 1.2;
-  opacity: 0.78;
+  opacity: 0.86;
   transform: rotate(-8deg);
   mix-blend-mode: multiply;
 }
@@ -399,7 +404,7 @@
   color: var(--ink-tertiary);
 }
 
-/* From the inbox to the spreadsheet */
+/* From the paper to the spreadsheet */
 .landing section .journey {
   display: grid;
   grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
@@ -602,8 +607,8 @@
   }
 
   .inv-stamp {
-    right: -12px;
-    bottom: -20px;
+    left: -13px;
+    padding: 2px 8px 3px;
     font-size: 11px;
   }
 

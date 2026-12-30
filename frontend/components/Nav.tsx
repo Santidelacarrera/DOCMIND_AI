@@ -73,11 +73,19 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
     );
   };
 
-  const groups = PLACE_GROUPS.map((group) => (
-    <div className="nav-group" key={group.name} role="group" aria-label={group.name}>
-      {group.places.map(link)}
-    </div>
-  ));
+  const groups = (fold: boolean) =>
+    PLACE_GROUPS.map((group) =>
+      fold && group.folded ? (
+        <details className="nav-group" key={group.name} open={group.places.some((p) => p.key === current)}>
+          <summary>{group.name}</summary>
+          {group.places.map(link)}
+        </details>
+      ) : (
+        <div className="nav-group" key={group.name} role="group" aria-label={group.name}>
+          {group.places.map(link)}
+        </div>
+      ),
+    );
 
   const orgSwitcher = orgs.length > 0 && (
     <div className="org-switcher">
@@ -118,7 +126,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
       {mobileOpen && (
         <div className="mobile-sheet stack" id="mobile-places">
           {orgSwitcher}
-          <nav aria-label="Todas las secciones">{groups}</nav>
+          <nav aria-label="Todas las secciones">{groups(false)}</nav>
         </div>
       )}
 
@@ -137,7 +145,7 @@ export default function Nav({ current, orgs = [], orgId = "", onSelectOrg, userE
           <kbd>Ctrl K</kbd>
         </button>
 
-        <nav aria-label="Principal">{groups}</nav>
+        <nav aria-label="Principal">{groups(true)}</nav>
 
         <div className="sidebar-footer">
           {userEmail && (

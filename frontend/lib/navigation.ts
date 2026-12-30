@@ -1,4 +1,8 @@
-/** The places of the app, in one list: the side tabs, the phone menu and the quick search read it. */
+/**
+ * The places of the app, in one list: the side tabs, the phone menu and the quick search read it.
+ * On the side tabs a `folded` group shows only its name until someone opens it (or is inside it), so
+ * the daily ones fit without scrolling. The phone menu shows everything.
+ */
 export type Place = {
   key: string;
   href: string;
@@ -7,7 +11,7 @@ export type Place = {
   hint: string;
 };
 
-export const PLACE_GROUPS: Array<{ name: string; places: Place[] }> = [
+export const PLACE_GROUPS: Array<{ name: string; folded?: boolean; places: Place[] }> = [
   {
     name: "Día a día",
     places: [
@@ -30,6 +34,7 @@ export const PLACE_GROUPS: Array<{ name: string; places: Place[] }> = [
   },
   {
     name: "Contratos y causas",
+    folded: true,
     places: [
       { key: "intelligence", href: "/intelligence", label: "Comparar", hint: "Diferencias entre documentos" },
       { key: "risks", href: "/risks", label: "Riesgos", hint: "Cláusulas que conviene mirar" },
@@ -39,6 +44,7 @@ export const PLACE_GROUPS: Array<{ name: string; places: Place[] }> = [
   },
   {
     name: "La oficina",
+    folded: true,
     places: [
       { key: "projects", href: "/projects", label: "Proyectos", hint: "Proyectos y expedientes, y quién los abre" },
       { key: "members", href: "/members", label: "Personas", hint: "Miembros, roles e invitaciones" },
@@ -50,6 +56,7 @@ export const PLACE_GROUPS: Array<{ name: string; places: Place[] }> = [
   },
   {
     name: "Cuenta",
+    folded: true,
     places: [
       { key: "billing", href: "/billing", label: "Plan y facturación", hint: "Consumo, plan y claves de API" },
       { key: "webhooks", href: "/webhooks", label: "Conexiones", hint: "Webhooks hacia otros sistemas" },
