@@ -47,12 +47,22 @@ Objects of a deleted document are removed when it is deleted, so `rows_without_o
 
 `reconcile-storage` runs daily and reports objects without a database row. `python -m app.reconcile --dry-run --decisions file.json` lists the decision for every object (fingerprint, action, reason) and deletes nothing. Deletion requires `STORAGE_RECONCILE_DELETE=true` and stays below `STORAGE_RECONCILE_MAX_DELETE_FRACTION`.
 
+## Closing an organization
+
+`backend/scripts/close_organization.py` (operator only; steps in `docs/CIERRE_DE_CLIENTE.md`) counts, exports and deletes everything an organization has. Unlike the purge, it also removes what the table above keeps: usage records and the audit log go with the organization.
+
+* Order: members become read-only and API keys are revoked, then vectors, then stored objects, then every row in one transaction. A storage or Qdrant failure stops it before any row is deleted, and the same command resumes it.
+* The tables come from the models, so a new table is covered; `tests/test_offboarding.py` compares the whole database before and after.
+* What stays: one audit row `organization.closed` with no organization, holding its id and counts. An account that belongs to no other organization is deleted, or emptied and deactivated when another record still names it.
+* The purge skips documents another transaction has locked, so a closing in progress never makes it fail.
+* Backups made before the closing keep the data until they expire (`BACKUP_RETENTION_DAYS`, or the managed provider's terms).
+
 ## Operator checklist
 
 * Configure the bucket's own lifecycle/versioning so deleted objects do not survive in old versions or replicas.
 * Backups and logs are outside this application: set their retention to be no longer than the longest promise you make to customers.
 * Before enabling an LLM provider, document the provider, region and DPA.
-* Right to erasure for a whole organization: delete its documents (API), then run the purge with `RETENTION_DELETED_DAYS=0`.
+* End of a contract, or erasure of a whole organization: `backend/scripts/close_organization.py` (see above and `docs/CIERRE_DE_CLIENTE.md`).
 
 ---
 Relacionado: [[empresa]]
