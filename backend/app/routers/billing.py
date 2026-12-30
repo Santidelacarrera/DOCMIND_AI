@@ -2,6 +2,7 @@
 
 import hashlib
 import uuid
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -20,11 +21,21 @@ from app.models import (
     OrganizationSubscription,
     Role,
     User,
+    as_aware_utc,
     utcnow,
 )
 from app.security import ApiPrincipal, current_user, membership, require_user
 
 router = APIRouter()
+
+# A repeated checkout request (double click, reload, retry) within this time returns the session already open.
+CHECKOUT_REPLAY_WINDOW = timedelta(minutes=5)
+_PAYMENT_EVENTS = ("payment.succeeded", "subscription.created", "subscription.renewed")
+
+
+def _online_payments_enabled() -> bool:
+    cfg = settings()
+    return bool(cfg.billing_live_enabled and cfg.billing_provider != "sandbox")
 
 
 @router.get("/api/v1/plans")
@@ -46,6 +57,9 @@ def list_payment_providers(
     return {
         "configured_provider": cfg.billing_provider,
         "live_charges_enabled": bool(cfg.billing_live_enabled),
+        # Changing plan without a payment is for development and tests only.
+        "self_service_plan_changes": not cfg.is_production,
+        "online_payments_enabled": _online_payments_enabled(),
         "providers": billing_providers.provider_catalog(),
     }
 
@@ -64,7 +78,7 @@ def org_plans(
     active, sub = plans.effective_plan(db, org)
     return {
         "current_plan": active.code,
-        "subscription_status": sub.status if sub is not None else "active",
+        "subscription_status": plans.effective_status(sub) if sub is not None else "active",
         "plans": plans.all_plans(),
     }
 
@@ -77,7 +91,7 @@ def _subscription_dict(
         "organization_id": str(org.id),
         "plan": spec.to_dict(),
         "configured_plan": sub.plan if sub is not None else plans.canonical_plan(org.plan),
-        "status": sub.status if sub is not None else "active",
+        "status": plans.effective_status(sub) if sub is not None else "active",
         "billing_cycle": sub.billing_cycle if sub is not None else "monthly",
         "payment_provider": sub.payment_provider if sub is not None else settings().billing_provider,
         "external_customer_id": sub.external_customer_id if sub is not None else None,
@@ -131,6 +145,14 @@ def _ensure_subscription(db: Session, org: Organization) -> OrganizationSubscrip
     return sub
 
 
+def _set_plan(org: Organization, sub: OrganizationSubscription, code: str) -> None:
+    canonical = plans.canonical_plan(code)
+    if canonical != sub.plan:
+        sub.custom_limits = None  # agreed for the previous plan, not for this one
+    sub.plan = canonical
+    org.plan = plans.db_plan_enum(canonical)
+
+
 @router.patch("/api/v1/billing/subscription")
 def update_subscription(
     organization_id: str,
@@ -138,21 +160,23 @@ def update_subscription(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Update subscription configuration (sandbox/admin mode; no live payment charges executed)."""
+    """Update the alert threshold and, only in development and tests, the plan or its cycle (no charge is made).
+
+    Anywhere else a plan changes with a payment (signed webhook) or by the operator (scripts/set_plan.py)."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.owner)
+    if settings().is_production and (payload.plan is not None or payload.billing_cycle is not None):
+        raise HTTPException(403, "PLAN_CHANGE_NOT_SELF_SERVICE")
     org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
     if org is None:
         raise HTTPException(404, "ORGANIZATION_NOT_FOUND")
 
     sub = _ensure_subscription(db, org)
     if payload.plan is not None:
-        canonical = plans.canonical_plan(payload.plan)
-        sub.plan = canonical
+        _set_plan(org, sub, payload.plan)
         sub.status = "active"
         sub.failed_payment_count = 0
         sub.cancel_at_period_end = False
-        org.plan = plans.db_plan_enum(canonical)
     if payload.billing_cycle is not None:
         sub.billing_cycle = payload.billing_cycle
     if payload.alert_threshold_pct is not None:
@@ -182,6 +206,44 @@ def _plan_amount_cents(spec: plans.PlanSpec, cycle: str, currency: str) -> int:
     return int(usd * 100)
 
 
+def _open_checkout(db: Session, org_id: uuid.UUID, base_key: str, amount_cents: int) -> BillingTransaction | None:
+    """The session a repeated request (same plan, cycle, provider and currency) should get back: still pending,
+    recent, at today's price and not closed by a later payment or cancellation."""
+    latest = db.scalar(
+        select(BillingTransaction)
+        .where(
+            BillingTransaction.organization_id == org_id,
+            BillingTransaction.kind == "checkout",
+            BillingTransaction.idempotency_key.startswith(f"{base_key}:", autoescape=True),
+        )
+        .order_by(BillingTransaction.created_at.desc())
+        .limit(1)
+    )
+    if (
+        latest is None
+        or latest.status != "pending"
+        or latest.amount_cents != amount_cents
+        or latest.metadata_.get("closed")
+        or as_aware_utc(latest.created_at) < utcnow() - CHECKOUT_REPLAY_WINDOW
+    ):
+        return None
+    return latest
+
+
+def _close_checkouts(db: Session, org_id: uuid.UUID) -> None:
+    """After a payment or a cancellation, contracting again opens a new session instead of returning the old one."""
+    recent = db.scalars(
+        select(BillingTransaction).where(
+            BillingTransaction.organization_id == org_id,
+            BillingTransaction.kind == "checkout",
+            BillingTransaction.status == "pending",
+            BillingTransaction.created_at >= utcnow() - CHECKOUT_REPLAY_WINDOW,
+        )
+    )
+    for tx in recent:
+        tx.metadata_ = {**tx.metadata_, "closed": True}
+
+
 @router.post("/api/v1/billing/checkout")
 def create_checkout_session(
     organization_id: str,
@@ -189,24 +251,44 @@ def create_checkout_session(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Create a provider customer and hosted checkout session with idempotency protection."""
+    """Create a provider customer and hosted checkout session with idempotency protection.
+
+    With an ``idempotency_key`` of the caller, the same key always returns the same session. Without one, a
+    repeated request returns the open session for ``CHECKOUT_REPLAY_WINDOW`` and a later one opens another. A
+    failed attempt is never returned as an answer: it is tried again."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.owner)
+    provider_name = payload.provider or settings().billing_provider
+    if settings().is_production:
+        if not _online_payments_enabled():
+            raise HTTPException(409, "ONLINE_PAYMENTS_DISABLED")
+        if provider_name != settings().billing_provider:
+            raise HTTPException(422, "PAYMENT_PROVIDER_NOT_AVAILABLE")
+    spec = plans.plan_spec(payload.target_plan)
+    if not (spec.annual_price_usd if payload.billing_cycle == "annual" else spec.monthly_price_usd):
+        raise HTTPException(422, "PLAN_NOT_PURCHASABLE_ONLINE")
     org = db.scalar(select(Organization).where(Organization.id == org_id).with_for_update())
     if org is None:
         raise HTTPException(404, "ORGANIZATION_NOT_FOUND")
 
-    spec = plans.plan_spec(payload.target_plan)
-    provider_name = payload.provider or settings().billing_provider
-    idem = payload.idempotency_key or f"chk:{org.id}:{spec.code}:{payload.billing_cycle}:{provider_name}"
-
-    existing = db.scalar(
-        select(BillingTransaction).where(
-            BillingTransaction.organization_id == org.id,
-            BillingTransaction.idempotency_key == idem,
+    amount_cents = _plan_amount_cents(spec, payload.billing_cycle, payload.currency)
+    existing: BillingTransaction | None
+    if payload.idempotency_key:
+        idem = payload.idempotency_key
+        existing = db.scalar(
+            select(BillingTransaction).where(
+                BillingTransaction.organization_id == org.id,
+                BillingTransaction.idempotency_key == idem,
+            )
         )
-    )
-    if existing is not None:
+        if existing is not None and existing.kind != "checkout":
+            raise HTTPException(409, "IDEMPOTENCY_KEY_CONFLICT")
+    else:
+        # The organization row is locked above, so two simultaneous requests cannot both miss the open session.
+        base_key = f"chk:{org.id}:{spec.code}:{payload.billing_cycle}:{provider_name}:{payload.currency}"
+        idem = f"{base_key}:{uuid.uuid4().hex[:12]}"
+        existing = _open_checkout(db, org.id, base_key, amount_cents)
+    if existing is not None and existing.status != "failed":
         return {
             "transaction_id": str(existing.id),
             "provider": existing.provider,
@@ -225,15 +307,17 @@ def create_checkout_session(
     try:
         adapter = billing_providers.get_payment_adapter(provider_name)
         sub = _ensure_subscription(db, org)
-        if not sub.external_customer_id or sub.payment_provider != adapter.name:
-            cust = adapter.create_customer(str(org.id), user.email, org.name)
-            sub.external_customer_id = cust.customer_id
-            sub.payment_provider = adapter.name
-        amount_cents = _plan_amount_cents(spec, payload.billing_cycle, payload.currency)
+        customer_id = sub.external_customer_id
+        if not customer_id or sub.payment_provider != adapter.name:
+            customer_id = adapter.create_customer(str(org.id), user.email, org.name).customer_id
+            # A plan activated by the operator stays so until the gateway confirms a payment (webhook).
+            if sub.payment_provider != plans.MANUAL_PROVIDER:
+                sub.external_customer_id = customer_id
+                sub.payment_provider = adapter.name
         base_url = settings().frontend_base_url.rstrip("/")
         chk = adapter.create_checkout(
             organization_id=str(org.id),
-            customer_id=sub.external_customer_id,
+            customer_id=customer_id,
             plan_code=spec.code,
             billing_cycle=payload.billing_cycle,
             amount_cents=amount_cents,
@@ -243,44 +327,42 @@ def create_checkout_session(
             cancel_url=f"{base_url}/billing?checkout=canceled",
         )
     except billing_providers.PaymentProviderError as exc:
-        err_tx = BillingTransaction(
-            organization_id=org.id,
-            provider=provider_name,
-            external_tx_id=f"err_{uuid.uuid4().hex[:16]}",
-            idempotency_key=idem,
-            kind="checkout",
-            plan_code=spec.code,
-            billing_cycle=payload.billing_cycle,
-            amount_cents=0,
-            currency=payload.currency,
-            status="failed",
-            error_code=exc.code,
-            metadata_={"retryable": exc.retryable},
-        )
-        db.add(err_tx)
+        failed = existing or BillingTransaction(organization_id=org.id, idempotency_key=idem, kind="checkout")
+        failed.provider = provider_name
+        failed.external_tx_id = f"err_{uuid.uuid4().hex[:16]}"
+        failed.plan_code = spec.code
+        failed.billing_cycle = payload.billing_cycle
+        failed.amount_cents = 0
+        failed.currency = payload.currency
+        failed.status = "failed"
+        failed.error_code = exc.code
+        failed.metadata_ = {"retryable": exc.retryable}
+        db.add(failed)
         db.commit()
         raise HTTPException(503 if exc.retryable else 422, exc.code) from None
 
-    if chk.subscription_id and not sub.external_subscription_id:
+    if (
+        chk.subscription_id
+        and not sub.external_subscription_id
+        and sub.payment_provider != plans.MANUAL_PROVIDER
+    ):
         sub.external_subscription_id = chk.subscription_id
 
-    tx = BillingTransaction(
-        organization_id=org.id,
-        provider=chk.provider,
-        external_tx_id=chk.session_id,
-        idempotency_key=idem,
-        kind="checkout",
-        plan_code=spec.code,
-        billing_cycle=payload.billing_cycle,
-        amount_cents=chk.amount_cents,
-        currency=chk.currency,
-        status=chk.status,
-        metadata_={
-            "checkout_url": chk.checkout_url,
-            "customer_id": chk.customer_id,
-            "subscription_id": chk.subscription_id,
-        },
-    )
+    # A failed attempt with the caller's key left its row behind: the retry completes that same row.
+    tx = existing or BillingTransaction(organization_id=org.id, idempotency_key=idem, kind="checkout")
+    tx.provider = chk.provider
+    tx.external_tx_id = chk.session_id
+    tx.plan_code = spec.code
+    tx.billing_cycle = payload.billing_cycle
+    tx.amount_cents = chk.amount_cents
+    tx.currency = chk.currency
+    tx.status = chk.status
+    tx.error_code = None
+    tx.metadata_ = {
+        "checkout_url": chk.checkout_url,
+        "customer_id": chk.customer_id,
+        "subscription_id": chk.subscription_id,
+    }
     db.add(tx)
     audit(db, "billing.checkout.create", "organization", str(org.id), user, org.id)
     db.commit()
@@ -318,23 +400,29 @@ def cancel_subscription(
     if org is None:
         raise HTTPException(404, "ORGANIZATION_NOT_FOUND")
     sub = _ensure_subscription(db, org)
-    adapter = billing_providers.get_payment_adapter(
-        sub.payment_provider if sub.payment_provider != "none" else "sandbox"
-    )
-    try:
-        res = adapter.cancel_subscription(
-            subscription_id=sub.external_subscription_id or f"sub_local_{org.id}",
-            immediate=payload.immediate,
-        )
-    except billing_providers.PaymentProviderError as exc:
-        raise HTTPException(503 if exc.retryable else 422, exc.code) from None
+    cancel_at_period_end = not payload.immediate
+    if sub.payment_provider != plans.MANUAL_PROVIDER:  # a manual sale has no gateway to notify
+        try:
+            adapter = billing_providers.get_payment_adapter(
+                sub.payment_provider if sub.payment_provider != "none" else "sandbox"
+            )
+            res = adapter.cancel_subscription(
+                subscription_id=sub.external_subscription_id or f"sub_local_{org.id}",
+                immediate=payload.immediate,
+            )
+        except billing_providers.PaymentProviderError as exc:
+            raise HTTPException(503 if exc.retryable else 422, exc.code) from None
+        cancel_at_period_end = res.cancel_at_period_end
 
     if payload.immediate:
         sub.status = "canceled"
         sub.cancel_at_period_end = False
         org.plan = plans.db_plan_enum("FREE")
     else:
-        sub.cancel_at_period_end = res.cancel_at_period_end
+        sub.cancel_at_period_end = cancel_at_period_end
+        if sub.current_period_end is None:
+            sub.current_period_end = plans.billing_period()[2]
+    _close_checkouts(db, org.id)
     audit(db, "billing.subscription.cancel", "organization", str(org.id), user, org.id)
     db.commit()
     spec, _ = plans.effective_plan(db, org)
@@ -354,8 +442,11 @@ def refund_transaction(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    """Refund a transaction (development and tests). Elsewhere whoever sells decides it, in the gateway's panel."""
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.owner)
+    if settings().is_production:
+        raise HTTPException(403, "REFUND_REQUIRES_OPERATOR")
     tx = db.scalar(
         select(BillingTransaction)
         .where(
@@ -366,6 +457,8 @@ def refund_transaction(
     )
     if tx is None:
         raise HTTPException(404, "TRANSACTION_NOT_FOUND")
+    if tx.provider == plans.MANUAL_PROVIDER:  # the money was not charged here: it cannot be returned from here
+        raise HTTPException(403, "REFUND_REQUIRES_OPERATOR")
     if tx.status != "succeeded":
         raise HTTPException(409, "TRANSACTION_NOT_REFUNDABLE")
 
@@ -476,11 +569,7 @@ def reconcile_billing(
     if org is None:
         raise HTTPException(404, "ORGANIZATION_NOT_FOUND")
     sub = _ensure_subscription(db, org)
-    expected_enum = (
-        plans.db_plan_enum("FREE")
-        if sub.status in ("unpaid", "canceled", "expired")
-        else plans.db_plan_enum(sub.plan)
-    )
+    expected_enum = plans.db_plan_enum(sub.plan if plans.has_service(sub) else "FREE")
     repaired = False
     if org.plan != expected_enum:
         org.plan = expected_enum
@@ -491,7 +580,7 @@ def reconcile_billing(
     return {
         "organization_id": str(org.id),
         "repaired": repaired,
-        "status": sub.status,
+        "status": plans.effective_status(sub),
         "effective_plan": spec.code,
         "configured_plan": sub.plan,
     }
@@ -538,34 +627,38 @@ async def receive_billing_webhook(
         }
 
     sub = _ensure_subscription(db, org)
-    sub.payment_provider = evt.provider
-    if evt.external_customer_id:
-        sub.external_customer_id = evt.external_customer_id
-    if evt.external_subscription_id:
-        sub.external_subscription_id = evt.external_subscription_id
-    if evt.billing_cycle in ("monthly", "annual"):
-        sub.billing_cycle = evt.billing_cycle
+    paid = evt.event_type in _PAYMENT_EVENTS
+    # An event of a gateway the organization left for a manual sale is recorded, but only a payment takes over.
+    applies = paid or sub.payment_provider != plans.MANUAL_PROVIDER
+    if applies:
+        sub.payment_provider = evt.provider
+        if evt.external_customer_id:
+            sub.external_customer_id = evt.external_customer_id
+        if evt.external_subscription_id:
+            sub.external_subscription_id = evt.external_subscription_id
+        if evt.billing_cycle in ("monthly", "annual"):
+            sub.billing_cycle = evt.billing_cycle
 
-    _, period_start, period_end = plans.billing_period()
     tx_kind = evt.event_type.replace(".", "_")
-    tx_status = "succeeded"
+    tx_status = {"payment.failed": "failed", "payment.refunded": "refunded"}.get(evt.event_type, "succeeded")
 
-    if evt.event_type in ("payment.succeeded", "subscription.created", "subscription.renewed"):
+    if paid:
         if evt.plan_code:
-            sub.plan = plans.canonical_plan(evt.plan_code)
+            _set_plan(org, sub, evt.plan_code)
         sub.status = evt.metadata.get("normalized_status") or "active"
         sub.failed_payment_count = 0
         sub.cancel_at_period_end = False
-        sub.current_period_start = period_start
-        sub.current_period_end = period_end
+        sub.current_period_start = utcnow()
+        sub.current_period_end = plans.paid_period_end(sub.billing_cycle, sub.current_period_start)
         org.plan = plans.db_plan_enum(sub.plan)
+        _close_checkouts(db, org.id)
+    elif not applies:
+        pass
     elif evt.event_type == "subscription.plan_changed":
         if evt.plan_code:
-            sub.plan = plans.canonical_plan(evt.plan_code)
-            org.plan = plans.db_plan_enum(sub.plan)
+            _set_plan(org, sub, evt.plan_code)
         sub.status = "active"
     elif evt.event_type == "payment.failed":
-        tx_status = "failed"
         sub.failed_payment_count = (sub.failed_payment_count or 0) + 1
         if sub.failed_payment_count >= 3:
             sub.status = "unpaid"
@@ -576,8 +669,7 @@ async def receive_billing_webhook(
         sub.status = "canceled"
         sub.cancel_at_period_end = False
         org.plan = plans.db_plan_enum("FREE")
-    elif evt.event_type == "payment.refunded":
-        tx_status = "refunded"
+        _close_checkouts(db, org.id)
     elif evt.event_type == "payment_method.updated" and sub.status in ("past_due", "incomplete"):
         sub.status = "active"
         sub.failed_payment_count = 0
