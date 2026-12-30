@@ -122,6 +122,8 @@ const PLAN_ERRORS: Record<string, string> = {
   FORBIDDEN: "No tienes permiso para esta acción.",
   PLAN_ACTIVE_LIMIT:
     "Ya tienes el máximo de planes en curso. Espera a que uno termine o cancélalo antes de ejecutar otro.",
+  PLAN_FEATURE_NOT_INCLUDED:
+    "Tu suscripción no incluye algo que pide la orden (comparar, resumir o buscar entidades). Revisa los planes en Facturación.",
   USER_INACTIVE: "El plan se detuvo: la cuenta que lo creó fue desactivada o ya no pertenece a la organización.",
 };
 

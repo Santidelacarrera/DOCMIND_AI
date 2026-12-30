@@ -5,6 +5,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import AppShell from "../../components/AppShell";
 import { AlertBanner, Badge, EmptyState, PageHeader } from "../../components/ui";
 import { api } from "../../lib/api";
+import { planFeatureMessage } from "../../lib/billing";
 import { formatDateTimeCL } from "../../lib/format";
 import { useWorkspace } from "../../lib/workspace";
 
@@ -74,7 +75,10 @@ export default function WebhooksPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: string };
-      setError(body.detail || "No se pudo registrar el webhook (verifica URL HTTPS válida).");
+      setError(
+        planFeatureMessage(body.detail, "los webhooks") ??
+          (body.detail || "No se pudo registrar el webhook (verifica URL HTTPS válida)."),
+      );
       return;
     }
     const created = (await res.json()) as { signing_secret?: string };

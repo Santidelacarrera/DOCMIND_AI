@@ -59,6 +59,8 @@ const ERROR_TEXT: Record<string, string> = {
   DOCUMENT_NOT_FOUND: "El documento no existe o no tienes acceso a él.",
   EXTRACTION_NOT_FOUND: "Ese documento todavía no tiene una extracción terminada.",
   FORBIDDEN: "No tienes permiso para esta acción en la organización.",
+  PLAN_FEATURE_NOT_INCLUDED:
+    "Tu plan incluye las plantillas tal como vienen, no campos a tu medida. Revisa los planes en Facturación.",
   RATE_LIMITED: "Demasiadas solicitudes; espera un momento.",
 };
 
