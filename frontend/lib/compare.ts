@@ -60,29 +60,52 @@ export const SEVERITY_ORDER: Severity[] = ["alta", "media", "baja"];
 
 export const SEVERITY_LABEL: Record<Severity, string> = { alta: "Alta", media: "Media", baja: "Baja" };
 
-export const STATUS_LABEL: Record<ClauseStatus, string> = {
-  igual: "Igual",
-  modificada: "Modificada",
-  agregada: "Agregada",
-  eliminada: "Eliminada",
-};
-
 export type ExportFormat = "docx" | "pdf";
 
 export const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
-  { format: "docx", label: "Descargar DOCX" },
+  { format: "docx", label: "Descargar Word" },
   { format: "pdf", label: "Descargar PDF" },
 ];
 
-export function severityTone(severity: Severity | null): "danger" | "warn" | "neutral" {
-  if (severity === "alta") return "danger";
-  if (severity === "media") return "warn";
-  return "neutral";
+/** Only what changes money, dates or obligations gets the highlighter; the rest is plain text. */
+export function severityTone(severity: Severity | null): "warn" | "neutral" {
+  return severity === "alta" ? "warn" : "neutral";
+}
+
+const MASCULINE = new Set(["monto", "porcentaje", "plazo", "rut"]);
+
+/** What changed in a clause, in words: "Cambia el monto: $ 450.000 en la base, $ 500.000 en el otro." */
+export function changeSentence(change: ValueChange): string {
+  const [the, a] = MASCULINE.has(change.kind) ? ["el", "un"] : ["la", "una"];
+  const before = change.old.join(", ");
+  const after = change.new.join(", ");
+  if (before && after) return `Cambia ${the} ${change.label}: ${before} en la base, ${after} en el otro.`;
+  if (after) return `Aparece ${a} ${change.label} que la base no tiene: ${after}.`;
+  return `Falta ${a} ${change.label} que la base sí tiene: ${before}.`;
+}
+
+/** The reasons of a difference: from the values that changed when there are any, else as the API words them. */
+export function clauseReasons(item: Pick<ClauseItem, "value_changes" | "reasons">): string[] {
+  if (item.value_changes.length > 0) return item.value_changes.map(changeSentence);
+  return item.reasons.map((reason) => (/[.!?…]$/.test(reason) ? reason : `${reason}.`));
+}
+
+/**
+ * What the two sheets cannot show by themselves: a clause that changed without a highlighted word, or
+ * one cut short, where the change may be in the part left out. Otherwise the highlighter already says it.
+ */
+export function unseenReasons(
+  item: Pick<ClauseItem, "status" | "word_diff" | "base" | "compared" | "value_changes" | "reasons">,
+): string[] {
+  if (item.status !== "modificada") return [];
+  const highlighted = item.word_diff.some((op) => op.op !== "equal");
+  const cut = Boolean(item.base?.text_truncated || item.compared?.text_truncated);
+  return highlighted && !cut ? [] : clauseReasons(item);
 }
 
 export function pageLabel(side: ClauseSide | null): string {
-  if (!side) return "—";
-  return side.page === side.page_end ? `pág. ${side.page}` : `págs. ${side.page}-${side.page_end}`;
+  if (!side) return "";
+  return side.page === side.page_end ? `Página ${side.page}` : `Páginas ${side.page} a ${side.page_end}`;
 }
 
 export type SeverityFilter = Severity | "todas";
@@ -103,6 +126,35 @@ export function splitDiff(ops: DiffOp[]): { before: DiffOp[]; after: DiffOp[] } 
     before: ops.filter((op) => op.op !== "insert"),
     after: ops.filter((op) => op.op !== "delete"),
   };
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  COMPARE_NEEDS_TWO_DOCUMENTS: "Elige al menos dos documentos distintos.",
+  DOCUMENT_NOT_FOUND: "Uno de los documentos ya no existe o no tienes acceso a él. Recarga la lista.",
+  RATE_LIMITED: "Hiciste muchas comparaciones seguidas. Espera un minuto y prueba de nuevo.",
+};
+
+/** The API error in words; a code nobody translated goes at the end, in parentheses. */
+export function compareErrorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail !== "string" || !detail) return fallback;
+  if (Object.hasOwn(ERROR_MESSAGES, detail)) return ERROR_MESSAGES[detail];
+  return `${fallback} (${detail})`;
+}
+
+const bare = (word: string) => word.toLowerCase().replace(/^[^\p{L}\p{N}$%]+|[^\p{L}\p{N}$%]+$/gu, "");
+
+/** A sentence cut in runs, `other: true` for the words that the other sentence does not have. */
+export function wordsApart(text: string, against: string): Array<{ text: string; other: boolean }> {
+  const known = new Set(against.split(/\s+/).map(bare));
+  const runs: Array<{ text: string; other: boolean }> = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const key = bare(word);
+    const other = key !== "" && !known.has(key);
+    const last = runs.at(-1);
+    if (last && last.other === other) last.text += ` ${word}`;
+    else runs.push({ text: word, other });
+  }
+  return runs;
 }
 
 export function exportPath(orgId: string, format: ExportFormat): string {

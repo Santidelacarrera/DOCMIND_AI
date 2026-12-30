@@ -2,7 +2,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { casePath, deadlinesPath, remainingLabel, remainingTone, roleLabel, ruleLabel, sourceHref } from "../../lib/legal.ts";
+import {
+  casePath,
+  type Deadline,
+  deadlinesPath,
+  groupDeadlines,
+  remainingLabel,
+  remainingTone,
+  roleLabel,
+  ruleLabel,
+  sourceHref,
+} from "../../lib/legal.ts";
 
 describe("legal helpers", () => {
   it("builds the deadline paths with only the filters given", () => {
@@ -26,16 +36,33 @@ describe("legal helpers", () => {
     assert.equal(remainingLabel({ status: "calculado", days_remaining: 5 }), "Vence en 5 días");
     assert.equal(remainingLabel({ status: "calculado", days_remaining: -1 }), "Venció ayer");
     assert.equal(remainingLabel({ status: "calculado", days_remaining: -4 }), "Venció hace 4 días");
-    assert.equal(remainingLabel({ status: "sin_fecha_base", days_remaining: null }), "Sin fecha base");
-    assert.equal(remainingLabel({ status: "no_calculable", days_remaining: null }), "No calculable");
+    assert.equal(remainingLabel({ status: "sin_fecha_base", days_remaining: null }), "Falta la fecha de partida");
+    assert.equal(remainingLabel({ status: "no_calculable", days_remaining: null }), "No se pudo calcular");
     assert.equal(remainingTone({ status: "calculado", days_remaining: -1 }), "danger");
     assert.equal(remainingTone({ status: "calculado", days_remaining: 2 }), "warn");
-    assert.equal(remainingTone({ status: "calculado", days_remaining: 10 }), "ok");
+    assert.equal(remainingTone({ status: "calculado", days_remaining: 10 }), "neutral");
     assert.equal(remainingTone({ status: "sin_fecha_base", days_remaining: null }), "neutral");
   });
 
+  it("splits what is to come, what is past and what has no date, keeping the order", () => {
+    const row = (phrase: string, status: Deadline["status"], days_remaining: number | null) =>
+      ({ phrase, status, days_remaining }) as Deadline;
+    const { coming, past, undated } = groupDeadlines([
+      row("ayer", "calculado", -1),
+      row("hoy", "calculado", 0),
+      row("sin fecha", "sin_fecha_base", null),
+      row("lejos", "calculado", 40),
+      row("fuera de tabla", "no_calculable", null),
+    ]);
+    assert.deepEqual([coming, past, undated].map((g) => g.map((d) => d.phrase)), [
+      ["hoy", "lejos"],
+      ["ayer"],
+      ["sin fecha", "fuera de tabla"],
+    ]);
+  });
+
   it("names roles and rules, and keeps unknown ones as they are", () => {
-    assert.equal(roleLabel("parte_activa_caratula"), "Parte activa (carátula)");
+    assert.equal(roleLabel("parte_activa_caratula"), "Parte activa, según la carátula");
     assert.equal(roleLabel("otro"), "otro");
     assert.equal(ruleLabel("cpc_art_66"), "Días hábiles (art. 66 CPC)");
   });

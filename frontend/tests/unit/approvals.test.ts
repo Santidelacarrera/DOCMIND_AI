@@ -44,12 +44,20 @@ describe("labels", () => {
   it("describes who decides a step", () => {
     assert.equal(
       describeStep({ name: "a", min_role: "admin", user_ids: null, required_approvals: 1 }),
-      "administradores · 1 aprobación",
+      "un administrador",
     );
     assert.equal(
       describeStep({ name: "a", min_role: null, user_ids: ["u1"], required_approvals: 2 }, () => "ana@example.com"),
-      "ana@example.com · 2 aprobaciones",
+      "ana@example.com",
     );
+    const three = { name: "a", min_role: null, user_ids: ["ana", "luis", "paz"] };
+    assert.equal(describeStep({ ...three, required_approvals: 1 }), "ana, luis o paz");
+    assert.equal(describeStep({ ...three, required_approvals: 2 }), "2 de ana, luis o paz");
+    assert.equal(describeStep({ ...three, required_approvals: 3 }), "ana, luis y paz");
+    const role = { name: "a", user_ids: null };
+    assert.equal(describeStep({ ...role, min_role: "admin", required_approvals: 2 }), "2 administradores");
+    assert.equal(describeStep({ ...role, min_role: "member", required_approvals: 1 }), "un miembro o administrador");
+    assert.equal(describeStep({ ...role, min_role: "member", required_approvals: 3 }), "3 miembros o administradores");
   });
 
   it("shows the progress of a request", () => {
@@ -57,7 +65,8 @@ describe("labels", () => {
       { name: "Área", min_role: "member" as const, user_ids: null, required_approvals: 1 },
       { name: "Gerencia", min_role: "admin" as const, user_ids: null, required_approvals: 1 },
     ];
-    assert.equal(progressLabel({ status: "pending", current_step: 1, steps }), "Etapa 2 de 2: Gerencia");
+    assert.equal(progressLabel({ status: "pending", current_step: 1, steps }), "Gerencia, etapa 2 de 2");
+    assert.equal(progressLabel({ status: "pending", current_step: 0, steps: steps.slice(1) }), "Gerencia");
     assert.equal(progressLabel({ status: "rejected", current_step: 0, steps }), "Rechazada");
   });
 
@@ -83,9 +92,9 @@ describe("labels", () => {
       approvalErrorMessage({ code: "APPROVAL_WORKFLOW_OVERRIDE_DENIED", workflow_id: "w1" }, "x"),
       /Solo un administrador/,
     );
-    assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a procesar/);
+    assert.match(approvalErrorMessage("APPROVAL_RUN_CHANGED", "x"), /volvió a leer/);
     assert.match(approvalErrorMessage("APPROVAL_SAME_PERSON", "x"), /otra persona/);
-    assert.match(approvalErrorMessage("APPROVAL_FIELDS_CHANGED", "x"), /Se corrigió un campo/);
+    assert.match(approvalErrorMessage("APPROVAL_FIELDS_CHANGED", "x"), /Se corrigió un dato/);
     assert.match(approvalErrorMessage("APPROVAL_CONTENT_CHANGED", "x"), /versión nueva/);
     assert.match(approvalErrorMessage("APPROVAL_CATEGORY_REQUIRED", "x"), /aún no tiene categoría/);
     assert.equal(approvalErrorMessage("UNKNOWN", "respaldo"), "respaldo");
@@ -94,7 +103,8 @@ describe("labels", () => {
 
   it("explains that a changed field blocks the pending request", () => {
     assert.match(PENDING_REQUEST_CORRECTION_WARNING, /ya no se podrá aprobar/);
-    assert.equal(fieldSavedNotice("total_amount", null), 'Campo "total_amount" actualizado conservando el valor original.');
+    assert.match(PENDING_REQUEST_CORRECTION_WARNING, /mismo valor no la afecta/);
+    assert.equal(fieldSavedNotice("total_amount", null), "«total_amount» guardado. El valor original se conserva.");
     assert.match(fieldSavedNotice("total_amount", "r1"), /ya no se puede aprobar/);
   });
 });

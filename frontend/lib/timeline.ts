@@ -137,9 +137,23 @@ export function documentHref(event: TimelineEvent): string {
   return event.page ? `${base}?page=${event.page}` : base;
 }
 
-/** La marca de procedencia que muestra la página. */
-export function provenanceMark(event: TimelineEvent): { label: string; tone: "ok" | "neutral" | "accent" } {
-  if (event.origin === "campo_extraido" && event.verified) return { label: "Verificado por una persona", tone: "ok" };
-  if (event.origin === "campo_extraido") return { label: "Campo extraído", tone: "accent" };
-  return { label: "Detectado en el texto", tone: "neutral" };
+/** De dónde salió la fecha; `byPerson` lleva el visto a mano. */
+export function provenanceMark(event: TimelineEvent): { label: string; byPerson: boolean } {
+  if (event.origin === "campo_extraido" && event.verified) return { label: "Revisado por una persona", byPerson: true };
+  if (event.origin === "campo_extraido") return { label: "Dato del documento", byPerson: false };
+  return { label: "Encontrado en el texto", byPerson: false };
+}
+
+/** El día de hoy en hora local, como lo escribe la API ("2026-12-30"). */
+export function todayISO(now: Date = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+/**
+ * El primer evento de hoy en adelante: ahí va la línea de «hoy». Null si todo lo cargado ya pasó
+ * (la línea va al final) o si no hay eventos.
+ */
+export function firstFromToday(events: TimelineEvent[], today: string): string | null {
+  return events.find((event) => event.date.slice(0, 10) >= today)?.id ?? null;
 }
