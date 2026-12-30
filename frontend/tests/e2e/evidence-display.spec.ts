@@ -44,4 +44,17 @@ test("extracted values show their verification status and an uncalibrated-score 
   await page.getByRole("button", { name: "Ver porcentajes de lectura" }).click();
   await expect(page.getByText(/^\d+%$/).first()).toBeVisible();
   await expect(page.getByText(/no calibrado/)).toBeVisible();
+
+  // A reading that ends with no values keeps its remarks and can still be approved.
+  await page.route(/\/api\/v1\/documents\/[^/]+\/extraction\?/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const issues = [{ field: null, rule: "schema", message: "'total' is a required property" }];
+    await route.fulfill({ response, json: { ...body, fields: [], validation_issues: issues } });
+  });
+  await page.reload();
+  await expect(page.getByText("No se encontraron datos")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Falta aprobar", { exact: true })).toBeVisible();
+  await expect(page.getByText("Falta: Total")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Aprobar revisión" })).toBeVisible();
 });

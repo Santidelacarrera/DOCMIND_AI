@@ -132,6 +132,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   COMPARE_NEEDS_TWO_DOCUMENTS: "Elige al menos dos documentos distintos.",
   DOCUMENT_NOT_FOUND: "Uno de los documentos ya no existe o no tienes acceso a él. Recarga la lista.",
   RATE_LIMITED: "Hiciste muchas comparaciones seguidas. Espera un minuto y prueba de nuevo.",
+  PLAN_FEATURE_NOT_INCLUDED: "Tu plan no incluye la comparación de documentos. Revisa los planes en Facturación.",
 };
 
 /** The API error in words; a code nobody translated goes at the end, in parentheses. */

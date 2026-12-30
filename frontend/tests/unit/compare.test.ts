@@ -119,3 +119,10 @@ describe("clause comparison helpers", () => {
     assert.equal(exportFilename("docx"), "comparacion-documind.docx");
   });
 });
+
+it("a plan without the comparison is told in words, not with the code", () => {
+  assert.equal(
+    compareErrorMessage("PLAN_FEATURE_NOT_INCLUDED", "No se pudo."),
+    "Tu plan no incluye la comparación de documentos. Revisa los planes en Facturación.",
+  );
+});

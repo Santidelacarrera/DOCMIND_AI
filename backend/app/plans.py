@@ -6,6 +6,7 @@ import logging
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 from fastapi import HTTPException
@@ -34,6 +35,34 @@ LEGACY_PLAN_ALIASES = {"PRO": "PROFESSIONAL"}
 MANUAL_PROVIDER = "manual"
 _WITHOUT_SERVICE = ("unpaid", "canceled", "expired")
 
+# What a plan can include, with the name the customer reads. Only what the application delivers, and what
+# depends on the organization: reranking, SSO, KMS and row-level security are configured per installation,
+# so no plan sells them (docs/COMMERCIAL_MODEL.md).
+FEATURES: dict[str, str] = {
+    "pdf": "Documentos PDF",
+    "docx": "Documentos Word (.docx)",
+    "txt": "Archivos de texto (.txt y .md)",
+    "csv": "Planillas CSV",
+    "xlsx": "Planillas Excel (.xlsx)",
+    "pptx": "Presentaciones PowerPoint (.pptx)",
+    "image_ocr": "Lectura de escaneados e imágenes",
+    "extractive_ask": "Preguntas sobre tus documentos, con la cita de la fuente",
+    "exports": "Exportación de tus datos",
+    "auto_classification": "Clasificación automática de documentos",
+    "api_keys": "API keys para conectar otros sistemas",
+    "entity_extraction": "Entidades de cada documento: RUT, montos, fechas y contactos",
+    "document_comparison": "Comparación de documentos",
+    "summarization": "Resúmenes de documentos",
+    "webhooks": "Webhooks: avisos automáticos a tus sistemas",
+    "custom_schemas": "Campos de extracción a tu medida",
+    "generative_ask": "Respuestas redactadas con IA y verificadas contra la fuente",
+}
+# Included in every plan whatever PLANS_CONFIG_JSON or custom_limits say. ``exports`` is here on purpose: a
+# plan never keeps a customer from taking their data out. The rest of FEATURES goes through has_feature.
+EVERY_PLAN = (
+    "pdf", "docx", "txt", "csv", "xlsx", "pptx", "image_ocr", "extractive_ask", "exports", "auto_classification",
+)
+
 
 @dataclass(frozen=True)
 class PlanSpec:
@@ -52,8 +81,10 @@ class PlanSpec:
     features: tuple[str, ...]
 
     def to_dict(self) -> dict[str, Any]:
+        """What the API shows. A feature this installation has switched off is left out: nobody gets it."""
         data = asdict(self)
-        data["features"] = list(self.features)
+        data["features"] = [code for code in self.features if _delivered(code)]
+        data["feature_labels"] = {code: FEATURES[code] for code in data["features"]}
         return data
 
 
@@ -61,7 +92,7 @@ DEFAULT_PLANS: dict[str, PlanSpec] = {
     "FREE": PlanSpec(
         code="FREE",
         display_name="Free / Trial",
-        description="Controlled evaluation for small teams with local document extraction and search.",
+        description="Para probar DocuMind con tu equipo: sube documentos, revisa los datos extraídos y expórtalos.",
         monthly_price_usd=0.0,
         annual_price_usd=0.0,
         max_users=5,
@@ -71,12 +102,12 @@ DEFAULT_PLANS: dict[str, PlanSpec] = {
         max_pages_per_month=20,
         max_queries_per_month=200,
         max_ai_tokens_per_month=100_000,
-        features=("pdf", "docx", "txt", "csv", "xlsx", "pptx", "image_ocr", "extractive_ask", "exports"),
+        features=EVERY_PLAN,
     ),
     "STARTER": PlanSpec(
         code="STARTER",
         display_name="Starter",
-        description="Small teams automating multi-format document ingestion, entities and API keys.",
+        description="Para equipos que reciben documentos todos los meses y quieren conectarlos con otros sistemas.",
         monthly_price_usd=49.0,
         annual_price_usd=470.0,
         max_users=10,
@@ -86,15 +117,12 @@ DEFAULT_PLANS: dict[str, PlanSpec] = {
         max_pages_per_month=500,
         max_queries_per_month=1_000,
         max_ai_tokens_per_month=1_000_000,
-        features=(
-            "pdf", "docx", "txt", "csv", "xlsx", "pptx", "image_ocr",
-            "extractive_ask", "exports", "api_keys", "auto_classification", "entity_extraction",
-        ),
+        features=(*EVERY_PLAN, "api_keys", "entity_extraction"),
     ),
     "PROFESSIONAL": PlanSpec(
         code="PROFESSIONAL",
         display_name="Professional",
-        description="Growing organizations with verified generative RAG, comparisons, webhooks and custom schemas.",
+        description="Para empresas que además comparan y resumen documentos, definen sus propios campos y reciben avisos en sus sistemas.",
         monthly_price_usd=149.0,
         annual_price_usd=1_430.0,
         max_users=30,
@@ -104,17 +132,12 @@ DEFAULT_PLANS: dict[str, PlanSpec] = {
         max_pages_per_month=5_000,
         max_queries_per_month=10_000,
         max_ai_tokens_per_month=10_000_000,
-        features=(
-            "pdf", "docx", "txt", "csv", "xlsx", "pptx", "image_ocr",
-            "extractive_ask", "generative_ask", "exports", "api_keys",
-            "auto_classification", "entity_extraction", "document_comparison",
-            "summarization", "webhooks", "custom_schemas",
-        ),
+        features=tuple(FEATURES),
     ),
     "BUSINESS": PlanSpec(
         code="BUSINESS",
         display_name="Business",
-        description="High-volume departments with cross-encoder reranking, priority processing and audit exports.",
+        description="Para áreas con mucho volumen: las mismas funciones de Professional, con límites más altos.",
         monthly_price_usd=399.0,
         annual_price_usd=3_830.0,
         max_users=100,
@@ -124,17 +147,12 @@ DEFAULT_PLANS: dict[str, PlanSpec] = {
         max_pages_per_month=25_000,
         max_queries_per_month=50_000,
         max_ai_tokens_per_month=50_000_000,
-        features=(
-            "pdf", "docx", "txt", "csv", "xlsx", "pptx", "image_ocr",
-            "extractive_ask", "generative_ask", "reranking", "exports", "api_keys",
-            "auto_classification", "entity_extraction", "document_comparison",
-            "summarization", "webhooks", "custom_schemas", "audit_export",
-        ),
+        features=tuple(FEATURES),
     ),
     "ENTERPRISE": PlanSpec(
         code="ENTERPRISE",
         display_name="Enterprise",
-        description="Dedicated isolation, PostgreSQL RLS, KMS encryption and custom contractual limits.",
+        description="Las mismas funciones de Professional, con los límites que acordemos por contrato.",
         monthly_price_usd=None,
         annual_price_usd=None,
         max_users=None,
@@ -144,13 +162,7 @@ DEFAULT_PLANS: dict[str, PlanSpec] = {
         max_pages_per_month=None,
         max_queries_per_month=None,
         max_ai_tokens_per_month=None,
-        features=(
-            "pdf", "docx", "txt", "csv", "xlsx", "pptx", "image_ocr",
-            "extractive_ask", "generative_ask", "reranking", "exports", "api_keys",
-            "auto_classification", "entity_extraction", "document_comparison",
-            "summarization", "webhooks", "custom_schemas", "audit_export",
-            "dedicated_rls", "kms_encryption", "sso_ready",
-        ),
+        features=tuple(FEATURES),
     ),
 }
 
@@ -182,23 +194,46 @@ def _load_overrides() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _delivered(feature: str) -> bool:
+    cfg = settings()
+    if feature == "extractive_ask":
+        return bool(cfg.qdrant_url)
+    if feature == "generative_ask":
+        return bool(cfg.qdrant_url) and cfg.ask_mode == "generative" and cfg.llm_provider != "mock"
+    return True
+
+
+@lru_cache(maxsize=64)
+def _warn_unknown_features(codes: tuple[str, ...]) -> None:
+    """Once per process and set of codes: the catalog is read on every request."""
+    logger.warning("unknown plan features ignored: %s", ", ".join(codes))
+
+
+def _known_features(value: Any, current: tuple[str, ...]) -> tuple[str, ...]:
+    """The features a configured list grants, in catalog order. What does not exist is ignored (it can never
+    grant anything) and what every plan includes cannot be left out. Not a list: ``current`` stays."""
+    if not isinstance(value, (list, tuple)):
+        return current
+    named = {str(x) for x in value}
+    if unknown := tuple(sorted(named - FEATURES.keys())):
+        _warn_unknown_features(unknown)
+    return tuple(code for code in FEATURES if code in EVERY_PLAN or code in named)
+
+
 def plan_spec(code: str | Plan, custom_limits: dict[str, Any] | None = None) -> PlanSpec:
     norm = canonical_plan(code)
     base = DEFAULT_PLANS.get(norm, DEFAULT_PLANS["FREE"])
-    data = base.to_dict()
+    data = asdict(base)
     if norm == "FREE":
         data["max_pages_per_month"] = settings().free_pages_per_month
-    overrides = _load_overrides().get(norm)
-    if isinstance(overrides, dict):
+    for overrides in (_load_overrides().get(norm), custom_limits):
+        if not isinstance(overrides, dict):
+            continue
         for key, value in overrides.items():
-            if key in data and key != "code":
-                data[key] = tuple(value) if key == "features" and isinstance(value, list) else value
-    if isinstance(custom_limits, dict):
-        for key, value in custom_limits.items():
-            if key in data and key != "code":
-                data[key] = tuple(value) if key == "features" and isinstance(value, list) else value
-    if isinstance(data["features"], list):
-        data["features"] = tuple(str(x) for x in data["features"])
+            if key == "features":
+                data[key] = _known_features(value, data[key])
+            elif key in data and key != "code":
+                data[key] = value
     return PlanSpec(**data)
 
 
@@ -253,6 +288,36 @@ def effective_plan(db: Session, org: Organization) -> tuple[PlanSpec, Organizati
     code = sub.plan if sub is not None else org.plan
     custom = sub.custom_limits if sub is not None else None
     return plan_spec(code, custom_limits=custom), sub
+
+
+class PlanFeatureNotIncluded(HTTPException):
+    """403 of a feature the organization's plan does not include; app.main adds ``feature`` to the body."""
+
+    def __init__(self, feature: str) -> None:
+        super().__init__(403, "PLAN_FEATURE_NOT_INCLUDED")
+        self.feature = feature
+
+
+def has_feature(db: Session, org_id: uuid.UUID, feature: str) -> bool:
+    """Whether the organization's plan includes ``feature`` (a code of FEATURES). Always true while
+    PLAN_FEATURES_ENFORCED is off, the default."""
+    if feature not in FEATURES:
+        raise ValueError(f"unknown plan feature: {feature}")
+    if not settings().plan_features_enforced or feature in EVERY_PLAN:
+        return True
+    org = db.get(Organization, org_id)
+    return org is not None and feature in effective_plan(db, org)[0].features
+
+
+def require_feature(db: Session, org_id: uuid.UUID, feature: str) -> None:
+    if not has_feature(db, org_id, feature):
+        raise PlanFeatureNotIncluded(feature)
+
+
+def generative_ask(db: Session, org_id: uuid.UUID) -> bool:
+    """Whether this organization's answers are written by the model: the installation has it on
+    (ASK_MODE=generative) and the plan includes it. Otherwise the answer quotes the documents."""
+    return settings().ask_mode == "generative" and has_feature(db, org_id, "generative_ask")
 
 
 def _period_metric_sum(db: Session, org_id: uuid.UUID, metric: str, period_start: datetime) -> int:

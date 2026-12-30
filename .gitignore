@@ -24,6 +24,7 @@ documento_*.txt
 .coverage
 coverage.xml
 eval_reports/
+demo_output/
 celerybeat-schedule*
 
 # Real documents for local evaluation (docs/REAL_DOCUMENT_EVALUATION.md): never committed

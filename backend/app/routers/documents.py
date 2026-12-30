@@ -574,7 +574,8 @@ def export_documents(
     enforce(request, "export", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="exports:read")
-    membership(org_id, user, db, scope="documents:read")  # both scopes: an export is also a listing
+    # Both scopes: an export is also a listing.
+    membership(org_id, user, db, scope="documents:read", exporting=True)
     limit = exporting.row_limit(format, MAX_EXPORT_ROWS)
     field_filters = _field_filters(db, org_id, rut, folio, field, value, amount_min, amount_max, date_from, date_to)
     rows, reached = _visible_document_rows(
@@ -1342,7 +1343,7 @@ def _extraction_payload(db: Session, org_id: uuid.UUID, document_id: uuid.UUID) 
         "validation_issues": run.validation_issues,
         "review": _review_state(run, fields),
         "method": {
-            "kind": "llm",
+            "kind": "rules" if run.provider == "rules" else "llm",
             "text_source": text_source,
             "confidence_calibrated": bool((run.result or {}).get("confidence_calibration")),
         },

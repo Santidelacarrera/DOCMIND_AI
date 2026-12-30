@@ -68,6 +68,7 @@ def create_api_key(
 ) -> dict[str, object]:
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.admin)
+    plans.require_feature(db, org_id, "api_keys")
     if set(scopes) - ALLOWED_SCOPES:
         raise HTTPException(422, "INVALID_SCOPE")
     scopes = sorted(set(scopes))
@@ -371,6 +372,7 @@ def create_webhook(
 ) -> dict[str, object]:
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, Role.admin)
+    plans.require_feature(db, org_id, "webhooks")
     if not payload.events or set(payload.events) - ALLOWED_WEBHOOK_EVENTS:
         raise HTTPException(422, "INVALID_WEBHOOK_EVENT")
     scoped_projects: list[str] | None = None

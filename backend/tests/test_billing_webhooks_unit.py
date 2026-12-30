@@ -206,11 +206,11 @@ def test_an_absent_or_zero_amount_is_zero_and_a_refund_keeps_its_positive_amount
 @pytest.mark.parametrize(("provider", "body"), [
     # Stripe: its own event types, the amount inside data.object, CLP without decimals.
     ("stripe", {"id": "evt_1", "type": "invoice.paid", "data": {"object": {"amount_paid": 15000, "currency": "clp"}}}),
-    # Mercado Pago: only the payment id; the amount has to be read from its API.
+    # Mercado Pago: only the payment id. Its notices are read with live charges on (test_billing_mercadopago.py).
     ("mercadopago", {"id": 123, "type": "payment", "action": "payment.created", "data": {"id": "999"}}),
 ])
 def test_a_real_provider_event_is_refused_until_it_is_translated(provider, body) -> None:
-    """The endpoint reads only DOCMIND's own event format. A provider's native event fails closed, even with a
-    valid signature, so no amount is guessed; docs/BILLING_INTEGRATION.md lists what each provider needs."""
+    """With live charges off the endpoint reads only DOCMIND's own event format. A provider's native event
+    fails closed, even with a valid signature, so no amount is guessed; docs/BILLING_INTEGRATION.md lists what each provider needs."""
     with pytest.raises(bp.WebhookSignatureError, match="UNSUPPORTED_WEBHOOK_EVENT"):
         _parse(json.dumps(body).encode(), provider)

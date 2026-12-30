@@ -6,7 +6,8 @@ fast). Isolation then depends on *every* read and delete carrying the tenant fil
 module makes it impossible to express them without one:
 
 * :func:`tenant_filter` always includes the tenant condition;
-* ``search`` / ``delete_document`` require a tenant argument and have no unfiltered variant;
+* ``search`` / ``delete_document`` / ``delete_tenant`` require a tenant argument and have no
+  unfiltered variant;
 * ``upsert`` refuses points whose payload tenant differs from the call's tenant.
 
 Payloads carry masked text only.
@@ -72,6 +73,7 @@ class VectorStore(Protocol):
     def assert_model(self, model: str) -> None: ...
     def upsert(self, tenant_id: str, points: Sequence[Point]) -> None: ...
     def delete_document(self, tenant_id: str, document_id: str) -> None: ...
+    def delete_tenant(self, tenant_id: str) -> None: ...
     def search(
         self, tenant_id: str, vector: Sequence[float], limit: int = 5, *,
         include_suspicious: bool = False, project_id: str | None = None,
@@ -182,6 +184,19 @@ class QdrantStore:
         self._c.delete(
             self._collection,
             points_selector=models.FilterSelector(filter=self.tenant_filter(tenant_id, document_id=document_id)),
+            wait=True,
+        )
+        lexical.invalidate(parse_tenant(tenant_id))
+
+    def delete_tenant(self, tenant_id: str) -> None:
+        """Every point of this tenant, whatever its document (closing an organization, app.offboarding)."""
+        from qdrant_client import models
+
+        if not self._c.collection_exists(self._collection):
+            return
+        self._c.delete(
+            self._collection,
+            points_selector=models.FilterSelector(filter=self.tenant_filter(tenant_id)),
             wait=True,
         )
         lexical.invalidate(parse_tenant(tenant_id))

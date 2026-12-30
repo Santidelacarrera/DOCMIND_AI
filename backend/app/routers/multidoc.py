@@ -150,6 +150,8 @@ def ask_multidoc(
     enforce(request, "ask_multidoc", settings().rate_limit_api)
     org_id = api_support.organization_id(organization_id)
     membership(org_id, user, db, scope="documents:read")
+    if payload.mode in ("compare", "contradictions"):
+        plans.require_feature(db, org_id, "document_comparison")
     scope_type, docs, projects = _resolve_scope(db, org_id, user, payload)
     if payload.mode in ("compare", "contradictions") and docs is not None and len(docs) < 2:
         raise HTTPException(422, "MULTIDOC_NEEDS_TWO_DOCUMENTS")
@@ -180,6 +182,7 @@ def ask_multidoc(
         ) is not None
 
     cfg = settings()
+    generative = plans.generative_ask(db, org_id)
     # One embedding per distinct text for the whole request: the question is asked of every document.
     pipeline = vector_index.get_pipeline().with_embedding_cache()
     common: dict[str, Any] = {
@@ -190,7 +193,9 @@ def ask_multidoc(
     body: dict[str, object]
     citations: list[dict[str, Any]]
     if payload.mode == "answer":
-        result = _answer(pipeline, document_ids=sorted(allowed) if allowed is not None else None, **common)
+        result = _answer(
+            pipeline, generative=generative, document_ids=sorted(allowed) if allowed is not None else None, **common
+        )
         answer_body = _answer_body(result)
         body = {"abstained": result.abstained, "result": answer_body}
         citations = cast(list[dict[str, Any]], answer_body["citations"])
@@ -199,11 +204,11 @@ def ask_multidoc(
         if docs is None:  # every mode but "answer" resolves a document list or refuses
             raise HTTPException(422, "SCOPE_REQUIRED")
         scope_docs = [multidoc.ScopeDocument(str(d.id), d.filename) for d in docs]
-        mode_result = _guarded(lambda: _run_mode(payload, scope_docs, pipeline, common))
+        mode_result = _guarded(lambda: _run_mode(payload, scope_docs, pipeline, common, generative))
         body = multidoc.result_body(mode_result)
         citations = [multidoc.citation_dict(c) for c in multidoc.cited(mode_result)]
         abstained, preview = mode_result.abstained, multidoc.preview(mode_result)
-        answer_mode = cfg.ask_mode
+        answer_mode = "generative" if generative else "extractive"
     body = {
         "mode": payload.mode,
         "answer_mode": answer_mode,
@@ -252,6 +257,7 @@ def ask_multidoc(
 
 def _run_mode(
     payload: MultiDocInput, documents: list[multidoc.ScopeDocument], pipeline: Any, common: dict[str, Any],
+    generative: bool,
 ) -> multidoc.ModeResult:
     from app.ingestion.answering import retrieve
     from app.rag import generation
@@ -259,11 +265,13 @@ def _run_mode(
     cfg = settings()
     pipeline = pipeline.ensure_embedding_cache()  # the request's cache when it has one, never a second, empty one
     if payload.mode == "compare":
-        return multidoc.compare(documents, lambda d: _answer(pipeline, document_ids=[d.id], **common))
+        return multidoc.compare(
+            documents, lambda d: _answer(pipeline, generative=generative, document_ids=[d.id], **common)
+        )
     keys = ("tenant_id", "question", "top_k", "is_live", "project_id", "project_ids")
     retrieval: dict[str, Any] = {k: common[k] for k in keys if k in common}
     hits = {d.id: retrieve(pipeline, document_ids=[d.id], **retrieval) for d in documents}
-    generator = generation.build_generator(cfg.llm_provider) if cfg.ask_mode == "generative" else None
+    generator = generation.build_generator(cfg.llm_provider) if generative else None
     options: dict[str, Any] = {
         "generator": generator, "threshold": cfg.ask_generation_threshold, "context_chars": cfg.ask_context_chars,
     }

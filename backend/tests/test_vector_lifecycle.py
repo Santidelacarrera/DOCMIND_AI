@@ -16,6 +16,7 @@ from app.ingestion.entities import RuleEntityDetector
 from app.ingestion.pipeline import IngestionPipeline
 from app.ingestion.vectorstore import QdrantStore
 from app.models import Document, VectorDeletion, as_aware_utc, utcnow
+from app.offboarding import close_organization
 from app.retention import purge_expired
 from app.storage import storage
 
@@ -209,6 +210,27 @@ def test_a_delete_racing_with_indexing_leaves_no_orphan_vectors(client, register
     monkeypatch.setattr(vectors.pipeline, "ingest", delete_then_ingest)
     assert vector_index.index_document(acct.org, body["document_id"]) == "skipped"
     assert vectors.count() == 0  # the indexer noticed and removed what it had just written
+
+
+def test_closing_an_organization_removes_its_vectors_and_those_of_a_task_that_finishes_late(
+    register, vectors, monkeypatch
+) -> None:
+    keep, kept = upload_and_index(register, vectors)
+    vector_index.index_document(keep.org, kept["document_id"])
+    others = vectors.count()
+    gone, body = upload_and_index(register, vectors, acct=register("cierre"))
+    vector_index.index_document(gone.org, body["document_id"])
+    assert vectors.count() > others > 0
+    real_ingest = vectors.pipeline.ingest
+
+    def ingest_after_the_closing(**kwargs: Any) -> Any:
+        close_organization(uuid.UUID(gone.org), confirm_name="cierre", skip_export=True)
+        assert vectors.count() == others
+        return real_ingest(**kwargs)
+
+    monkeypatch.setattr(vectors.pipeline, "ingest", ingest_after_the_closing)
+    assert vector_index.index_document(gone.org, body["document_id"]) == "skipped"
+    assert vectors.count() == others and vectors.search(keep.org) and not vectors.search(gone.org)
 
 
 def test_requeueing_a_finished_deletion_resets_it(register, vectors) -> None:

@@ -9,9 +9,9 @@ from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, func, or_, select
 
-from app import alerts, automations, rls, schema_keywords
+from app import alerts, automations, plans, rls, schema_keywords
 from app import calibration as calibration_mod
-from app.core import settings
+from app.core import OFFLINE_LLM_PROVIDERS, settings
 from app.db import SessionLocal, SystemSessionLocal
 from app.extraction_merge import (
     _calibrated,
@@ -346,9 +346,9 @@ def _compute(claim: _Claim, log: _StepLog) -> _Computed:
     repair_pages = _repair_pages(repairable, fields, pages_text) if repairable else None
     # Project the repair on the windows it will really send, not on the whole document.
     repair_chars = chars_to_send(pages_text, repair_pages)
-    if repairable and settings().llm_provider != "mock" and not _within_budget(usage, repair_chars):
+    if repairable and settings().llm_provider not in OFFLINE_LLM_PROVIDERS and not _within_budget(usage, repair_chars):
         logger.warning("llm repair skipped: cost budget", extra={"job_id": str(claim.job_id)})
-    elif repairable and settings().llm_provider != "mock":
+    elif repairable and settings().llm_provider not in OFFLINE_LLM_PROVIDERS:
         error_summary = "; ".join(f"{i.get('field') or 'object'}: {i['message']}" for i in repairable[:6])
         repair_note = (
             f"{instructions}\n\n" if instructions else ""
@@ -646,10 +646,14 @@ def _dispatch_webhooks(
     only_webhook: str | None = None,
 ) -> int:
     """``only_webhook``: deliver to that one webhook (an automation named it), whatever events it
-    subscribed to; it is still filtered by organization, active flag and project scope."""
+    subscribed to; it is still filtered by organization, active flag and project scope. Nothing is sent while
+    the organization's plan does not include webhooks: they stay registered and deliver again when it does,
+    without replaying what happened meanwhile."""
     delivered = 0
     with SessionLocal.begin() as db:
         rls.set_context(db, organization_id)
+        if not plans.has_feature(db, uuid.UUID(organization_id), "webhooks"):
+            return 0
         doc_project_id: str | None = str(payload["project_id"]) if payload.get("project_id") else None
         if doc_project_id is None and payload.get("document_id"):
             try:

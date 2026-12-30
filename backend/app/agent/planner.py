@@ -6,8 +6,8 @@ documents) is set once for the whole plan and never by a step, so no step can wi
 
 Two planners produce the same shape:
 
-* ``rules`` (always available, and the only one with ``LLM_PROVIDER=mock``): keywords of the order,
-  in the order they appear.
+* ``rules`` (always available, and the only one with ``LLM_PROVIDER=mock`` or ``rules``): keywords of
+  the order, in the order they appear.
 * ``llm`` (configured provider): the model sees the order and the tool list only -- never document
   text -- and must answer JSON. An answer that does not validate falls back to the rules.
 
@@ -27,6 +27,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.core import OFFLINE_LLM_PROVIDERS
 from app.rag.generation import GenerationError, build_generator
 from app.rag.safety import detect_prompt_injection
 
@@ -313,7 +314,7 @@ def llm_plan(order: str, scope_document_ids: list[uuid.UUID] | None, provider: s
 
 def propose(order: str, scope_document_ids: list[uuid.UUID] | None, provider: str) -> ProposedPlan:
     """The plan for an order: the model's when configured and valid, otherwise the rules'."""
-    if provider != "mock" and not detect_prompt_injection(order):
+    if provider not in OFFLINE_LLM_PROVIDERS and not detect_prompt_injection(order):
         planned = llm_plan(order, scope_document_ids, provider)
         if planned is not None:
             return planned

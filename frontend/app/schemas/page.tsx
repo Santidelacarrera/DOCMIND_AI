@@ -65,6 +65,8 @@ const ERROR_TEXT: Record<string, string> = {
   EXTRACTION_NOT_FOUND: "A ese documento todavía no se le sacan los datos. Espera a que esté listo o elige otro.",
   VALIDATION_UNAVAILABLE: "Hay muchas pruebas en este momento. Espera unos segundos y prueba de nuevo.",
   FORBIDDEN: "Tu rol no permite hacer esto. Pídeselo a un administrador.",
+  PLAN_FEATURE_NOT_INCLUDED:
+    "Tu plan incluye las plantillas tal como vienen, no datos a tu medida. Revisa los planes en Facturación.",
   RATE_LIMITED: "Son muchos intentos seguidos. Espera un momento y prueba de nuevo.",
 };
 

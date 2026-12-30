@@ -107,6 +107,16 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.billing-plans .billing-extra {
+  grid-column: 1 / -1;
+}
+
+.billing-features {
+  margin: 0;
+  padding-left: 20px;
+  columns: 2 300px;
+}
+
 @media (max-width: 760px) {
   .billing-plans article {
     grid-template-columns: repeat(2, minmax(0, 1fr));

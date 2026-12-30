@@ -15,7 +15,7 @@ Prioridad inicial en empresas chilenas con alto volumen documental y exigencia d
 
 ## 2. Planes Comerciales de Referencia (Hipótesis Configurables)
 
-Configurados en [`backend/app/plans.py`](../backend/app/plans.py) y personalizables por variable `PLANS_CONFIG_JSON`:
+Configurados en [`backend/app/plans.py`](../backend/app/plans.py) y personalizables por variable `PLANS_CONFIG_JSON` (en `features`, un código que no existe se ignora):
 
 | Plan | Mensual USD (Ref. CLP \$950) | Usuarios | Docs activos | Almacenamiento | Págs/mes | Consultas/mes | Tokens IA/mes |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -24,6 +24,29 @@ Configurados en [`backend/app/plans.py`](../backend/app/plans.py) y personalizab
 | **Professional** | \$149 USD (~\$141.550 CLP) | 30 | 5.000 | 10 GB | 5.000 | 10.000 | 10.000.000 |
 | **Business** | \$399 USD (~\$379.050 CLP) | 100 | 25.000 | 50 GB | 25.000 | 50.000 | 50.000.000 |
 | **Enterprise** | Contrato a medida | Custom | Custom | Custom | Custom | Custom | Custom |
+
+---
+
+### Qué incluye cada plan
+
+La lista vive en `FEATURES`, `EVERY_PLAN` y `DEFAULT_PLANS` de `backend/app/plans.py`, y la pantalla de Facturación la muestra tal cual. Solo se anuncia lo que la aplicación entrega.
+
+| Función (`código`) | Free | Starter | Professional | Business | Enterprise |
+|---|:-:|:-:|:-:|:-:|:-:|
+| PDF, Word, texto, CSV, Excel, PowerPoint, escaneados e imágenes; preguntas con cita; exportación; clasificación automática | Sí | Sí | Sí | Sí | Sí |
+| API keys (`api_keys`) | – | Sí | Sí | Sí | Sí |
+| Entidades de cada documento (`entity_extraction`) | – | Sí | Sí | Sí | Sí |
+| Comparación de documentos (`document_comparison`) | – | – | Sí | Sí | Sí |
+| Resúmenes (`summarization`) | – | – | Sí | Sí | Sí |
+| Webhooks (`webhooks`) | – | – | Sí | Sí | Sí |
+| Campos de extracción a medida (`custom_schemas`); las plantillas van en todos | – | – | Sí | Sí | Sí |
+| Respuestas redactadas con IA (`generative_ask`), si la instalación usa `ASK_MODE=generative` | – | – | Sí | Sí | Sí |
+
+Professional, Business y Enterprise traen las mismas funciones y se diferencian en los límites.
+
+**Encendido.** Con `PLAN_FEATURES_ENFORCED=false` (por defecto) todas las organizaciones usan todo y la pantalla dice que los planes se diferencian en los límites. Enciéndelo antes de vender por funciones ([VENTA_MANUAL.md](VENTA_MANUAL.md)).
+
+**Depende de la instalación, no del plan.** Reranking (`RERANK_MODEL`), SSO (`FEATURE_SSO_OIDC_ENABLED`), cifrado con KMS (`S3_KMS_KEY_ID`) y aislamiento por filas en PostgreSQL (`RLS_ENFORCED`) se configuran para todas las organizaciones a la vez. No se venden como función de un plan. Tampoco existen hoy la prioridad de procesamiento, la exportación de la auditoría ni una instalación dedicada automática: esta última solo como un despliegue aparte, acordado por contrato.
 
 ---
 
