@@ -12,6 +12,8 @@ import "./settings.css";
 
 type SemanticMemoryItem = { id: string; summary: string; created_at: string };
 
+type Place = "clave" | "pasos" | "sesiones" | "rut" | "empresa";
+
 const PASSWORD_ERRORS: Record<string, string> = {
   INVALID_CREDENTIALS: "Esa no es tu contraseña actual. Escríbela de nuevo.",
   PASSWORD_TOO_SIMPLE: "La contraseña nueva repite muy pocas letras. Mézclalas un poco más.",
@@ -53,8 +55,10 @@ export default function SettingsPage() {
   const [rutSaving, setRutSaving] = useState(false);
 
   const [memories, setMemories] = useState<SemanticMemoryItem[]>([]);
-  const [notice, setNotice] = useState<ReactNode>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The last answer, shown in the row it belongs to.
+  const [said, setSaid] = useState<{ at: Place; bad: boolean; text: ReactNode } | null>(null);
+  const tell = (at: Place, text: ReactNode) => setSaid({ at, bad: false, text });
+  const fail = (at: Place, text: ReactNode) => setSaid({ at, bad: true, text });
 
   const loadMe = useCallback(async () => {
     const res = await api("/api/v1/auth/me");
@@ -94,7 +98,7 @@ export default function SettingsPage() {
     e.preventDefault();
     if (!orgId) return;
     setRutError(null);
-    setNotice(null);
+    setSaid(null);
     setRutSaving(true);
     try {
       const res = await api(`/api/v1/organizations/profile?organization_id=${encodeURIComponent(orgId)}`, {
@@ -116,7 +120,7 @@ export default function SettingsPage() {
       const profile = (await res.json()) as { rut: string | null };
       setOrgRut(profile.rut);
       setRutInput(profile.rut ?? "");
-      setNotice(profile.rut ? `RUT guardado: ${profile.rut}.` : "RUT borrado.");
+      tell("rut", profile.rut ? `RUT guardado: ${profile.rut}.` : "RUT borrado.");
     } catch {
       setRutError("No hay conexión con el servidor. Revisa tu internet y prueba de nuevo.");
     } finally {
@@ -131,27 +135,26 @@ export default function SettingsPage() {
   async function createOrg(e: FormEvent) {
     e.preventDefault();
     if (!newOrgName.trim()) return;
-    setError(null);
+    setSaid(null);
     const res = await api(`/api/v1/organizations?name=${encodeURIComponent(newOrgName.trim())}`, {
       method: "POST",
     });
     if (!res.ok) {
-      setError("No se pudo crear la empresa. Prueba de nuevo en un momento.");
+      fail("empresa", "No se pudo crear la empresa. Prueba de nuevo en un momento.");
       return;
     }
     const created = (await res.json()) as { id: string; name: string };
     setNewOrgName("");
     await reload();
     selectOrg(created.id);
-    setNotice(`"${created.name}" creada. Ya estás trabajando en ella.`);
+    tell("empresa", `"${created.name}" creada. Ya estás trabajando en ella.`);
   }
 
   async function changePassword(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setNotice(null);
+    setSaid(null);
     if (newPassword.length < 12) {
-      setError("La nueva contraseña debe tener al menos 12 caracteres.");
+      fail("clave", "La nueva contraseña debe tener al menos 12 caracteres.");
       return;
     }
     const res = await api("/api/v1/auth/change-password", {
@@ -160,7 +163,8 @@ export default function SettingsPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-      setError(
+      fail(
+        "clave",
         PASSWORD_ERRORS[String(body.detail)] ??
           (res.status === 429
             ? "Van muchos intentos seguidos. Espera un minuto y prueba de nuevo."
@@ -170,28 +174,29 @@ export default function SettingsPage() {
     }
     setCurrentPassword("");
     setNewPassword("");
-    setNotice("Contraseña cambiada. Cerramos tus sesiones en los otros equipos; aquí sigues adentro.");
+    tell("clave", "Contraseña cambiada. Cerramos tus sesiones en los otros equipos; aquí sigues adentro.");
   }
 
   async function revokeAllSessions() {
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/sessions/revoke-all", { method: "POST" });
     if (res.status === 204 || res.ok) {
-      setNotice(
+      tell(
+        "sesiones",
         <>
-          Cerramos todas tus sesiones, también esta. Para seguir trabajando, <Link href="/login">inicia sesión</Link>.
+          Cerramos todas tus sesiones, también esta. Para seguir trabajando, <Link href="/login" className="back-link">inicia sesión</Link>.
         </>,
       );
     } else {
-      setError("No se pudieron cerrar las sesiones. Prueba de nuevo en un momento.");
+      fail("sesiones", "No se pudieron cerrar las sesiones. Prueba de nuevo en un momento.");
     }
   }
 
   async function beginMfaSetup() {
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/mfa/setup", { method: "POST" });
     if (!res.ok) {
-      setError("No se pudo empezar. Prueba de nuevo en un momento.");
+      fail("pasos", "No se pudo empezar. Prueba de nuevo en un momento.");
       return;
     }
     const data = (await res.json()) as { secret: string; otpauth_uri: string };
@@ -201,36 +206,36 @@ export default function SettingsPage() {
 
   async function enableMfa(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/mfa/enable", {
       method: "POST",
       body: JSON.stringify({ totp_code: totpCode.trim() }),
     });
     if (!res.ok) {
-      setError("Ese código no calza. Escribe el que muestra ahora tu app: cambia a cada rato.");
+      fail("pasos", "Ese código no calza. Escribe el que muestra ahora tu app: cambia a cada rato.");
       return;
     }
     setSetupSecret(null);
     setOtpAuthUri(null);
     setTotpCode("");
-    setNotice("Verificación en dos pasos activada. Desde ahora te pediremos el código al entrar.");
+    tell("pasos", "Verificación en dos pasos activada. Desde ahora te pediremos el código al entrar.");
     await loadMe();
   }
 
   async function disableMfa(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setSaid(null);
     const res = await api("/api/v1/auth/mfa/disable", {
       method: "POST",
       body: JSON.stringify({ password: disablePassword, totp_code: totpCode.trim() }),
     });
     if (!res.ok) {
-      setError("La contraseña o el código no calzan. Escríbelos de nuevo.");
+      fail("pasos", "La contraseña o el código no calzan. Escríbelos de nuevo.");
       return;
     }
     setDisablePassword("");
     setTotpCode("");
-    setNotice("Verificación en dos pasos desactivada. Ahora entras solo con tu contraseña.");
+    tell("pasos", "Verificación en dos pasos desactivada. Ahora entras solo con tu contraseña.");
     await loadMe();
   }
 
@@ -254,12 +259,16 @@ export default function SettingsPage() {
     );
   }
 
+  const answer = (at: Place) =>
+    said?.at === at && (
+      <AlertBanner tone={said.bad ? "danger" : "ok"} role={said.bad ? "alert" : "status"}>
+        {said.text}
+      </AlertBanner>
+    );
+
   return (
     <AppShell current="settings" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader title="Ajustes" />
-
-      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {notice && <AlertBanner tone="ok">{notice}</AlertBanner>}
 
       <div className="stack">
         <section className="panel settings-part">
@@ -299,6 +308,7 @@ export default function SettingsPage() {
                 <button type="submit">Guardar contraseña</button>
               </form>
             </details>
+            {answer("clave")}
           </Row>
 
           <Row
@@ -376,6 +386,7 @@ export default function SettingsPage() {
                 <button type="submit">Terminar de activar</button>
               </form>
             )}
+            {answer("pasos")}
           </Row>
 
           <Row
@@ -386,6 +397,7 @@ export default function SettingsPage() {
               Cerrar todas mis sesiones
             </button>
             <p className="quiet">También se cierra esta: vas a tener que entrar de nuevo.</p>
+            {answer("sesiones")}
           </Row>
         </section>
 
@@ -428,6 +440,7 @@ export default function SettingsPage() {
                 <p className="quiet">Solo el dueño o un administrador puede cambiarlo.</p>
               )}
             </form>
+            {answer("rut")}
           </Row>
 
           <Row
@@ -450,6 +463,7 @@ export default function SettingsPage() {
                 <button type="submit">Agregar empresa</button>
               </form>
             </details>
+            {answer("empresa")}
           </Row>
         </section>
 

@@ -154,7 +154,7 @@ export default function OnboardingPage() {
         return;
       }
       setTemplateSet(TEMPLATES[tpl.id]?.name ?? tpl.name);
-      setNotice({ step: 2, text: "Anotado. Desde ahora sacamos esos datos." });
+      setNotice({ step: 2, text: `Anotado: ${(TEMPLATES[tpl.id]?.name ?? tpl.name).toLowerCase()}. Desde ahora buscamos esos datos.` });
     } finally {
       setBusy(false);
     }
@@ -233,11 +233,48 @@ export default function OnboardingPage() {
     </form>
   );
 
+  const uploadForm = (
+    <form onSubmit={uploadFirstDocument}>
+      {projects.length > 1 && (
+        <label>
+          Guardar en
+          <select value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)} required>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <FilePicker
+        label="Archivo"
+        button={file ? "Cambiar archivo" : "Elegir archivo"}
+        onPick={(files) => setFile(files?.[0] ?? null)}
+      >
+        {file ? (
+          <span className="onboarding-file">
+            <span className="printed">{file.name}</span>, {formatBytesCL(file.size)}
+          </span>
+        ) : (
+          <span>PDF, Word, Excel, PowerPoint, CSV o una foto</span>
+        )}
+      </FilePicker>
+      <button type="submit" disabled={busy || !selectedProjectId || !file}>
+        {busy ? "Un momento" : "Subir documento"}
+      </button>
+    </form>
+  );
+
   return (
     <AppShell current="dashboard" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
         title="Primeros pasos"
-        description="Son tres cosas y las hacemos juntos. Si te interrumpen, vuelve cuando puedas: lo que ya hiciste queda guardado."
+        description={
+          projects.length > 0 && docsCount > 0
+            ? "Ya tienes un proyecto y documentos adentro: con eso puedes trabajar."
+            : "Son tres cosas y las hacemos juntos. Si te interrumpen, vuelve cuando puedas: lo que ya hiciste queda guardado."
+        }
       />
 
       <div className="onboarding">
@@ -246,10 +283,12 @@ export default function OnboardingPage() {
             <span className="onboarding-mark">{projects.length > 0 ? <PenTick seed="proyecto" draw /> : "1"}</span>
             <section aria-labelledby="paso-proyecto">
               <h2 id="paso-proyecto">Abre un proyecto</h2>
-              <p>
-                Es la carpeta donde van a quedar los documentos. Hay quienes abren una por cliente, otros por causa o por
-                mes. Parte por la que más te apure.
-              </p>
+              {projects.length === 0 && (
+                <p>
+                  Es la carpeta donde van a quedar los documentos. Hay quienes abren una por cliente, otros por causa o por
+                  mes. Parte por la que más te apure.
+                </p>
+              )}
               {says(1)}
               {projects.length > 0 ? (
                 <>
@@ -273,10 +312,12 @@ export default function OnboardingPage() {
             <span className="onboarding-mark">{templateSet ? <PenTick seed="papeles" draw /> : "2"}</span>
             <section aria-labelledby="paso-papeles">
               <h2 id="paso-papeles">Cuéntanos qué papeles te llegan más</h2>
-              <p>
-                Así sabemos qué datos buscar en los documentos de{" "}
-                {project ? <strong>{project.name}</strong> : "tu proyecto"}. Después puedes cambiarlo en Datos a extraer.
-              </p>
+              {!templateSet && (
+                <p>
+                  Así sabemos qué datos buscar en los documentos de{" "}
+                  {project ? <strong>{project.name}</strong> : "tu proyecto"}. Después puedes cambiarlo en Datos a extraer.
+                </p>
+              )}
               {says(2)}
               <form onSubmit={applyTemplate}>
                 <label>
@@ -305,57 +346,35 @@ export default function OnboardingPage() {
             <span className="onboarding-mark">{docsCount > 0 ? <PenTick seed="documento" draw /> : "3"}</span>
             <section aria-labelledby="paso-documento">
               <h2 id="paso-documento">Sube uno de verdad</h2>
-              <p>
-                Uno que conozcas bien, para comparar lo que leímos con lo que dice el papel. Lo dudoso te lo marcamos en
-                amarillo.
-              </p>
+              {docsCount === 0 && (
+                <p>
+                  Uno que conozcas bien, para comparar lo que leímos con lo que dice el papel. Lo dudoso te lo marcamos en
+                  amarillo.
+                </p>
+              )}
               {says(3)}
               {docsCount > 0 && (
                 <p>
-                  {docsCount === 1 ? "Ya hay un documento" : `Ya hay ${count(docsCount, "documento", "documentos")}`}.{" "}
+                  Ya hay {count(docsCount, "documento", "documentos")}. Mira lo que leímos en{" "}
                   <Link href="/documents" className="back-link">
-                    Míralo en Documentos
+                    Documentos
                   </Link>{" "}
                   o{" "}
                   <Link href="/assistant" className="back-link">
-                    hazle una pregunta
+                    pregunta algo sobre lo que dicen
                   </Link>
                   .
                 </p>
               )}
               {loaded && projects.length === 0 ? (
                 <p className="quiet">Primero abre un proyecto, en el paso 1.</p>
+              ) : docsCount > 0 ? (
+                <details className="onboarding-fold">
+                  <summary>Subir otro documento</summary>
+                  {uploadForm}
+                </details>
               ) : (
-                <form onSubmit={uploadFirstDocument}>
-                  {projects.length > 1 && (
-                    <label>
-                      Guardar en
-                      <select value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)} required>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  <FilePicker
-                    label="Archivo"
-                    button={file ? "Cambiar archivo" : "Elegir archivo"}
-                    onPick={(files) => setFile(files?.[0] ?? null)}
-                  >
-                    {file ? (
-                      <span className="onboarding-file">
-                        <span className="printed">{file.name}</span>, {formatBytesCL(file.size)}
-                      </span>
-                    ) : (
-                      <span>PDF, Word, Excel, PowerPoint, CSV o una foto</span>
-                    )}
-                  </FilePicker>
-                  <button type="submit" disabled={busy || !selectedProjectId || !file}>
-                    {busy ? "Un momento" : "Subir documento"}
-                  </button>
-                </form>
+                uploadForm
               )}
             </section>
           </li>

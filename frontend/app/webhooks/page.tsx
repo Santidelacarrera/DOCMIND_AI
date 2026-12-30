@@ -24,9 +24,9 @@ type WebhookRow = {
 
 type Project = { id: string; name: string };
 
-const EVENTS: Array<{ id: string; label: string }> = [
-  { id: "document.completed", label: "Se terminó de leer un documento" },
-  { id: "document.failed", label: "Un documento no se pudo leer" },
+const EVENTS: Array<{ id: string; label: string; short: string }> = [
+  { id: "document.completed", label: "Se terminó de leer un documento", short: "se termina de leer un documento" },
+  { id: "document.failed", label: "Un documento no se pudo leer", short: "uno no se puede leer" },
 ];
 
 const URL_ERRORS: Record<string, string> = {
@@ -39,12 +39,12 @@ const URL_ERRORS: Record<string, string> = {
 
 /** What happened with the last notice. Only a 2xx answer counts as received. */
 function lastNotice(h: WebhookRow): { text: string; failed: boolean } {
-  if (!h.last_delivery_at) return { text: "Todavía no se manda ningún aviso.", failed: false };
+  if (!h.last_delivery_at) return { text: "Todavía sin avisos", failed: false };
   const when = formatDateTimeCL(h.last_delivery_at);
   const status = Number(h.last_delivery_status);
-  if (status >= 200 && status < 300) return { text: `Último aviso recibido el ${when}.`, failed: false };
+  if (status >= 200 && status < 300) return { text: `Último aviso recibido: ${when}`, failed: false };
   return {
-    text: `El aviso del ${when} no llegó${status ? ` (el sistema respondió ${status})` : " (no hubo respuesta)"}.`,
+    text: `${status ? `El sistema respondió con error ${status}` : "El sistema no contestó"} el ${when}`,
     failed: true,
   };
 }
@@ -60,8 +60,9 @@ export default function WebhooksPage() {
   const [events, setEvents] = useState<string[]>(["document.completed"]);
   const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
   const [signingSecret, setSigningSecret] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // What happened, shown beside the form or above the list, wherever the person was looking.
+  const [notice, setNotice] = useState<{ at: "form" | "list"; text: string } | null>(null);
+  const [error, setError] = useState<{ at: "form" | "list"; text: string } | null>(null);
 
   useEffect(() => {
     void api("/api/v1/auth/me").then(async (res) => {
@@ -104,17 +105,19 @@ export default function WebhooksPage() {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-      setError(
-        URL_ERRORS[String(body.detail)] ??
+      setError({
+        at: "form",
+        text:
+          URL_ERRORS[String(body.detail)] ??
           (res.status === 403
             ? "Solo el dueño o un administrador puede crear conexiones."
             : "No se pudo crear la conexión. Revisa que la dirección sea https:// y prueba de nuevo."),
-      );
+      });
       return;
     }
     const created = (await res.json()) as { signing_secret?: string };
     setSigningSecret(created.signing_secret ?? null);
-    setNotice("Conexión creada. Copia ahora su clave de firma: no se vuelve a mostrar.");
+    setNotice({ at: "form", text: "Conexión creada. Copia ahora su clave de firma: no se vuelve a mostrar." });
     setUrl("");
     setDescription("");
     setSelectedProjects([]);
@@ -127,10 +130,10 @@ export default function WebhooksPage() {
     const res = await api(`/api/v1/webhooks/${id}?organization_id=${orgId}`, { method: "DELETE" });
     if (res.ok) {
       setSigningSecret(null);
-      setNotice("Conexión eliminada.");
+      setNotice({ at: "list", text: "Conexión eliminada." });
       await load();
     } else {
-      setError("No se pudo eliminar la conexión. Prueba de nuevo en un momento.");
+      setError({ at: "list", text: "No se pudo eliminar la conexión. Prueba de nuevo en un momento." });
     }
   }
 
@@ -155,6 +158,18 @@ export default function WebhooksPage() {
     return names.every(Boolean) ? `Solo de ${names.join(", ")}` : `Solo de ${count(ids.length, "proyecto", "proyectos")}`;
   }
 
+  const answer = (at: "form" | "list") => (
+    <>
+      {error?.at === at && <AlertBanner tone="danger" role="alert">{error.text}</AlertBanner>}
+      {notice?.at === at && (
+        <AlertBanner tone={signingSecret ? "warn" : "ok"}>
+          {notice.text}
+          {signingSecret && <code className="webhooks-secret">{signingSecret}</code>}
+        </AlertBanner>
+      )}
+    </>
+  );
+
   return (
     <AppShell current="webhooks" orgs={orgs} orgId={orgId} onSelectOrg={selectOrg} userEmail={userEmail}>
       <PageHeader
@@ -162,13 +177,7 @@ export default function WebhooksPage() {
         description="Cuando se termina de leer un documento, le avisamos al sistema que tú digas. Esto lo configura quien programa o mantiene ese sistema."
       />
 
-      {error && <AlertBanner tone="danger" role="alert">{error}</AlertBanner>}
-      {(notice || signingSecret) && (
-        <AlertBanner tone={signingSecret ? "warn" : "ok"}>
-          {notice}
-          {signingSecret && <code className="webhooks-secret">{signingSecret}</code>}
-        </AlertBanner>
-      )}
+      {answer("list")}
 
       {loadState === "forbidden" ? (
         <EmptyState
@@ -201,9 +210,12 @@ export default function WebhooksPage() {
                         <span className="printed webhooks-url">{h.url}</span>
                       </div>
                       <div>
-                        {EVENTS.filter((ev) => h.events.includes(ev.id)).map((ev) => (
-                          <span key={ev.id}>{ev.label}</span>
-                        ))}
+                        <span>
+                          Avisa cuando{" "}
+                          {EVENTS.filter((ev) => h.events.includes(ev.id))
+                            .map((ev) => ev.short)
+                            .join(" y cuando ")}
+                        </span>
                         <span className="quiet">{scope(h.project_ids)}</span>
                       </div>
                       <div>
@@ -289,6 +301,7 @@ export default function WebhooksPage() {
                   Crear conexión
                 </button>
               </form>
+              {answer("form")}
             </div>
 
             <div className="webhooks-tech">

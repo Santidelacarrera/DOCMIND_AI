@@ -75,7 +75,7 @@ function policyLines(p: PolicySummary): Array<[string, string]> {
     ["Servicio de IA", p.llm_provider && (AI_SERVICES[p.llm_provider] ?? p.llm_provider)],
     [
       "Antivirus al subir archivos",
-      p.antivirus_provider && (p.antivirus_provider === "disabled" ? "No está activado" : `Sí, con ${p.antivirus_provider}`),
+      p.antivirus_provider && (p.antivirus_provider === "disabled" ? "No está activado" : `Sí, con ${p.antivirus_provider === "clamav" ? "ClamAV" : p.antivirus_provider}`),
     ],
   ];
   return lines.filter((line): line is [string, string] => Boolean(line[1]));
@@ -201,8 +201,8 @@ export default function PrivacyPage() {
             <div>
               <h3>Llévate una copia de tus datos</h3>
               <p>
-                Trae tu cuenta y tu rol, la lista de documentos que puedes ver, tus consultas, tus conversaciones ya
-                descifradas y el registro de lo que hiciste. Es un archivo JSON: se abre con cualquier editor de texto.
+                El archivo trae tu cuenta y tu rol, la lista de documentos que puedes ver, tus consultas, tus conversaciones ya
+                descifradas y el registro de lo que hiciste. Está en JSON: se abre con cualquier editor de texto.
               </p>
               <button type="button" onClick={() => void downloadJson()} disabled={!orgId}>
                 Descargar mis datos (JSON)
@@ -213,7 +213,7 @@ export default function PrivacyPage() {
               <h3>Borra tu historial</h3>
               <p>
                 Es tu derecho de supresión. Se borran para siempre tus consultas, tus conversaciones, tus opiniones sobre
-                las respuestas, tus planes y lo que el asistente recuerda de ti{orgName ? ` en ${orgName}` : ""}. Los
+                las respuestas, los planes que le pediste al asistente y lo que recuerda de ti{orgName ? ` en ${orgName}` : ""}. Los
                 documentos no se tocan.
               </p>
               {!confirmErase ? (

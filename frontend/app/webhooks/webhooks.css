@@ -61,8 +61,13 @@
   overflow-wrap: anywhere;
 }
 
+.webhooks-form .alert {
+  margin-top: 16px;
+}
+
 .webhooks-secret {
-  width: 100%;
+  display: block;
+  margin-top: 8px;
   padding: 8px 12px;
   background: var(--paper);
   font-size: 15px;

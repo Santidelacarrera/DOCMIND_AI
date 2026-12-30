@@ -6,6 +6,7 @@ import { FormEvent, Suspense, useState } from "react";
 import Brand from "../../components/Brand";
 import { AlertBanner } from "../../components/ui";
 import { api } from "../../lib/api";
+import "./forgot-password.css";
 
 const RESET_ERRORS: Record<string, string> = {
   INVALID_OR_EXPIRED_RESET_TOKEN: "Este enlace ya se usó o se venció. Pide otro y usa el más nuevo.",
@@ -187,7 +188,7 @@ function ForgotPasswordForm() {
 
       <div>
         <p>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => go(mode === "request" ? "confirm" : "request")}>
+          <button type="button" className="forgot-password-switch" onClick={() => go(mode === "request" ? "confirm" : "request")}>
             {mode === "request" ? "Tengo el correo, pero el enlace no abre" : "Pedir otro enlace"}
           </button>
         </p>
